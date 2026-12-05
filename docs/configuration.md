@@ -72,7 +72,7 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 - A `_FILE` variable that is set but empty, names a missing or unreadable file, or names an empty file stops startup. Only an unset `_FILE` falls back to the plain variable.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. One trailing line ending is removed.
-- When both the file and the plain variable are set, the file wins and knell logs a warning naming the plain variable to unset.
+- When the file supplies the value and the plain variable is also set, even to an empty value, the file wins and knell logs a warning naming the plain variable to unset.
 
 ## Node name
 

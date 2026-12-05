@@ -8,6 +8,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/netip"
 	"net/url"
@@ -117,7 +118,7 @@ type Config struct {
 	BeatTokens BeatTokens
 	// BeatTokensSource is the channel BEAT_TOKENS arrived through, carried for
 	// the same reason. warnPlainVarIgnored fires only when BOTH variables are
-	// set, so without this the plain-only case -- the one with the exposure --
+	// present, so without this the plain-only case -- the one with the exposure --
 	// is silent.
 	BeatTokensSource envx.SecretSource
 	Beats            []Beat
@@ -179,12 +180,12 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 	}
 	cfg.MissingRepeat = repeat
 
-	webhook, webhookSource, err := loadWebhook()
+	webhook, webhookRead, err := loadWebhook()
 	if err != nil {
 		return cfg, err
 	}
 	cfg.WebhookURL = webhook
-	cfg.WebhookSource = webhookSource
+	cfg.WebhookSource = webhookRead.src
 
 	node, err := nodeName(maxNodeNameBytes)
 	if err != nil {
@@ -209,20 +210,20 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 
 	cfg.TrustedProxies = trustedProxies()
 
-	beatTokens, beatTokensSource, err := loadBeatTokens(cfg.Beats)
+	beatTokens, beatTokensRead, err := loadBeatTokens(cfg.Beats)
 	if err != nil {
 		return cfg, err
 	}
 	cfg.BeatTokens = beatTokens
-	cfg.BeatTokensSource = beatTokensSource
+	cfg.BeatTokensSource = beatTokensRead.src
 
 	cfg.LogLevel = logLevel()
 
 	// Each advisory names a variable to unset, so it must run after every
 	// refusal above or the advice would describe a configuration that never
 	// ran.
-	warnPlainVarIgnored("DISCORD_WEBHOOK_URL", "webhook URL", cfg.WebhookSource)
-	warnPlainVarIgnored("BEAT_TOKENS", "beat tokens", cfg.BeatTokensSource)
+	warnPlainVarIgnored("DISCORD_WEBHOOK_URL", "webhook URL", webhookRead.src, webhookRead.keySet)
+	warnPlainVarIgnored("BEAT_TOKENS", "beat tokens", beatTokensRead.src, beatTokensRead.keySet)
 
 	return cfg, nil
 }
@@ -338,50 +339,46 @@ func logLevel() slog.Level {
 	return level
 }
 
-// rejectBlankFileVar fails startup when a `_FILE` variable is present but
-// blank: envx gates its file channel on a non-empty value, so an empty
-// `_FILE` silently falls back to the plain variable instead.
-func rejectBlankFileVar(key envx.Key) error {
-	if envx.IsBlankSecretFilePath(key) {
-		return fmt.Errorf("%s_FILE is set but empty. Unset it to configure %s directly, or point it at a secret file", key, key)
-	}
-	return nil
-}
-
-// secretFileError rewrites an envx secret-file failure into a message naming
-// the variable and failure class but never the operator-supplied path: envx
-// embeds the KEY_FILE path in its own messages, which leaks when the value is
-// not actually a path (e.g. `DISCORD_WEBHOOK_URL_FILE=https://…/<token>`).
+// secretFileError puts the operator's next move for an envx secret-file
+// failure's class in front of envx's own error, wrapped with %w so the class
+// sentinel and the filesystem reason stay matchable. envx's message names KEY
+// and KEY_FILE and never the path (envx docs/behavior.md "Secrets").
 func secretFileError(key string, err error) error {
 	switch {
+	case errors.Is(err, envx.ErrBlankSecretFilePath):
+		return fmt.Errorf("%s_FILE is set but empty (%w). Unset %s_FILE to configure %s directly, or point it at a secret file", key, err, key, key)
 	case errors.Is(err, envx.ErrBlankSecretFile):
-		return fmt.Errorf("%s_FILE points to a blank secret file. Point it at a file containing the secret, or unset it to configure %s directly", key, key)
+		return fmt.Errorf("%s_FILE points to a blank secret file (%w). Point it at a file containing the secret, or unset it to configure %s directly", key, err, key)
 	case errors.Is(err, envx.ErrSecretFilePathRejected):
-		return fmt.Errorf("%s_FILE does not name a usable path. It must be an already-clean path with no \"..\" segment, no doubled separator and no trailing slash, for example /run/secrets/%s. If the variable holds the secret itself and not a path to it, unset %s_FILE and configure %s directly", key, strings.ToLower(key), key, key)
+		return fmt.Errorf("%s_FILE does not name a usable path (%w). It must be an already-clean path with no \"..\" segment, no doubled separator and no trailing slash, for example /run/secrets/%s. If the variable holds the secret itself and not a path to it, unset %s_FILE and configure %s directly", key, err, strings.ToLower(key), key, key)
 	case errors.Is(err, envx.ErrSecretFileTooLarge):
 		// 1 MiB is envx's documented ceiling, restated because it is not exported.
-		return fmt.Errorf("%s_FILE points to a file larger than the 1 MiB secret-file limit, so it was refused instead of read. Point it at a file holding only the secret, which is a few dozen bytes, and not at a bundle, archive or log the mount picked up by mistake", key)
+		return fmt.Errorf("%s_FILE points to a file larger than the 1 MiB secret-file limit, so it was refused instead of read (%w). Point it at a file holding only the secret, which is a few dozen bytes, and not at a bundle, archive or log the mount picked up by mistake", key, err)
 	case errors.Is(err, envx.ErrSecretFileGrew):
-		return fmt.Errorf("%s_FILE grew past the 1 MiB secret-file limit while it was being read, so the secret would have been silently truncated and every request using it would be rejected. Have the writer create the file atomically by writing a temporary file and renaming it into place, instead of appending to the mounted one. Then restart knell", key)
+		return fmt.Errorf("%s_FILE grew past the 1 MiB secret-file limit while it was being read, so the secret would have been silently truncated and every request using it would be rejected (%w). Have the writer create the file atomically by writing a temporary file and renaming it into place, instead of appending to the mounted one. Then restart knell", key, err)
 	case errors.Is(err, envx.ErrSecretFileUnreadable):
-		// envx keeps the *os.PathError reachable, so the syscall and its bare
-		// reason can be named while pathErr.Path stays out.
-		if pathErr, ok := errors.AsType[*os.PathError](err); ok {
-			return fmt.Errorf("%s_FILE could not be read because the %s call failed with %v. Check that the path the variable names exists inside the container and is readable by knell's non-root user", key, pathErr.Op, pathErr.Err)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("%s_FILE could not be read because no file exists at that path (%w). Check that the path the variable names exists inside the container", key, err)
+		case errors.Is(err, fs.ErrPermission):
+			return fmt.Errorf("%s_FILE could not be read because knell's user may not read it (%w). Make the file readable by knell's non-root user", key, err)
 		}
-		return fmt.Errorf("%s_FILE could not be read. Check that the path the variable names exists inside the container and is readable by knell's non-root user", key)
+		return fmt.Errorf("%s_FILE could not be read (%w). Point it at a regular file inside the container that knell's non-root user can read", key, err)
 	}
-	return fmt.Errorf("%s_FILE could not be read or validated. Point it at a clean path without a \"..\" segment that names a readable secret file of at most 1 MiB. A secret file holds a few dozen bytes", key)
+	// Not wrapped: no envx class matched, so nothing shows this error is one of
+	// envx's path-free messages.
+	return fmt.Errorf("%s_FILE could not be read or validated, so %s was not configured. Point %s_FILE at a clean path without a \"..\" segment that names a readable secret file of at most 1 MiB. A secret file holds a few dozen bytes", key, key, key)
 }
 
 // warnPlainVarIgnored reports that KEY_FILE supplied the secret while the
-// plain KEY was also set, so the plain variable was ignored. Call only once
+// plain KEY was also present, even empty, so the plain variable was ignored.
+// keySet is envx's report of KEY's presence for the same read. Call only once
 // the secret read succeeded and passed validation.
-func warnPlainVarIgnored(key, subject string, src envx.SecretSource) {
-	if src != envx.SecretSourceFile || os.Getenv(key) == "" {
+func warnPlainVarIgnored(key, subject string, src envx.SecretSource, keySet bool) {
+	if src != envx.SecretSourceFile || !keySet {
 		return
 	}
-	slog.Warn("both the plain variable and its _FILE companion are set; the file wins and the plain variable is ignored, so unset it to keep the credential out of the process environment",
+	slog.Warn("the _FILE companion supplied the credential while the plain variable is also set, even if empty; the file wins and the plain variable is ignored, so unset it to keep credentials out of the process environment",
 		"variable", key, "file_variable", key+"_FILE", "credential", subject)
 }
 
@@ -395,57 +392,70 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 	return fmt.Errorf("%w. This value came from %s_FILE, not %s, so fix the file's content or the mount it points at", err, key, key)
 }
 
+// secretRead is where one credential came from: the channel envx answered
+// through and whether the plain KEY was present, even empty.
+type secretRead struct {
+	src    envx.SecretSource
+	keySet bool
+}
+
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair and applies this package's fail-closed policy. A secret file that
 // cannot be used fails startup and never falls back to the plain variable.
-func resolveSecret(key envx.Key, setButEmpty, missing error) (string, envx.SecretSource, error) {
-	if err := rejectBlankFileVar(key); err != nil {
-		return "", envx.SecretSourceNone, err
-	}
-	value, src, err := envx.SecretWithSource(key)
+func resolveSecret(key envx.Key, setButEmpty, missing error) (string, secretRead, error) {
+	value, src, keySet, err := envx.SecretWithSource(key)
+	read := secretRead{src: src, keySet: keySet}
 	switch {
 	case err == nil:
 		// Revealed for this package's own trim and parse only; each caller
 		// masks what it keeps (loadWebhook) or stores it hashed (BEAT_TOKENS).
-		return value.Reveal(), src, nil
+		return value.Reveal(), read, nil
 	case errors.As(err, new(*envx.MissingError)):
-		if v, ok := os.LookupEnv(string(key)); ok && v == "" {
-			return "", src, setButEmpty
+		if keySet {
+			return "", read, setButEmpty
 		}
-		return "", src, fmt.Errorf("%w: %w", missing, err)
+		return "", read, fmt.Errorf("%w: %w", missing, err)
 	default:
-		return "", src, secretFileError(string(key), err)
+		return "", read, secretFileError(string(key), err)
 	}
 }
 
-// errWebhookSetButEmpty is the refusal for a DISCORD_WEBHOOK_URL that is present
-// and carries no value: resolveSecret returns it for the present-but-empty
-// variable, and loadWebhook for a value with nothing visible left after the
-// trim, so the two cannot describe one misconfiguration differently.
+// errWebhookSetButEmpty is the refusal for a plain DISCORD_WEBHOOK_URL that is
+// present and carries no value: resolveSecret returns it for the
+// present-but-empty variable, and loadWebhook for a plain value with nothing
+// visible left after the trim, so the two cannot describe one
+// misconfiguration differently.
 var errWebhookSetButEmpty = errors.New("DISCORD_WEBHOOK_URL is set but empty. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
 
 // errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that was never
 // set; its present-but-empty twin is errWebhookSetButEmpty.
 var errWebhookRequired = errors.New("DISCORD_WEBHOOK_URL is required")
 
+// errWebhookFileHasNothingVisible is the refusal for a webhook file whose
+// content is only spaces and invisible runes that envx does not count as
+// blank, so the plain variable is not the one to blame.
+var errWebhookFileHasNothingVisible = errors.New("the file named by DISCORD_WEBHOOK_URL_FILE contains no visible characters. Put the HTTPS URL for DISCORD_WEBHOOK_URL in that file")
+
 // loadWebhook reads and shape-checks DISCORD_WEBHOOK_URL, returning the URL
-// and the channel it arrived through. Only https is accepted: the URL's own
-// path carries the webhook credential, so plain http would send it in
-// cleartext.
-func loadWebhook() (masked.Secret, envx.SecretSource, error) {
-	webhook, src, err := resolveSecret("DISCORD_WEBHOOK_URL", errWebhookSetButEmpty, errWebhookRequired)
+// and where it came from. Only https is accepted: the URL's own path carries
+// the webhook credential, so plain http would send it in cleartext.
+func loadWebhook() (masked.Secret, secretRead, error) {
+	webhook, read, err := resolveSecret("DISCORD_WEBHOOK_URL", errWebhookSetButEmpty, errWebhookRequired)
 	if err != nil {
-		return masked.Secret{}, src, err
+		return masked.Secret{}, read, err
 	}
 	webhook = strings.TrimFunc(webhook, invisibleInURL)
 	if webhook == "" {
-		return masked.Secret{}, src, fileSourcedValueError("DISCORD_WEBHOOK_URL", src, errWebhookSetButEmpty)
+		if read.src == envx.SecretSourceFile {
+			return masked.Secret{}, read, errWebhookFileHasNothingVisible
+		}
+		return masked.Secret{}, read, errWebhookSetButEmpty
 	}
 	if _, err := parseWebhookURL(webhook); err != nil {
-		return masked.Secret{}, src, fileSourcedValueError("DISCORD_WEBHOOK_URL",
-			src, fmt.Errorf("DISCORD_WEBHOOK_URL: %w", err))
+		return masked.Secret{}, read, fileSourcedValueError("DISCORD_WEBHOOK_URL",
+			read.src, fmt.Errorf("DISCORD_WEBHOOK_URL: %w", err))
 	}
-	return masked.NewSecret(webhook), src, nil
+	return masked.NewSecret(webhook), read, nil
 }
 
 // parseBeats parses the BEATS spec list: comma-separated "id:deadline"
@@ -453,9 +463,6 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 // [A-Za-z0-9][A-Za-z0-9_-]{0,63} and be unique; deadlines are Go durations
 // of at least minDeadline.
 func parseBeats(raw string) ([]Beat, error) {
-	// Count first, allocate second, and never materialize the split: sizing from
-	// the ENTRY count keeps BEATS' LENGTH out of the footprint. execve caps one
-	// env value at 32*PAGE_SIZE (128 KiB at 4 KiB pages, 512 KiB at 16 KiB), so
 	// Count first, allocate second, without materializing the split: sizing
 	// from the entry count keeps BEATS' length out of the footprint.
 	configured := 0
