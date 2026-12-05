@@ -30,16 +30,16 @@ type fakeSecretFile struct {
 
 func (f *fakeSecretFile) Stat() (fs.FileInfo, error) { return fakeSecretInfo{size: f.size}, nil }
 func (f *fakeSecretFile) Read(p []byte) (int, error) { return f.r.Read(p) }
-func (f *fakeSecretFile) Close() error               { return nil }
+func (*fakeSecretFile) Close() error                 { return nil }
 
 type fakeSecretInfo struct{ size int64 }
 
-func (i fakeSecretInfo) Name() string       { return "secret" }
-func (i fakeSecretInfo) Size() int64        { return i.size }
-func (i fakeSecretInfo) Mode() fs.FileMode  { return 0o600 }
-func (i fakeSecretInfo) ModTime() time.Time { return time.Time{} }
-func (i fakeSecretInfo) IsDir() bool        { return false }
-func (i fakeSecretInfo) Sys() any           { return nil }
+func (fakeSecretInfo) Name() string       { return "secret" }
+func (i fakeSecretInfo) Size() int64      { return i.size }
+func (fakeSecretInfo) Mode() fs.FileMode  { return 0o600 }
+func (fakeSecretInfo) ModTime() time.Time { return time.Time{} }
+func (fakeSecretInfo) IsDir() bool        { return false }
+func (fakeSecretInfo) Sys() any           { return nil }
 
 // envxSecretFileError returns the real error envx gives DISCORD_WEBHOOK_URL
 // when DISCORD_WEBHOOK_URL_FILE holds filePath and open answers the open.
