@@ -238,8 +238,8 @@ func missingRepeat() (time.Duration, error) {
 	}
 	repeat, err := time.ParseDuration(raw)
 	if err != nil {
-		return 0, fmt.Errorf("MISSING_REPEAT %.64q is not a Go duration. Use an explicit unit of m or h, "+
-			"for example 6h, or 0 to send one missing notice per outage", raw)
+		return 0, errors.New("MISSING_REPEAT is not a Go duration. Use an explicit unit of m or h, " +
+			"for example 6h, or 0 to send one missing notice per outage")
 	}
 	if repeat == 0 {
 		return 0, nil
@@ -308,8 +308,8 @@ func allowedHosts(opts []httpserver.HostAllowlistOption) (*httpserver.HostPolicy
 	names := strings.Split(os.Getenv(key), ",")
 	policy, invalid := httpserver.ParseHostList(names, opts...)
 	if len(invalid) > 0 {
-		// %q escapes an invisible rune pasted in with the hostname.
-		return nil, nil, fmt.Errorf("%s has %d entries no Host can ever match, so the allowlist knell would serve is not the one configured: %.64q. Use bare hostnames or IPs only, with no scheme, path or CIDR, for example localhost,10.0.0.5,knell.example.com. A lone port like :9190 belongs in LISTEN_ADDR", key, len(invalid), invalid[:min(len(invalid), 4)])
+		// By position, never by text: a miswired entry can hold a credential.
+		return nil, nil, fmt.Errorf("%s has %d entries no Host can ever match, so the allowlist knell would serve is not the one configured: %s. Use bare hostnames or IPs only, with no scheme, path or CIDR, for example localhost,10.0.0.5,knell.example.com. A lone port like :9190 belongs in LISTEN_ADDR", key, len(invalid), entryPositions(invalid))
 	}
 	return policy, names, nil
 }
@@ -323,10 +323,25 @@ func trustedProxies() []netip.Prefix {
 	nets, invalid := httpserver.ParseCIDRs(strings.Split(raw, ","))
 	if len(invalid) > 0 {
 		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them",
-			"ignored", fmt.Sprintf("%.64q", invalid[:min(len(invalid), 4)]),
+			"ignored", entryPositions(invalid),
 			"ignored_count", len(invalid), "trusted", len(nets))
 	}
 	return nets
+}
+
+// entryPositions renders the first four of a setting parser's refused
+// zero-based indexes as the one-based positions an operator counts in the
+// comma-separated value, such as "positions 2, 5", or "position 2" alone.
+func entryPositions(indexes []int) string {
+	shown := indexes[:min(len(indexes), 4)]
+	positions := make([]string, len(shown))
+	for i, index := range shown {
+		positions[i] = strconv.Itoa(index + 1)
+	}
+	if len(positions) == 1 {
+		return "position " + positions[0]
+	}
+	return "positions " + strings.Join(positions, ", ")
 }
 
 // logLevel resolves the log level: LOG_LEVEL when it parses, else info.
@@ -334,7 +349,7 @@ func logLevel() slog.Level {
 	raw := os.Getenv("LOG_LEVEL")
 	level, ok := slogx.ParseLevel(raw, slog.LevelInfo)
 	if !ok {
-		slog.Warn("invalid LOG_LEVEL, using info", "value", fmt.Sprintf("%.64s", raw))
+		slog.Warn("invalid LOG_LEVEL, using info")
 	}
 	return level
 }
@@ -478,13 +493,15 @@ func parseBeats(raw string) ([]Beat, error) {
 		return nil, fmt.Errorf("%d beats configured, maximum is %d", configured, maxBeats)
 	}
 	beats := make([]Beat, 0, configured)
-	seen := make(map[string]struct{}, configured)
+	seen := make(map[string]int, configured)
+	position := 0
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
 		}
-		b, err := parseBeatEntry(entry, seen)
+		position++
+		b, err := parseBeatEntry(entry, position, seen)
 		if err != nil {
 			return nil, err
 		}
@@ -493,34 +510,32 @@ func parseBeats(raw string) ([]Beat, error) {
 	return beats, nil
 }
 
-// parseBeatEntry validates one trimmed "id:deadline" entry and records the
-// id in seen. Checks run in the documented order: grammar, duplicate,
-// duration syntax, minimum deadline.
-func parseBeatEntry(entry string, seen map[string]struct{}) (Beat, error) {
+// parseBeatEntry validates one trimmed "id:deadline" entry, the position-th
+// non-blank one, and records its id in seen. Checks run in the documented
+// order: grammar, duplicate, duration syntax, minimum deadline. No error
+// quotes the entry: a BEATS swapped with BEAT_TOKENS holds bearer tokens.
+func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, error) {
 	id, rawDeadline, found := strings.Cut(entry, ":")
 	if !found {
-		return Beat{}, fmt.Errorf("entry %.64q is malformed because the expected form is \"id:deadline\"", entry)
+		return Beat{}, fmt.Errorf("entry %d is malformed because the expected form is \"id:deadline\"", position)
 	}
 	id = strings.TrimSpace(id)
 	if !beatIDPattern.MatchString(id) {
-		return Beat{}, fmt.Errorf("entry %.64q is invalid because its id must match %s", entry, beatIDPattern)
+		return Beat{}, fmt.Errorf("entry %d is invalid because its id must match %s", position, beatIDPattern)
 	}
-	if _, dup := seen[id]; dup {
-		return Beat{}, fmt.Errorf("entry %.64q has a duplicate id %.64q", entry, id)
+	if first, dup := seen[id]; dup {
+		return Beat{}, fmt.Errorf("entry %d has a duplicate id, the id of entry %d", position, first)
 	}
-	rawDeadline = strings.TrimSpace(rawDeadline)
-	deadline, err := time.ParseDuration(rawDeadline)
+	deadline, err := time.ParseDuration(strings.TrimSpace(rawDeadline))
 	if err != nil {
-		// The operand is stated here rather than through the stdlib message,
-		// which quotes it a second time unbounded.
-		return Beat{}, fmt.Errorf("entry %.64q has invalid deadline %.64q. Use a Go duration "+
+		return Beat{}, fmt.Errorf("entry %d has an invalid deadline. Use a Go duration "+
 			"with an explicit unit of s, m or h, for example 30s, 20m or 26h. There is no day "+
-			"unit, so a daily job is 26h", entry, rawDeadline)
+			"unit, so a daily job is 26h", position)
 	}
 	if deadline < minDeadline {
-		return Beat{}, fmt.Errorf("entry %.64q has a deadline below minimum %s", entry, minDeadline)
+		return Beat{}, fmt.Errorf("entry %d has a deadline below minimum %s", position, minDeadline)
 	}
-	seen[id] = struct{}{}
+	seen[id] = position
 	return Beat{ID: id, Deadline: deadline}, nil
 }
 

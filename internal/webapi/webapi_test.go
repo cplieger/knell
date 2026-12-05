@@ -1666,7 +1666,7 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 
 	trusted, invalid := httpserver.ParseCIDRs([]string{"192.0.2.0/24"})
 	if len(invalid) > 0 {
-		t.Fatalf("ParseCIDRs rejected %v; the fixture must be a valid trusted-proxy set", invalid)
+		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalid)
 	}
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := New(b, withProxies(depsFor(testBeatToken, b.ids()...), trusted))
@@ -1726,7 +1726,7 @@ func hostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
 	t.Helper()
 	policy, invalid := httpserver.ParseHostList(strings.Split(entries, ","), HostPolicyOptions()...)
 	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList(%q) reported invalid entries %v; the fixture must be usable", entries, invalid)
+		t.Fatalf("ParseHostList(%q) rejected the entries at indexes %v; the fixture must be usable", entries, invalid)
 	}
 	return policy
 }

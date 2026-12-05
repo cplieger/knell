@@ -24,11 +24,13 @@ func blamedList(detail string) string {
 func TestStatusDetailBoundsAHostileErrorObject(t *testing.T) {
 	t.Parallel()
 
-	// A code at the class limit, and one rune past it. The tag keeps the four
-	// long codes of the length case distinguishable.
-	atLimit := func(tag string) string { return "A_" + strings.Repeat("Z", maxErrorCodeBytes-3) + tag }
-	pastLimit := "A_" + strings.Repeat("Z", maxErrorCodeBytes-1)
 	blames := func(code string) string { return `{"_errors":[{"code":"` + code + `"}]}` }
+	// A long allowlisted path under top, so three entries pass the length cap
+	// while staying under the entry cap.
+	deep := func(top string) string {
+		return `"` + top + `":{"allowed_mentions":{"allowed_mentions":{"allowed_mentions":` +
+			blames("MAX_EMBED_SIZE_EXCEEDED") + `}}}`
+	}
 
 	for name, tc := range map[string]struct {
 		body    string
@@ -45,34 +47,33 @@ func TestStatusDetailBoundsAHostileErrorObject(t *testing.T) {
 		},
 		"more blamed fields than the entry cap ends truncated": {
 			body: `{"code":50035,"errors":{` +
-				`"color":` + blames("A_B") + `,` +
-				`"content":` + blames("A_B") + `,` +
-				`"description":` + blames("A_B") + `,` +
-				`"name":` + blames("A_B") + `,` +
-				`"timestamp":` + blames("A_B") + `,` +
-				`"title":` + blames("A_B") + `}}`,
-			want:    []string{"Discord error code 50035", "color: A_B", "truncated]"},
+				`"color":` + blames("BASE_TYPE_REQUIRED") + `,` +
+				`"content":` + blames("BASE_TYPE_REQUIRED") + `,` +
+				`"description":` + blames("BASE_TYPE_REQUIRED") + `,` +
+				`"name":` + blames("BASE_TYPE_REQUIRED") + `,` +
+				`"timestamp":` + blames("BASE_TYPE_REQUIRED") + `,` +
+				`"title":` + blames("BASE_TYPE_REQUIRED") + `}}`,
+			want:    []string{"Discord error code 50035", "color: BASE_TYPE_REQUIRED", "truncated]"},
 			notWant: []string{"timestamp", "title"},
 		},
-		// Four entries short enough to clear the entry cap but not the length
-		// cap, so this case fails only when the length cap is gone.
+		// Three entries clear the entry cap but not the length cap, so this
+		// case fails only when the length cap is gone.
 		"a list past the length cap ends truncated": {
-			body: `{"code":50035,"errors":{` +
-				`"color":` + blames(atLimit("1")) + `,` +
-				`"content":` + blames(atLimit("2")) + `,` +
-				`"description":` + blames(atLimit("3")) + `,` +
-				`"name":` + blames(atLimit("4")) + `}}`,
-			want:    []string{atLimit("1"), "truncated]"},
-			notWant: []string{atLimit("4")},
+			body: `{"code":50035,"errors":{` + deep("color") + `,` + deep("content") + `,` + deep("description") + `}}`,
+			want: []string{
+				"color.allowed_mentions.allowed_mentions.allowed_mentions: MAX_EMBED_SIZE_EXCEEDED",
+				"truncated]",
+			},
+			notWant: []string{"description"},
 		},
 		"a key outside knell's own payload is published as a question mark": {
-			body:    `{"code":50035,"errors":{"1234567890abcdef":` + blames("A_B") + `}}`,
-			want:    []string{"[?: A_B]"},
+			body:    `{"code":50035,"errors":{"1234567890abcdef":` + blames("BASE_TYPE_REQUIRED") + `}}`,
+			want:    []string{"[?: BASE_TYPE_REQUIRED]"},
 			notWant: []string{"1234567890abcdef"},
 		},
 		"an index too wide for the payload is published as a question mark": {
-			body:    `{"code":50035,"errors":{"embeds":{"123":` + blames("A_B") + `}}}`,
-			want:    []string{"[embeds.?: A_B]"},
+			body:    `{"code":50035,"errors":{"embeds":{"123":` + blames("BASE_TYPE_REQUIRED") + `}}}`,
+			want:    []string{"[embeds.?: BASE_TYPE_REQUIRED]"},
 			notWant: []string{"123:"},
 		},
 		// A code is refused rather than rewritten, so a control character can
@@ -87,24 +88,41 @@ func TestStatusDetailBoundsAHostileErrorObject(t *testing.T) {
 			want:    []string{"[content]"},
 			notWant: []string{"plainsegment", "n0tAcode"},
 		},
-		"a code past the code cap is dropped": {
-			body:    `{"code":50035,"errors":{"content":` + blames(pastLimit) + `}}`,
+		// A relay holding the whole URL can echo a path segment shaped like a
+		// Discord code; only a listed code is ever published.
+		"an unlisted code of Discord's shape is dropped": {
+			body:    `{"code":50035,"errors":{"content":` + blames("BACKUP_RELAY_CANARY") + `}}`,
 			want:    []string{"[content]"},
-			notWant: []string{pastLimit},
+			notWant: []string{"BACKUP_RELAY_CANARY"},
 		},
-		// The endpoint answering the POST holds the whole webhook URL, so it is
-		// the one party able to echo the path's own id back inside a code that
-		// otherwise clears the class. A snowflake is a long digit run.
-		"a code carrying a path id is dropped": {
-			body:    `{"code":50035,"errors":{"content":` + blames("A_1401234567890123456") + `}}`,
+		"a listed code with a suffix is dropped": {
+			body:    `{"code":50035,"errors":{"content":` + blames("BASE_TYPE_REQUIRED_X") + `}}`,
 			want:    []string{"[content]"},
-			notWant: []string{"1401234567890123456"},
+			notWant: []string{"BASE_TYPE_REQUIRED"},
 		},
-		// The boundary from the other side: a code at the digit-run limit is
-		// still published, so the limit cannot be tightened without a red test.
-		"a code at the digit-run limit is published": {
-			body: `{"code":50035,"errors":{"content":` + blames("BASE_TYPE_MAX_25") + `}}`,
-			want: []string{"[content: BASE_TYPE_MAX_25]"},
+		"a listed code is published": {
+			body: `{"code":50035,"errors":{"content":` + blames("BASE_TYPE_MAX_LENGTH") + `}}`,
+			want: []string{"[content: BASE_TYPE_MAX_LENGTH]"},
+		},
+		"an unlisted top-level code is not published": {
+			body:    `{"code":1401234567,"errors":{"content":` + blames("BASE_TYPE_REQUIRED") + `}}`,
+			want:    []string{"unrecognized Discord error code [content: BASE_TYPE_REQUIRED]"},
+			notWant: []string{"1401234567"},
+		},
+		"the unknown webhook service code is published": {
+			body: `{"code":10016}`,
+			want: []string{": Discord error code 10016"},
+		},
+		// Past int64, so only a decode of the code on its own keeps the fields.
+		"an out-of-range code keeps the blamed fields": {
+			body:    `{"code":9223372036854775808,"errors":{"content":` + blames("BASE_TYPE_MAX_LENGTH") + `}}`,
+			want:    []string{"unrecognized Discord error code [content: BASE_TYPE_MAX_LENGTH]"},
+			notWant: []string{"9223372036854775808"},
+		},
+		"a fractional code keeps the blamed fields": {
+			body:    `{"code":50035.5,"errors":{"content":` + blames("BASE_TYPE_MAX_LENGTH") + `}}`,
+			want:    []string{"unrecognized Discord error code [content: BASE_TYPE_MAX_LENGTH]"},
+			notWant: []string{"50035"},
 		},
 		"an errors value that is not an object leaves the code alone": {
 			body:    `{"code":50035,"errors":"remote prose about the request"}`,
@@ -122,7 +140,7 @@ func TestStatusDetailBoundsAHostileErrorObject(t *testing.T) {
 			if len(tc.body) > maxErrorBodyBytes {
 				t.Fatalf("setup: the body is %d bytes, past the %d-byte read cap, so it is dropped before the walk and this case asserts nothing", len(tc.body), maxErrorBodyBytes)
 			}
-			detail := statusDetail(strings.NewReader(tc.body))
+			detail := statusDetail(strings.NewReader(tc.body), nil)
 			for _, want := range tc.want {
 				if !strings.Contains(detail, want) {
 					t.Errorf("statusDetail = %q, want it to report %q", detail, want)
@@ -148,6 +166,70 @@ func TestStatusDetailBoundsAHostileErrorObject(t *testing.T) {
 			// One entry over the cap is the truncation marker itself.
 			if entries := strings.Split(list, "; "); len(entries) > maxErrorFields+1 {
 				t.Errorf("statusDetail's blamed list has %d entries (%q), want at most %d plus the truncation marker", len(entries), list, maxErrorFields)
+			}
+		})
+	}
+}
+
+// TestStatusDetailSuppressesACodeEchoingTheWebhookURL covers a relay that
+// answers with a listed code equal to a component of the configured URL: the
+// code may be the credential, so it is not published, while the same body
+// against an unrelated URL still renders it.
+func TestStatusDetailSuppressesACodeEchoingTheWebhookURL(t *testing.T) {
+	t.Parallel()
+
+	const unrelated = "https://discord.example/api/webhooks/1234567890/unrelatedsegment"
+	for name, tc := range map[string]struct {
+		webhookURL string
+		body       string
+		want       string
+		notWant    string
+	}{
+		"form code equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/1234567890/BASE_TYPE_REQUIRED",
+			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
+			want:       ": Discord error code 50035 [content]",
+			notWant:    "BASE_TYPE_REQUIRED",
+		},
+		"form code equal to a host label in another case": {
+			webhookURL: "https://base_type_required.example/hooks/1",
+			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
+			want:       ": Discord error code 50035 [content]",
+			notWant:    "BASE_TYPE_REQUIRED",
+		},
+		"numeric code equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/50035/plainsegment",
+			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
+			want:       ": unrecognized Discord error code [content: BASE_TYPE_REQUIRED]",
+			notWant:    "50035",
+		},
+		"numeric code equal to the port": {
+			webhookURL: "https://discord.example:50035/hooks/1",
+			body:       `{"code":50035}`,
+			want:       ": unrecognized Discord error code",
+			notWant:    "50035",
+		},
+		"numeric code equal to a query value": {
+			webhookURL: "https://discord.example/hooks/1?wait=50035",
+			body:       `{"code":50035}`,
+			want:       ": unrecognized Discord error code",
+			notWant:    "50035",
+		},
+		"both codes against an unrelated URL": {
+			webhookURL: unrelated,
+			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
+			want:       ": Discord error code 50035 [content: BASE_TYPE_REQUIRED]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			detail := statusDetail(strings.NewReader(tc.body), urlComponents(tc.webhookURL))
+			if detail != tc.want {
+				t.Errorf("statusDetail = %q, want %q", detail, tc.want)
+			}
+			if tc.notWant != "" && strings.Contains(detail, tc.notWant) {
+				t.Errorf("statusDetail = %q, publishes %q, a component of the configured URL", detail, tc.notWant)
 			}
 		})
 	}

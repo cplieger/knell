@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -474,9 +475,9 @@ func TestSafeTransportErrorKeepsTheURLOutWithoutBreakingTheChain(t *testing.T) {
 
 	// net/http's *url.Error is the only error shape that embeds the request URL,
 	// and a webhook URL's path is its credential. safeTransportError replaces the
-	// message entirely, so its Unwrap chain is all that watch's shutdown exemption
-	// (errors.Is(err, context.Canceled)) and httpclient's transient classification
-	// can read. Nothing here publishes remote text or interpolates d.url, so no
+	// message entirely, so its classifications are all that watch's shutdown
+	// exemption (errors.Is(err, context.Canceled)) and httpclient's transient
+	// classification can read. Nothing here publishes remote text or interpolates d.url, so no
 	// text-matching backstop exists.
 	const secret = "verysecretchaintoken"
 	rawURL := "https://discord.example/api/webhooks/1234567890/" + secret
@@ -549,10 +550,90 @@ func TestNestedURLErrorsAreFullyReducedBeforeClassification(t *testing.T) {
 			}
 		}
 	}
-	// The reduction must not cost the chain: watch keys its shutdown exemption
-	// and httpclient keys transient classification on errors.Is/As.
-	if !errors.Is(got, remote) {
-		t.Errorf("safeTransportError dropped the cause from the chain: %v", got)
+	// The remote-text cause is not reachable either: a caller walking the chain
+	// to log a cause would print the credential.
+	for _, reached := range unwrapAll(got) {
+		if errors.Is(reached, remote) || strings.Contains(reached.Error(), secret) {
+			t.Errorf("safeTransportError's chain reaches the remote-text cause: %v", reached)
+		}
+	}
+}
+
+// unwrapAll is err and every error an Unwrap walk reaches from it.
+func unwrapAll(err error) []error {
+	var out []error
+	queue := []error{err}
+	for len(queue) > 0 {
+		e := queue[0]
+		queue = queue[1:]
+		if e == nil {
+			continue
+		}
+		out = append(out, e)
+		switch x := e.(type) {
+		case interface{ Unwrap() error }:
+			queue = append(queue, x.Unwrap())
+		case interface{ Unwrap() []error }:
+			queue = append(queue, x.Unwrap()...)
+		}
+	}
+	return out
+}
+
+// TestSafeTransportErrorKeepsTheClassificationsCallersRead pins what survives
+// the reduction: cancellation and deadline for watch and httpclient's
+// terminal-context check, the transient verdict for httpclient's retry, and
+// httpclient's redirect refusal, whose Error renders an origin only. Every
+// error the chain reaches is checked for the credential.
+func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
+	t.Parallel()
+
+	const secret = "verysecretclasstoken"
+	rawURL := "https://discord.example/api/webhooks/1234567890/" + secret
+	wrap := func(cause error) error { return &url.Error{Op: "Post", URL: rawURL, Err: cause} }
+	refused := &httpclient.RedirectRefusedError{Origin: "https://other.example", Reason: httpclient.RedirectOtherOrigin}
+
+	for name, tc := range map[string]struct {
+		in            error
+		wantCanceled  bool
+		wantDeadline  bool
+		wantTransient bool
+		wantRedirect  bool
+	}{
+		"canceled":           {in: wrap(context.Canceled), wantCanceled: true},
+		"caller deadline":    {in: wrap(context.DeadlineExceeded), wantDeadline: true},
+		"refused connection": {in: wrap(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}), wantTransient: true},
+		"redirect refusal":   {in: wrap(fmt.Errorf("checking redirect: %w", refused)), wantRedirect: true},
+		"remote text":        {in: wrap(errors.New(`parse "/api/webhooks/1234567890/` + secret + `%zz": invalid URL escape`))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := safeTransportError(tc.in)
+			if is := errors.Is(got, context.Canceled); is != tc.wantCanceled {
+				t.Errorf("errors.Is(got, context.Canceled) = %t, want %t", is, tc.wantCanceled)
+			}
+			if is := errors.Is(got, context.DeadlineExceeded); is != tc.wantDeadline {
+				t.Errorf("errors.Is(got, context.DeadlineExceeded) = %t, want %t", is, tc.wantDeadline)
+			}
+			if is := httpclient.IsTransient(got); is != tc.wantTransient {
+				t.Errorf("httpclient.IsTransient(got) = %t, want %t", is, tc.wantTransient)
+			}
+			r, ok := errors.AsType[*httpclient.RedirectRefusedError](got)
+			if ok != tc.wantRedirect || (ok && r.Reason != httpclient.RedirectOtherOrigin) {
+				t.Errorf("errors.AsType[*httpclient.RedirectRefusedError](got) = %v, %t, want the refusal only when the cause held one", r, ok)
+			}
+			if ok && r.Origin != "" {
+				t.Errorf("the recovered refusal keeps Origin %q, want none: a relay can build the hop target from the credential", r.Origin)
+			}
+			for _, reached := range unwrapAll(got) {
+				for _, leak := range []string{secret, "/api/webhooks/", "discord.example"} {
+					if strings.Contains(reached.Error(), leak) {
+						t.Errorf("an error the chain reaches keeps %q: %v", leak, reached)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -572,6 +653,27 @@ func TestSafeTransportErrorNeverReducesAFailureToNil(t *testing.T) {
 	}
 	if strings.Contains(got.Error(), secret) {
 		t.Errorf("the reduced error leaks the webhook credential: %v", got)
+	}
+}
+
+// TestFormattedNotifierNeverRendersTheWebhookCredential covers a notifier that
+// reaches a debug line, a test failure or a panic value: the webhook URL is
+// held only masked, so no verb renders its credential components.
+func TestFormattedNotifierNeverRendersTheWebhookCredential(t *testing.T) {
+	t.Parallel()
+	const id, token = "1234567890", "verysecretformattoken"
+	d := New(masked.NewSecret("https://discord.com/api/webhooks/"+id+"/"+token+"?thread_id=secretthread"), "node-1")
+	t.Cleanup(d.Close)
+
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		for name, v := range map[string]any{"value": *d, "pointer": d} {
+			got := fmt.Sprintf(verb, v)
+			for _, part := range []string{id, token, "secretthread"} {
+				if strings.Contains(got, part) {
+					t.Errorf("Sprintf(%q, %s) = %q, renders the credential component %q", verb, name, got, part)
+				}
+			}
+		}
 	}
 }
 
@@ -598,6 +700,127 @@ func TestDeliveryLogsNeverLeakWebhookURL(t *testing.T) {
 	requireLogged(t, rec)
 	if rec.Contains(secret) || rec.AttrContains("", "", secret) {
 		t.Errorf("delivery logs leak the webhook credential; records = %v", rec.Records())
+	}
+}
+
+// TestStatusBodyNeverPublishesAnUnrecognizedCode covers a relay that echoes a
+// credential segment back as a code, in both positions a code is read from.
+// Both surfaces are asserted: the returned error, which watch logs as its
+// error attribute, and httpclient.Do's retry lines.
+func TestStatusBodyNeverPublishesAnUnrecognizedCode(t *testing.T) {
+	// Not t.Parallel: slog.Default() is process-global.
+	for name, tc := range map[string]struct {
+		body   string
+		canary string
+		detail string
+	}{
+		"form code":      {body: `{"code":50035,"errors":{"content":{"_errors":[{"code":"BACKUP_RELAY_CANARY"}]}}}`, canary: "BACKUP_RELAY_CANARY", detail: "Discord error code 50035 [content]"},
+		"top-level code": {body: `{"code":1401234567}`, canary: "1401234567", detail: "unrecognized Discord error code"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			rec := captureDeliveryLogs(t)
+			d := newTestNotifier(t, srv.URL+"/hooks/"+tc.canary, "node-1")
+			t.Cleanup(d.Close)
+
+			err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
+			if err == nil {
+				t.Fatal("BeatMissing against a persistent 503 = nil, want error")
+			}
+			requireLogged(t, rec)
+			if !strings.Contains(err.Error(), "HTTP 503") {
+				t.Fatalf("err = %v, want the HTTP 503 status error", err)
+			}
+			// The rendered detail proves the body was read and walked.
+			if !strings.Contains(err.Error(), tc.detail) {
+				t.Errorf("err = %v, want the detail %q", err, tc.detail)
+			}
+			if strings.Contains(err.Error(), tc.canary) {
+				t.Errorf("err = %v, publishes the unrecognized code %q", err, tc.canary)
+			}
+			if rec.Contains(tc.canary) || rec.AttrContains("", "", tc.canary) {
+				t.Errorf("delivery logs publish the unrecognized code %q; records = %v", tc.canary, rec.Records())
+			}
+		})
+	}
+}
+
+// TestDeliveryWithholdsAListedCodeTheWebhookURLContains covers the delivery
+// path's echo check: a relay answering with a listed code and a listed form
+// code that both appear in the configured URL gets neither published.
+func TestDeliveryWithholdsAListedCodeTheWebhookURLContains(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`))
+	}))
+	defer srv.Close()
+
+	d := newTestNotifier(t, srv.URL+"/hooks/50035/BASE_TYPE_REQUIRED", "node-1")
+	t.Cleanup(d.Close)
+
+	err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
+	if err == nil {
+		t.Fatal("BeatMissing against a 400 = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "unrecognized Discord error code [content]") {
+		t.Errorf("err = %v, want the detail %q", err, "unrecognized Discord error code [content]")
+	}
+	for _, echo := range []string{"50035", "BASE_TYPE_REQUIRED"} {
+		if strings.Contains(err.Error(), echo) {
+			t.Errorf("err = %v, publishes %q, a component of the configured URL", err, echo)
+		}
+	}
+}
+
+// TestWatcherLogsTheSafeDetailOfAFailedDelivery follows a refused notice to
+// the line an operator reads: the watcher's error attribute carries the
+// rendered detail and not the unlisted code a relay echoed.
+func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
+	// Not t.Parallel: slog.Default() is process-global.
+	const canary = "BACKUP_RELAY_CANARY"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":50035,"errors":{"content":{"_errors":[{"code":"` + canary + `"}]}}}`))
+	}))
+	defer srv.Close()
+
+	rec := captureDeliveryLogs(t)
+	d := newTestNotifier(t, srv.URL+"/hooks/"+canary, "node-1")
+	t.Cleanup(d.Close)
+
+	// Started an hour ago with a one-minute deadline, so the first sweep finds
+	// the beat missing.
+	w := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, time.Now, time.Now().Add(-time.Hour))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Run(ctx, 10*time.Millisecond)
+	}()
+	const failed = "missing notification failed"
+	var logged string
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if v, ok := rec.AttrValue(failed, "error"); ok {
+			logged = v
+			break
+		}
+	}
+	cancel()
+	<-done
+	if logged == "" {
+		t.Fatalf("no %q record with an error attribute; records = %v", failed, rec.Records())
+	}
+	if !strings.Contains(logged, "HTTP 503") || !strings.Contains(logged, "Discord error code 50035 [content]") {
+		t.Errorf("the watcher's error attribute = %q, want the status and the detail Discord error code 50035 [content]", logged)
+	}
+	if rec.Contains(canary) || rec.AttrContains("", "", canary) {
+		t.Errorf("the logs publish the unrecognized code %q; records = %v", canary, rec.Records())
 	}
 }
 
@@ -691,9 +914,9 @@ func TestStatusBodyReportsDiscordErrorCode(t *testing.T) {
 	t.Parallel()
 
 	// Discord names why it rejected a POST as a numeric code and which field it
-	// blamed in a nested "errors" object. Only the number, reported bare since
-	// knell claims no meaning for it, and the blamed paths, mapped onto knell's
-	// own payload field names with a class-gated machine code each, are
+	// blamed in a nested "errors" object. Only a listed number, reported bare
+	// since knell claims no meaning for it, and the blamed paths, mapped onto
+	// knell's own payload field names with a listed form code each, are
 	// published; every prose string is the other end's. A body with no code
 	// leaves the status as the verdict. Each case uses a non-transient status.
 	for name, tc := range map[string]struct {
@@ -735,13 +958,12 @@ func TestStatusBodyReportsDiscordErrorCode(t *testing.T) {
 			want:    []string{"Discord error code 50035", "embeds.0.fields.0.name: BASE_TYPE_REQUIRED"},
 			notWant: []string{"Invalid Form Body", "This field is required"},
 		},
-		"unmapped code is reported bare": {
+		"listed code is reported bare": {
 			status: http.StatusBadRequest,
 			body:   `{"message": "Some Future Rejection", "code": 40333}`,
 			want:   []string{"Discord error code 40333"},
-			// No invented meaning, and none of Discord's own words: a
-			// parenthesis after the number would be knell claiming to know
-			// what 40333 means.
+			// No meaning, and none of Discord's own words: a parenthesis after
+			// the number would be knell claiming to say what 40333 means.
 			notWant: []string{"Some Future Rejection", "40333 ("},
 		},
 		"non-JSON body leaves the status alone": {
@@ -1211,9 +1433,9 @@ func TestCanceledDeliveryErrorIsCanceled(t *testing.T) {
 	// errors.Is(err, context.Canceled): an abandoned send must not count
 	// as failed (KnellNotifyFailing would page on every shutdown). That
 	// contract crosses post's whole wrap chain (client error -> safeTransportError,
-	// whose Error() renders only knell's phrase and whose Unwrap is the only thing
-	// carrying the cause -> %w wrap), so pin it against the real
-	// notifier: dropping transportError.Unwrap fails here, not in watch.
+	// whose Error() renders only knell's phrase and whose Is is the only thing
+	// carrying the cancellation -> %w wrap), so pin it against the real
+	// notifier: dropping transportError.Is fails here, not in watch.
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
