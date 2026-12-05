@@ -22,14 +22,29 @@ const reexecMain = "knell-test-reexec-main"
 // TestMain re-executes the test binary as knell itself when its first
 // argument is reexecMain, so main()'s argv dispatch, which ends in os.Exit on
 // every branch, can be observed from a child process. The sentinel is removed
-// before main() reads os.Args. Otherwise it just runs the package's tests.
+// before main() reads os.Args. Otherwise it clears knell's settings, so an
+// ambient value cannot change which gate a fixture reaches, and runs the
+// package's tests. The child keeps the environment its parent composed.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == reexecMain {
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 		main()
 		return
 	}
+	for _, key := range knellSettings {
+		if err := os.Unsetenv(key); err != nil {
+			panic(err)
+		}
+	}
 	os.Exit(m.Run())
+}
+
+// knellSettings is every variable knell's configuration reads.
+var knellSettings = []string{
+	"ALLOWED_HOSTS", "BEATS", "BEAT_TOKEN", "BEAT_TOKEN_FILE", "BEAT_TOKENS",
+	"BEAT_TOKENS_FILE", "DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL_FILE",
+	"LISTEN_ADDR", "LOG_LEVEL", "MISSING_REPEAT", "NODE_NAME",
+	"OPS_LISTEN_ADDR", "TRUSTED_PROXIES",
 }
 
 // childEnv builds a re-executed knell child's environment: the parent's, with

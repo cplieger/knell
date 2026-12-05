@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,8 @@ func TestMain(m *testing.M) {
 	for _, key := range []string{
 		"ALLOWED_HOSTS",
 		"BEATS",
+		"BEAT_TOKEN",
+		"BEAT_TOKEN_FILE",
 		"BEAT_TOKENS",
 		"BEAT_TOKENS_FILE",
 		"DISCORD_WEBHOOK_URL",
@@ -443,20 +446,32 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 // refusal is the one signal that cannot be mistaken for a working observer, so
 // neither an absent variable nor a present-but-empty one may start.
 func TestLoadRefusesWithoutABeatToken(t *testing.T) {
-	tests := map[string]func(t *testing.T){
-		"absent": func(t *testing.T) {
-			unsetEnv(t, "BEAT_TOKENS")
-			unsetEnv(t, "BEAT_TOKENS_FILE")
+	tests := map[string]struct {
+		setup     func(t *testing.T)
+		want      error
+		diagnosis string
+	}{
+		"absent": {
+			setup: func(t *testing.T) {
+				unsetEnv(t, "BEAT_TOKENS")
+				unsetEnv(t, "BEAT_TOKENS_FILE")
+			},
+			want:      errBeatTokensRequired,
+			diagnosis: "BEAT_TOKENS is required.",
 		},
-		"present but empty": func(t *testing.T) {
-			t.Setenv("BEAT_TOKENS", "")
-			unsetEnv(t, "BEAT_TOKENS_FILE")
+		"present but empty": {
+			setup: func(t *testing.T) {
+				t.Setenv("BEAT_TOKENS", "")
+				unsetEnv(t, "BEAT_TOKENS_FILE")
+			},
+			want:      errBeatTokensSetButEmpty,
+			diagnosis: "BEAT_TOKENS is set but empty.",
 		},
 	}
-	for name, setup := range tests {
+	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			setValidLoadEnv(t)
-			setup(t)
+			tt.setup(t)
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
@@ -465,9 +480,15 @@ func TestLoadRefusesWithoutABeatToken(t *testing.T) {
 			// The message has to name the variable and what to do next: this is
 			// the refusal a first deployment meets, and the container
 			// crash-loops on it.
-			for _, want := range []string{"BEAT_TOKENS", "16"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("Load() error = %q, want it to mention %q so the operator knows what to set", err, want)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("Load() error = %q, want %q: an unset variable and one set to nothing get different next moves", err, tt.want)
+			}
+			if !strings.Contains(err.Error(), tt.diagnosis) {
+				t.Errorf("Load() error = %q, want the diagnosis %q", err, tt.diagnosis)
+			}
+			for _, remedy := range []string{"<beats>:<token>", "openssl rand -hex 16", "BEAT_TOKENS_FILE"} {
+				if !strings.Contains(err.Error(), remedy) {
+					t.Errorf("Load() error = %q, want the remedy to mention %q: the operator needs the entry shape and a way to generate a token", err, remedy)
 				}
 			}
 		})
@@ -641,6 +662,96 @@ func TestLoadWebhookFileWinsOverPlainVar(t *testing.T) {
 	}
 }
 
+// TestLoadWarnsWhenAFileWinsOverAnyPresentPlainVar pins the advisory's
+// trigger as envx's keySet: with a valid _FILE, a plain variable present even
+// empty is one to unset, and an absent one is not.
+func TestLoadWarnsWhenAFileWinsOverAnyPresentPlainVar(t *testing.T) {
+	// Serial: capture.Default swaps the process-global slog default.
+	for _, key := range []string{"BEAT_TOKENS", "DISCORD_WEBHOOK_URL"} {
+		for name, tc := range map[string]struct {
+			plain    *string
+			wantWarn bool
+		}{
+			"plain absent":   {plain: nil, wantWarn: false},
+			"plain empty":    {plain: new(""), wantWarn: true},
+			"plain nonempty": {plain: new("stale-plain-value"), wantWarn: true},
+		} {
+			t.Run(key+" "+name, func(t *testing.T) {
+				const dirMarker, tokenMarker, hookMarker = "knelldirmarker", "knelltokenfilemarker", "knellhookfilemarker"
+				dir := filepath.Join(t.TempDir(), dirMarker)
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				tokenFile := filepath.Join(dir, tokenMarker)
+				hookFile := filepath.Join(dir, hookMarker)
+				if err := os.WriteFile(tokenFile, []byte("api:file-borne-beat-token\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				setValidLoadEnv(t)
+				unsetEnv(t, "BEAT_TOKENS")
+				unsetEnv(t, "DISCORD_WEBHOOK_URL")
+				t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
+				if tc.plain != nil {
+					t.Setenv(key, *tc.plain)
+				}
+				rec := capture.Default(t)
+
+				if _, err := Load(maxNodeNameBytes); err != nil {
+					t.Fatalf("Load() error: %v", err)
+				}
+				if got := rec.HasAttr("the plain variable is ignored", "variable", key); got != tc.wantWarn {
+					t.Errorf("advisory naming %s = %v, want %v; log %v", key, got, tc.wantWarn, rec.Messages())
+				}
+				if rec.Count("the plain variable is ignored") > 1 {
+					t.Errorf("advisory fired for a credential whose plain variable is absent; log %v", rec.Messages())
+				}
+				if tc.wantWarn && !rec.HasAttr("the plain variable is ignored", "file_variable", key+"_FILE") {
+					t.Errorf("advisory for %s lacks file_variable=%s_FILE; log %v", key, key, rec.Messages())
+				}
+				for _, marker := range []string{dirMarker, tokenMarker, hookMarker} {
+					if rec.Contains(marker) || rec.AttrContains("", "", marker) {
+						t.Errorf("log %v carries %q from a _FILE path", rec.Messages(), marker)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestWarnPlainVarIgnoredTrustsTheSavedKeySet pins the advisory to the keySet
+// envx reported with the read: the environment is set up opposite to it, so a
+// second os.LookupEnv in place of the saved flag fails both directions.
+func TestWarnPlainVarIgnoredTrustsTheSavedKeySet(t *testing.T) {
+	// Serial: capture.Default swaps the process-global slog default.
+	const msg = "the plain variable is ignored"
+	for _, key := range []string{"BEAT_TOKENS", "DISCORD_WEBHOOK_URL"} {
+		for _, keySet := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s keySet=%v", key, keySet), func(t *testing.T) {
+				if keySet {
+					unsetEnv(t, key)
+				} else {
+					t.Setenv(key, "present-plain-value")
+				}
+				rec := capture.Default(t)
+
+				warnPlainVarIgnored(key, "credential", envx.SecretSourceFile, keySet)
+
+				want := 0
+				if keySet {
+					want = 1
+				}
+				if got := rec.CountLevel(slog.LevelWarn, msg); got != want || rec.Len() != want {
+					t.Errorf("WARN advisories = %d of %d records, want exactly %d; log %v", got, rec.Len(), want, rec.Messages())
+				}
+			})
+		}
+	}
+}
+
 func TestLoadRejectsUnreadableWebhookFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-webhook")
 	setValidLoadEnv(t)
@@ -651,8 +762,17 @@ func TestLoadRejectsUnreadableWebhookFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with unreadable DISCORD_WEBHOOK_URL_FILE = nil, want error (the secret file must not silently fall back to the environment value)")
 	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL") {
-		t.Errorf("error = %q, want DISCORD_WEBHOOK_URL context", err)
+	if !strings.Contains(err.Error(), "secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE") {
+		t.Errorf("error = %q, want both variable names", err)
+	}
+	if !errors.Is(err, envx.ErrSecretFileUnreadable) {
+		t.Errorf("errors.Is(err, envx.ErrSecretFileUnreadable) = false for %q", err)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("errors.Is(err, fs.ErrNotExist) = false for %q", err)
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		t.Errorf("error chain holds an *fs.PathError, which renders the file path: %q", err)
 	}
 	if strings.Contains(err.Error(), "discord.example") {
 		t.Errorf("error leaks the fallback webhook URL: %v", err)
@@ -714,9 +834,9 @@ func TestLoadNeverAdvisesUnsettingThePlainVarWrongly(t *testing.T) {
 			wantErr: true,
 		},
 		// The webhook half of that post-VALIDATION pin. Moving warnPlainVarIgnored
-		// back above loadWebhook's shape check reintroduces exactly this with every
-		// other test green: TestLoadRejectsPlainHTTPWebhookFromFile sets the plain
-		// variable blank, so the advisory stays silent there either way.
+		// above loadWebhook's shape check reintroduces exactly this with every
+		// other test green: TestLoadRejectsPlainHTTPWebhookFromFile captures no
+		// log, so it cannot see the advisory.
 		"plain-http webhook file": {
 			setup: func(t *testing.T) {
 				hookFile := filepath.Join(t.TempDir(), "webhook-url")
@@ -819,14 +939,14 @@ func TestLoadRejectsUnreadableBeatTokenFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with unreadable BEAT_TOKENS_FILE = nil, want error (the secret file must not silently fall back to the environment value, which would arm the gate with the wrong token)")
 	}
-	if !strings.Contains(err.Error(), "could not be read because the open call failed") {
-		t.Errorf("error = %q, want the read-failure diagnosis naming the failed operation: envx embeds the path in its os.PathError and this sanitizer replaces it, so the operation plus the OS reason is all the operator has left to tell a missing mount from a permission problem", err)
+	if !strings.Contains(err.Error(), "could not be read because no file exists at that path") {
+		t.Errorf("error = %q, want the read-failure diagnosis naming the reason, so the operator can tell a missing mount from a permission problem", err)
 	}
 	if !strings.Contains(err.Error(), "BEAT_TOKENS") {
 		t.Errorf("error = %q, want BEAT_TOKENS context", err)
 	}
 	if strings.Contains(err.Error(), missing) {
-		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; os.PathError carries it and the sanitizer must drop it, because that value is the bearer token itself whenever the operator pasted the credential into the file variable", err)
+		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value, which must stay out because that value is the bearer token itself whenever the operator pasted the credential into the file variable", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -856,7 +976,7 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 		t.Errorf("error = %q, want BEAT_TOKENS context", err)
 	}
 	if strings.Contains(err.Error(), tokenFile) {
-		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; envx names the path in its own blank-file error, and this sanitizer exists to drop it because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
+		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; knell's startup errors must stay path-free, because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -1063,10 +1183,14 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 
 	_, err := Load(maxNodeNameBytes)
 	if err == nil {
-		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; envx cannot tell it from unset, so falling back would serve an unauthenticated /beat/{id} the operator meant to gate")
+		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /beat/{id} with the plain BEAT_TOKENS, a credential the operator did not choose")
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE") {
-		t.Errorf("error = %q, want BEAT_TOKENS_FILE context", err)
+	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE is set but empty") ||
+		!strings.Contains(err.Error(), "Unset BEAT_TOKENS_FILE to configure BEAT_TOKENS directly, or point it at a secret file") {
+		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset BEAT_TOKENS_FILE or point it at a file, never unset the working BEAT_TOKENS", err)
+	}
+	if !errors.Is(err, envx.ErrBlankSecretFilePath) {
+		t.Errorf("errors.Is(err, envx.ErrBlankSecretFilePath) = false for %q", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -1081,49 +1205,63 @@ func TestLoadRejectsBlankWebhookFileVar(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with a present-but-empty DISCORD_WEBHOOK_URL_FILE = nil, want error rather than a silent fallback to the plain variable")
 	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") {
-		t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE context", err)
+	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE is set but empty") ||
+		!strings.Contains(err.Error(), "Unset DISCORD_WEBHOOK_URL_FILE to configure DISCORD_WEBHOOK_URL directly, or point it at a secret file") {
+		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset DISCORD_WEBHOOK_URL_FILE or point it at a file, never unset the working DISCORD_WEBHOOK_URL", err)
+	}
+	if !errors.Is(err, envx.ErrBlankSecretFilePath) {
+		t.Errorf("errors.Is(err, envx.ErrBlankSecretFilePath) = false for %q", err)
 	}
 }
 
-// TestLoadRejectsAWebhookWithNothingVisible pins the third webhook-absence refusal.
-// envx judges a secret file blank with strings.TrimSpace, which does not count U+200B or
-// U+FEFF as space, so such a file arrives as a VALUE and only knell's own trim empties
-// it; without this arm it reaches parseWebhookURL and a broken secret pipeline is
-// answered "scheme must be https", the wording that belongs to a schemeless URL.
+// TestLoadRejectsAWebhookWithNothingVisible pins the webhook refusal for a
+// value with nothing visible left after knell's trim. envx judges a secret file
+// blank with strings.TrimSpace, which does not count U+200B or U+FEFF as space,
+// so such a file arrives as a VALUE and only knell's own trim empties it. A
+// file-borne value is blamed on the file, even with a working plain variable
+// beside it, since the file wins and the plain variable is not the fault.
 func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
 	tests := []struct {
 		name     string
-		value    string
+		plain    string
+		file     string
 		fromFile bool
+		want     error
 	}{
-		{name: "plain variable holding only spaces", value: "  "},
-		{name: "secret file holding only a zero-width space", value: "\u200b\n", fromFile: true},
+		{name: "plain variable holding only spaces", plain: "  ", want: errWebhookSetButEmpty},
+		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, want: errWebhookFileHasNothingVisible},
+		{name: "zero-width file beside a valid plain URL", plain: "https://discord.example/hook", file: "\u200b\n", fromFile: true, want: errWebhookFileHasNothingVisible},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setValidLoadEnv(t)
+			unsetEnv(t, "DISCORD_WEBHOOK_URL")
 			unsetEnv(t, "DISCORD_WEBHOOK_URL_FILE")
+			if tt.plain != "" {
+				t.Setenv("DISCORD_WEBHOOK_URL", tt.plain)
+			}
 			if tt.fromFile {
 				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte(tt.value), 0o600); err != nil {
+				if err := os.WriteFile(hookFile, []byte(tt.file), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				unsetEnv(t, "DISCORD_WEBHOOK_URL")
 				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			} else {
-				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
 			}
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
 				t.Fatal("Load() with a webhook holding nothing visible = nil, want a startup refusal: every notice would POST to a URL with no host at all and the bell never rings")
 			}
-			if !errors.Is(err, errWebhookSetButEmpty) {
-				t.Errorf("error = %v, want errWebhookSetButEmpty: the variable WAS supplied, so the operator's next move is the secret pipeline that delivered nothing", err)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("error = %v, want %v: the refusal must name the channel that delivered nothing", err, tt.want)
 			}
-			if tt.fromFile && !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") {
-				t.Errorf("error = %q does not name the channel that supplied the value, so the crash loop points at a variable the operator may never have set", err)
+			if tt.fromFile && strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is set but empty") {
+				t.Errorf("error = %q blames DISCORD_WEBHOOK_URL, but the file supplied the value", err)
+			}
+			if tt.fromFile && (!strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") ||
+				!plainWebhookKey.MatchString(err.Error()) ||
+				!strings.Contains(err.Error(), "Put the HTTPS URL for DISCORD_WEBHOOK_URL in that file")) {
+				t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE and DISCORD_WEBHOOK_URL named as separate words with the remedy to put the URL in that file", err)
 			}
 		})
 	}
@@ -1992,32 +2130,36 @@ func TestLoadRejectsAWebhookWithoutAHostname(t *testing.T) {
 	}
 }
 
-// TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable pins the
-// sanitizer on both _FILE channels. envx embeds the KEY_FILE VALUE in its
-// blank-file, path-policy and os.PathError messages — correct for a path, and a
-// credential leak for the most common misconfiguration of this convention: the
-// operator pastes the secret itself into DISCORD_WEBHOOK_URL_FILE (or
-// BEAT_TOKENS_FILE) instead of a path to it. Wrapping envx's error verbatim
-// copied that live credential into the startup ERROR line, from where Loki
-// keeps it long after the value is rotated.
+// TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable pins that a
+// credential pasted into either _FILE variable, the convention's most common
+// misconfiguration, never reaches the startup error or the log, which the log
+// store keeps after rotation. Each sensitive component carries its own marker,
+// so printing any part of the value fails.
 func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 	tests := map[string]struct {
-		key    string
-		canary string
+		key     string
+		value   string
+		markers []string
 	}{
 		"webhook url pasted into the file variable": {
-			key:    "DISCORD_WEBHOOK_URL",
-			canary: "https://discord.example/api/webhooks/1/canary-webhook-token",
+			key:     "DISCORD_WEBHOOK_URL",
+			value:   "https://knellhostmarker.example/api/webhooks/1/knelltokenmarker",
+			markers: []string{"knellhostmarker", "knelltokenmarker"},
 		},
+		// A relative name is opened against the working directory, so the
+		// test runs in an empty one where no file can decide the outcome.
 		"bearer token pasted into the file variable": {
-			key:    "BEAT_TOKENS",
-			canary: "canary-bearer-token-value",
+			key:     "BEAT_TOKENS",
+			value:   "knellbearermarker-value",
+			markers: []string{"knellbearermarker"},
 		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
 			setValidLoadEnv(t)
-			t.Setenv(tt.key+"_FILE", tt.canary)
+			t.Setenv(tt.key+"_FILE", tt.value)
+			rec := capture.Default(t)
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
@@ -2026,8 +2168,13 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.key+"_FILE") {
 				t.Errorf("error = %q, want it to name %s_FILE so the operator knows which variable is broken", err, tt.key)
 			}
-			if strings.Contains(err.Error(), tt.canary) {
-				t.Errorf("error = %q embeds the pasted credential; startup errors are shipped to Loki, where they outlive the secret", err)
+			for _, marker := range tt.markers {
+				if strings.Contains(err.Error(), marker) {
+					t.Errorf("error = %q contains %q from the pasted credential; startup errors outlive the secret in the log store", err, marker)
+				}
+				if rec.Contains(marker) || rec.AttrContains("", "", marker) {
+					t.Errorf("log output %v contains %q from the pasted credential", rec.Messages(), marker)
+				}
 			}
 		})
 	}

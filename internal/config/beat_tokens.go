@@ -50,24 +50,24 @@ func removedBeatTokenSet() bool {
 
 // loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and
 // parses it against the configured beats.
-func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
-	raw, src, err := resolveSecret("BEAT_TOKENS", errBeatTokensSetButEmpty, errBeatTokensRequired)
+func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
+	raw, read, err := resolveSecret("BEAT_TOKENS", errBeatTokensSetButEmpty, errBeatTokensRequired)
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
-		if src == envx.SecretSourceNone && removedBeatTokenSet() {
+		if read.src == envx.SecretSourceNone && removedBeatTokenSet() {
 			err = fmt.Errorf("%w. BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
-		return BeatTokens{}, src, err
+		return BeatTokens{}, read, err
 	}
 	tokens, err := parseBeatTokens(raw, beats)
 	if err != nil {
-		return BeatTokens{}, src, fileSourcedValueError("BEAT_TOKENS", src, err)
+		return BeatTokens{}, read, fileSourcedValueError("BEAT_TOKENS", read.src, err)
 	}
 	if removedBeatTokenSet() {
 		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored; unset it to keep the old credential out of the process environment",
 			"variables", strings.Join(removedBeatTokenVars, ","))
 	}
-	return tokens, src, nil
+	return tokens, read, nil
 }
 
 // parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
