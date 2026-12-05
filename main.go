@@ -98,7 +98,9 @@ func run(args []string) error {
 	// through the configured handler; apply the parsed level after.
 	levelVar := slogx.Setup(slogx.Options{})
 	if len(args) > 0 {
-		return fmt.Errorf("%w %q: the only subcommand is health", errUnknownCommand, args[0])
+		// The argument is not echoed: a miswired command line can put a
+		// credential in it.
+		return fmt.Errorf("%w: the only subcommand is health", errUnknownCommand)
 	}
 
 	cfg, err := loadConfig(notify.MaxNodeNameBytes, webapi.HostPolicyOptions()...)

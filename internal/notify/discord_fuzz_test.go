@@ -351,9 +351,37 @@ func FuzzRedirectResponsesNeverCarryLocationText(f *testing.F) {
 			t.Fatalf("postAttempt against a %d response returned nil, want a non-delivery error", status)
 		}
 		needles := append(webhookNeedles(rawURL), locationNeedles(location)...)
-		assertNoNeedleLeaked(t, gotErr, controlErr, needles,
-			fmt.Sprintf("Location %q (status %d)", location, status))
+		subject := fmt.Sprintf("Location %q (status %d)", location, status)
+		// Every error the chain reaches, since a caller can recover any of them.
+		for _, reached := range unwrapAll(gotErr) {
+			assertNoNeedleLeaked(t, reached, controlErr, needles, subject)
+		}
+		if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](gotErr); ok && refused.Origin != "" {
+			t.Errorf("the refusal recovered for %s keeps Origin %q, want none", subject, refused.Origin)
+		}
 	})
+}
+
+// TestRedirectToACredentialHostKeepsOnlyTheReason pins the fuzz seed whose
+// hop target's host carries the webhook path's segment: the refusal stays
+// recoverable with its reason and nothing the chain reaches names the host.
+func TestRedirectToACredentialHostKeepsOnlyTheReason(t *testing.T) {
+	t.Parallel()
+
+	const rawURL = "https://discord.example/api/webhooks/1234567890/plainsegment"
+	err := attemptAgainstRedirectStub(t, rawURL, http.StatusTemporaryRedirect, "https://plainsegment.redirect.example/hooks/1")
+	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
+	if !ok || refused.Reason != httpclient.RedirectOtherOrigin {
+		t.Fatalf("postAttempt through a 307 to another host = %v, want httpclient's RedirectOtherOrigin refusal in its chain", err)
+	}
+	if refused.Origin != "" {
+		t.Errorf("the recovered refusal keeps Origin %q, want none", refused.Origin)
+	}
+	for _, reached := range unwrapAll(err) {
+		if strings.Contains(reached.Error(), "plainsegment") {
+			t.Errorf("an error the chain reaches names the credential host: %v", reached)
+		}
+	}
 }
 
 // locationNeedles lists every text whose presence in a delivery error would

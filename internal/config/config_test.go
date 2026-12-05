@@ -169,13 +169,13 @@ func TestParseBeats(t *testing.T) {
 		},
 		{name: "empty", raw: "", wantErr: "no beats"},
 		{name: "only commas", raw: ",,,", wantErr: "no beats"},
-		{name: "missing deadline", raw: "api", wantErr: "expected"},
-		{name: "empty deadline", raw: "api:", wantErr: "invalid deadline"},
-		{name: "bare number deadline", raw: "api:30", wantErr: "invalid deadline"},
-		{name: "negative deadline", raw: "api:-20m", wantErr: "below minimum"},
-		{name: "below minimum deadline", raw: "api:5s", wantErr: "below minimum"},
-		{name: "duplicate id", raw: "api:20m,api:30m", wantErr: "duplicate"},
-		{name: "invalid id chars", raw: "api beat:20m", wantErr: "id must match"},
+		{name: "missing deadline", raw: "api", wantErr: "entry 1 is malformed because the expected form"},
+		{name: "empty deadline", raw: "api:", wantErr: "entry 1 has an invalid deadline"},
+		{name: "bare number deadline", raw: "api:30", wantErr: "entry 1 has an invalid deadline"},
+		{name: "negative deadline", raw: "api:-20m", wantErr: "entry 1 has a deadline below minimum"},
+		{name: "below minimum deadline", raw: "api:5s", wantErr: "entry 1 has a deadline below minimum"},
+		{name: "duplicate id", raw: "api:20m, ,api:30m", wantErr: "entry 2 has a duplicate id, the id of entry 1"},
+		{name: "invalid id chars", raw: "ok:20m,api beat:20m", wantErr: "entry 2 is invalid because its id must match"},
 		{name: "leading dash id", raw: "-api:20m", wantErr: "id must match"},
 		{name: "empty id", raw: ":20m", wantErr: "id must match"},
 		{name: "id too long", raw: strings.Repeat("a", 65) + ":20m", wantErr: "id must match"},
@@ -202,6 +202,43 @@ func TestParseBeats(t *testing.T) {
 			for i := range got {
 				if got[i] != tt.want[i] {
 					t.Errorf("beat[%d] = %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestParseBeatsNeverQuotesAnEntry covers BEATS and BEAT_TOKENS swapped: the
+// entries then hold bearer tokens, so an error names the entry's position and
+// the failed field and quotes no byte of it.
+func TestParseBeatsNeverQuotesAnEntry(t *testing.T) {
+	t.Parallel()
+
+	const token = "swappedbearertokencanaryvalue0001"
+	for name, tc := range map[string]struct {
+		raw     string
+		wantErr string
+	}{
+		"token after the id":  {raw: "api:20m,backup:" + token, wantErr: "entry 2 has an invalid deadline"},
+		"token as the id":     {raw: token + ":backup", wantErr: "entry 1 has an invalid deadline"},
+		"token in a bad id":   {raw: token + "+offsite:backup", wantErr: "entry 1 is invalid because its id must match"},
+		"duplicate token id":  {raw: token + ":20m," + token + ":30m", wantErr: "entry 2 has a duplicate id, the id of entry 1"},
+		"token alone":         {raw: token, wantErr: "entry 1 is malformed"},
+		"token below minimum": {raw: token + ":5s", wantErr: "entry 1 has a deadline below minimum"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseBeats(tc.raw)
+			if err == nil {
+				t.Fatalf("parseBeats(swapped setting) = nil error, want %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("parseBeats error = %q, want it to contain %q", err, tc.wantErr)
+			}
+			for _, leak := range []string{token, token[:8], token[len(token)-8:], "backup", "offsite"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Errorf("parseBeats error = %q, quotes %q from the entry", err, leak)
 				}
 			}
 		})
@@ -359,6 +396,8 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 		"soon": "not a Go duration",
 		"-1h":  "below the minimum of 10m0s",
 		"9m":   "below the minimum of 10m0s",
+		// A credential pasted into the wrong variable must not reach the error.
+		"https://discord.com/api/webhooks/1/repeatmarker": "not a Go duration",
 	}
 	for raw, wantMsg := range refused {
 		t.Run("refuses "+raw, func(t *testing.T) {
@@ -370,6 +409,9 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "MISSING_REPEAT") || !strings.Contains(err.Error(), wantMsg) {
 				t.Errorf("error = %q, want it to name MISSING_REPEAT and say %q", err, wantMsg)
+			}
+			if strings.Contains(err.Error(), "repeatmarker") {
+				t.Errorf("error = %q quotes the configured value, which may be a credential set in the wrong variable", err)
 			}
 		})
 	}
@@ -1000,12 +1042,15 @@ func TestAllowedHostsGate(t *testing.T) {
 		"one hostname engages the gate":   {set: true, raw: "knell.internal", wantActive: true, wantSize: 1},
 		"blank entries are skipped":       {set: true, raw: "knell.internal, ,10.0.0.5", wantActive: true, wantSize: 2},
 		"present but blank never engages": {set: true, raw: "", wantActive: false},
-		"one unusable entry refuses":      {set: true, raw: "knell.internal,http://x/y", wantErr: "http://x/y"},
+		"one unusable entry refuses":      {set: true, raw: "knell.internal,http://x/y", wantErr: ": position 2."},
 		// Formerly pinned as active-size-zero, warned about and STARTED: the
 		// oracle is unchanged (this configuration rejects every non-loopback
 		// sender, so no beat can be recorded), and the verdict is now the
 		// refusal that makes it impossible to reach production.
-		"all entries unusable refuses": {set: true, raw: ":9190", wantErr: ":9190"},
+		"all entries unusable refuses": {set: true, raw: ":9190", wantErr: ": position 1."},
+		// Blank entries keep their positions, so the count matches the value
+		// the operator reads.
+		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantErr: ": positions 3, 4."},
 		// A PADDED blank is the same compose accident as the empty one above
 		// (ALLOWED_HOSTS="${HOSTS} " with HOSTS undefined), and which of the two
 		// outcomes it lands on is decided inside httpserver, not here: if
@@ -1035,7 +1080,10 @@ func TestAllowedHostsGate(t *testing.T) {
 					t.Fatalf("allowedHosts() with %q = nil error, want a startup refusal: knell would serve an allowlist the operator never configured, and every non-loopback ping it should have admitted 403s until one deadline later every beat posts a false MISSING notice", tt.raw)
 				}
 				if !strings.Contains(err.Error(), tt.wantErr) {
-					t.Errorf("refusal = %q, want it to name the unusable entry %q: it is the only part of the value the operator can act on", err, tt.wantErr)
+					t.Errorf("refusal = %q, want it to name the unusable entry by its one-based position %q: it is the only part of the value the operator can act on", err, tt.wantErr)
+				}
+				if strings.Contains(err.Error(), "x/y") || strings.Contains(err.Error(), ":9190.") {
+					t.Errorf("refusal = %q quotes an unusable entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the refusal names its position only", err)
 				}
 				return
 			}
@@ -1072,8 +1120,9 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 		"padded blank honors none":            {set: true, raw: "   "},
 		"a CIDR and a bare IP both parse":     {set: true, raw: "10.0.0.0/24,192.168.1.5", wantCount: 2},
 		"spaces around entries are tolerated": {set: true, raw: " 10.0.0.0/24 , 192.168.1.5 ", wantCount: 2},
-		"one malformed entry is dropped":      {set: true, raw: "10.0.0.0/24,not-an-ip", wantCount: 1, wantDropped: "not-an-ip"},
-		"all malformed leaves the set empty":  {set: true, raw: "not-an-ip", wantDropped: "not-an-ip"},
+		"one malformed entry is dropped":      {set: true, raw: "10.0.0.0/24,not-an-ip", wantCount: 1, wantDropped: "position 2"},
+		"all malformed leaves the set empty":  {set: true, raw: "not-an-ip", wantDropped: "position 1"},
+		"a blank entry keeps its position":    {set: true, raw: "10.0.0.0/24,,not-an-ip,also-bad", wantCount: 1, wantDropped: "positions 3, 4"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1105,7 +1154,10 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at knell's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
 			}
 			if !rec.AttrContains("TRUSTED_PROXIES", "ignored", tt.wantDropped) {
-				t.Errorf("warning %v never names the dropped entry %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
+				t.Errorf("warning %v never names the dropped entry's %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
+			}
+			if rec.Contains("not-an-ip") || rec.Contains("also-bad") {
+				t.Errorf("records %v quote a dropped entry: a miswired TRUSTED_PROXIES entry can hold a credential, so the warning names its position only", rec.Records())
 			}
 		})
 	}
@@ -1167,12 +1219,11 @@ func TestLoadRejectsAnUnusableAllowedHostsEntry(t *testing.T) {
 	if !strings.Contains(err.Error(), "ALLOWED_HOSTS") {
 		t.Errorf("Load() error = %q, want ALLOWED_HOSTS named so the operator knows which variable to fix", err)
 	}
-	// %q, not %v: the entries are rendered quoted so an invisible rune pasted in
-	// with a hostname is escaped rather than printed invisibly. Asserting the
-	// QUOTES (not the bare entry, which both verbs print) is what fails if the
-	// rendering is reverted.
-	if !strings.Contains(err.Error(), `"http://x/y"`) {
-		t.Errorf("Load() error = %q, want the unusable entry named and QUOTED: it is the only part of the value the operator can act on, and %%v prints an invisible rune invisibly, so the refusal would name a hostname that looks correct", err)
+	if !strings.Contains(err.Error(), ": position 2.") {
+		t.Errorf("Load() error = %q, want the unusable entry named by its one-based position, the part of the value the operator can act on", err)
+	}
+	if strings.Contains(err.Error(), "x/y") {
+		t.Errorf("Load() error = %q quotes the unusable entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the refusal names its position only", err)
 	}
 }
 
@@ -1920,11 +1971,11 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	// 1, or Active() read as the count) still reads plausible in a log line.
 	policy, invalid := httpserver.ParseHostList([]string{"knell.internal", "10.0.0.5"})
 	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList rejected %v; the fixture must be a valid allowlist", invalid)
+		t.Fatalf("ParseHostList rejected the entries at indexes %v; the fixture must be a valid allowlist", invalid)
 	}
 	proxies, invalidCIDRs := httpserver.ParseCIDRs([]string{"10.0.0.0/24", "192.168.1.5"})
 	if len(invalidCIDRs) > 0 {
-		t.Fatalf("ParseCIDRs rejected %v; the fixture must be a valid trusted-proxy set", invalidCIDRs)
+		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalidCIDRs)
 	}
 
 	cfg := Config{
@@ -1999,7 +2050,7 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 
 	blank, invalid := httpserver.ParseHostList([]string{""})
 	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList rejected blank input: %v", invalid)
+		t.Fatalf("ParseHostList rejected blank input at indexes %v", invalid)
 	}
 
 	for name, policy := range map[string]*httpserver.HostPolicy{
@@ -2216,10 +2267,11 @@ func TestLoadWarnsOnlyWhenLogLevelIsUnparseable(t *testing.T) {
 		want     string
 		wantWarn bool
 	}{
-		"unparseable value warns":         {raw: "chatty", want: "INFO", wantWarn: true},
-		"present but blank does not warn": {raw: "", want: "INFO", wantWarn: false},
-		"unset does not warn":             {unset: true, want: "INFO", wantWarn: false},
-		"valid value does not warn":       {raw: "debug", want: "DEBUG", wantWarn: false},
+		"unparseable value warns":           {raw: "chatty", want: "INFO", wantWarn: true},
+		"a pasted credential is not logged": {raw: "loglevelmarker-0123456789abcdef", want: "INFO", wantWarn: true},
+		"present but blank does not warn":   {raw: "", want: "INFO", wantWarn: false},
+		"unset does not warn":               {unset: true, want: "INFO", wantWarn: false},
+		"valid value does not warn":         {raw: "debug", want: "DEBUG", wantWarn: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -2247,6 +2299,9 @@ func TestLoadWarnsOnlyWhenLogLevelIsUnparseable(t *testing.T) {
 			gotWarn := rec.CountLevel(slog.LevelWarn, "invalid LOG_LEVEL")
 			if gotAny != wantCount || gotWarn != wantCount {
 				t.Errorf("LOG_LEVEL=%q: matching records = %d, WARN records = %d, want %d; the warning is the only signal that a typo was ignored, it is invisible below WARN at the default level, and a warning on a valid level trains the operator to ignore it: %v", tt.raw, gotAny, gotWarn, wantCount, rec.Records())
+			}
+			if tt.raw != "" && (rec.Contains(tt.raw) || rec.AttrContains("", "", tt.raw)) {
+				t.Errorf("LOG_LEVEL=%q: a record carries the configured value, which may be a credential set in the wrong variable: %v", tt.raw, rec.Records())
 			}
 		})
 	}

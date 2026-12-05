@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,11 +48,12 @@ const sendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
 const rateLimitMaxWait = 30 * time.Second
 
 // maxErrorBodyBytes caps how much of a rejected response's body is read. Two
-// things are published from it and nothing else: the numeric "code" field, and
-// which of knell's OWN payload field names Discord blamed, each with a
-// class-gated machine code. The object's "message" strings are remote-authored
-// and can echo the webhook URL, which is the credential, so they never reach a
-// variable this package formats.
+// things are published from it and nothing else: the numeric "code" field when
+// it is one of discordCodes, and which of knell's OWN payload field names
+// Discord blamed, each with its formCodes entry; neither code is published
+// when it equals a component of the configured URL. Every other value is
+// remote-authored and can echo the webhook URL, which is the credential, so it
+// never reaches a variable this package formats.
 const maxErrorBodyBytes = 512
 
 // maxErrorFieldDepth bounds the walk of Discord's nested "errors" object.
@@ -60,17 +62,6 @@ const maxErrorFieldDepth = 8
 
 // maxErrorFields bounds how many blamed paths one detail names.
 const maxErrorFields = 4
-
-// maxErrorCodeBytes bounds one published machine code. The class below admits
-// only single-byte ASCII, so a byte count is the rune count too.
-const maxErrorCodeBytes = 48
-
-// maxErrorCodeDigitRun bounds a run of digits inside a published machine code.
-// A Discord snowflake is 17 digits or more, so refusing a longer run keeps the
-// webhook's own path id out of a log line even when the endpoint answering the
-// POST is the one reporting the error. Discord's form-body codes are compound
-// words and carry no digit run at all.
-const maxErrorCodeDigitRun = 2
 
 // maxErrorDetailRunes bounds the whole bracketed list, the truncation marker
 // included.
@@ -119,6 +110,40 @@ func New(webhookURL masked.Secret, node string) *Discord {
 		rateLimitMaxWait: rateLimitMaxWait,
 		sendBudget:       sendBudget,
 	}
+}
+
+// urlComponents lists every component of rawURL that can carry a credential:
+// the userinfo, each host label, the port, each path segment both raw and
+// unescaped, each query key and value, and the fragment. An unparsable URL
+// yields nil, since config refuses one before New is reached.
+func urlComponents(rawURL string) []string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil
+	}
+	var parts []string
+	if u.User != nil {
+		parts = append(parts, u.User.Username())
+		if pw, ok := u.User.Password(); ok {
+			parts = append(parts, pw)
+		}
+	}
+	parts = append(parts, strings.Split(u.Hostname(), ".")...)
+	parts = append(parts, u.Port(), u.Fragment)
+	parts = append(parts, strings.Split(u.EscapedPath(), "/")...)
+	parts = append(parts, strings.Split(u.Path, "/")...)
+	for key, values := range u.Query() {
+		parts = append(parts, key)
+		parts = append(parts, values...)
+	}
+	return slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+}
+
+// echoed reports whether a code read from a response equals one of the
+// configured URL's components, ignoring case, so a relay cannot publish a
+// credential by returning it in a code's position.
+func echoed(code string, echoes []string) bool {
+	return slices.ContainsFunc(echoes, func(e string) bool { return strings.EqualFold(e, code) })
 }
 
 // Close releases idle connections. Call once on shutdown.
@@ -413,36 +438,66 @@ func (d *Discord) post(ctx context.Context, label string, n *notice) error {
 }
 
 // safeTransportError reports a failed transport call in knell's own words.
-// httpclient.LogSafeError removes every *url.Error from the chain, but two of
-// net/http's causes are written from the response's Location header, so a
-// redirecting endpoint could still put the webhook path into the logs. The
-// reduced cause is classified, never rendered, and reachable only through
-// Unwrap.
+// httpclient.LogSafeError removes every *url.Error from the chain, but net/http
+// writes some causes from the response's Location header, so the reduced cause
+// can still hold remote text echoing the webhook path. The result therefore
+// keeps the cause's classifications and never the cause itself.
 func safeTransportError(err error) error {
 	cause := httpclient.LogSafeError(err)
 	// net.OpError's Op is one of net's own fixed verbs, so it is safe to print;
 	// it distinguishes a stalled dial (egress/DNS) from a stalled read (host
 	// went quiet after accepting).
 	phrase := "webhook transport failed"
-	if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](cause); ok &&
-		(refused.Reason == httpclient.RedirectOtherOrigin || refused.Reason == httpclient.RedirectDowngrade) {
+	te := transportError{
+		canceled:  errors.Is(cause, context.Canceled),
+		deadline:  errors.Is(cause, context.DeadlineExceeded),
+		transient: httpclient.IsTransient(cause),
+	}
+	if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](cause); ok {
+		// Reason only: Origin is the hop target's, which a relay holding the
+		// URL can build from the credential.
+		te.redirect = &httpclient.RedirectRefusedError{Reason: refused.Reason}
+	}
+	if r := te.redirect; r != nil && (r.Reason == httpclient.RedirectOtherOrigin || r.Reason == httpclient.RedirectDowngrade) {
 		phrase = "webhook redirected to another origin, not followed, nothing was delivered (put the URL of the endpoint that accepts the POST in DISCORD_WEBHOOK_URL, or in the secret file named by DISCORD_WEBHOOK_URL_FILE)"
 	} else if opErr, ok := errors.AsType[*net.OpError](cause); ok && opErr.Op != "" {
 		phrase += " during " + opErr.Op
 	}
-	return transportError{phrase: phrase, cause: cause}
+	te.phrase = phrase
+	return te
 }
 
-// transportError is a transport failure whose message is knell's alone.
-// Error() renders the fixed phrase and nothing from the cause; Unwrap exposes
-// the cause so errors.Is/As keep working.
+// transportError is a transport failure whose message is knell's alone and
+// whose chain holds no byte of the cause: errors.Is answers for cancellation
+// and deadline, httpclient.IsTransient reads the transient verdict through the
+// Transient interface, and errors.AsType finds httpclient's redirect refusal
+// with its Reason and no Origin.
 type transportError struct {
-	cause  error
-	phrase string
+	redirect  *httpclient.RedirectRefusedError
+	phrase    string
+	canceled  bool
+	deadline  bool
+	transient bool
 }
+
+var _ httpclient.Transient = transportError{}
 
 func (e transportError) Error() string { return e.phrase }
-func (e transportError) Unwrap() error { return e.cause }
+
+// IsTransient is httpclient.IsTransient of the cause, decided at construction.
+func (e transportError) IsTransient() bool { return e.transient }
+
+func (e transportError) Is(target error) bool {
+	return (e.canceled && target == context.Canceled) ||
+		(e.deadline && target == context.DeadlineExceeded)
+}
+
+func (e transportError) Unwrap() error {
+	if e.redirect == nil {
+		return nil
+	}
+	return e.redirect
+}
 
 // postAttempt performs one delivery attempt: request construction, transport
 // call, and response cleanup, leaving the verdict to deliveryError. Every
@@ -461,7 +516,7 @@ func (d *Discord) postAttempt(ctx context.Context, body []byte) (struct{}, error
 	}
 	// Drain up to 64 KiB and close so the connection can be reused.
 	defer httpclient.DrainClose(resp.Body)
-	return struct{}{}, deliveryError(resp)
+	return struct{}{}, deliveryError(resp, d.url)
 }
 
 // deliveryError reports what a response says about delivery: nil for success
@@ -471,8 +526,8 @@ func (d *Discord) postAttempt(ctx context.Context, body []byte) (struct{}, error
 // Permanent: it can come after Discord posted the message, and the webhook
 // takes no idempotency key, so the call does not repeat it and leaves the
 // re-send to the watch sweep.
-func deliveryError(resp *http.Response) error {
-	err := statusVerdict(resp)
+func deliveryError(resp *http.Response, webhookURL masked.Secret) error {
+	err := statusVerdict(resp, webhookURL)
 	if err != nil && resp.StatusCode >= 500 && !gatewayStatus(resp.StatusCode) {
 		return httpclient.Permanent(err)
 	}
@@ -490,8 +545,10 @@ func gatewayStatus(code int) bool {
 }
 
 // statusVerdict is deliveryError before the 5xx split: nil for exactly 2xx,
-// otherwise CheckStatus's typed error and knell's safe detail.
-func statusVerdict(resp *http.Response) error {
+// otherwise CheckStatus's typed error and knell's safe detail. The webhook
+// URL's components are split out only here, on a rejection, so no plain copy
+// of them outlives the call.
+func statusVerdict(resp *http.Response, webhookURL masked.Secret) error {
 	statusErr := httpclient.CheckStatus(resp)
 	if statusErr == nil {
 		return nil
@@ -505,7 +562,7 @@ func statusVerdict(resp *http.Response) error {
 			statusErr,
 		)
 	}
-	detail := statusDetail(resp.Body)
+	detail := statusDetail(resp.Body, urlComponents(webhookURL.Reveal()))
 	if detail != "" {
 		return fmt.Errorf("%w%s", statusErr, detail)
 	}
@@ -514,9 +571,9 @@ func statusVerdict(resp *http.Response) error {
 
 // statusDetail renders what a rejected response adds to its status code:
 // Discord's numeric "code" field, and which of knell's own payload fields it
-// blamed. The object's text fields are remote-authored and never published.
-// The empty string means the status is the whole verdict.
-func statusDetail(body io.Reader) string {
+// blamed. The empty string means the status is the whole verdict. A code equal
+// to one of echoes, the configured URL's components, is not published.
+func statusDetail(body io.Reader, echoes []string) string {
 	// One byte past the cap, so an over-cap body is detectable and dropped
 	// instead of being decoded as a whole one.
 	detail, readErr := io.ReadAll(io.LimitReader(body, maxErrorBodyBytes+1))
@@ -527,40 +584,69 @@ func statusDetail(body io.Reader) string {
 	if !ok {
 		return ""
 	}
-	if fields := blamedFields(blamed); fields != "" {
-		return fmt.Sprintf(": Discord error code %d [%s]", code, fields)
+	rendered := ": unrecognized Discord error code"
+	if slices.Contains(discordCodes, code) && !echoed(strconv.Itoa(code), echoes) {
+		rendered = fmt.Sprintf(": Discord error code %d", code)
 	}
-	return fmt.Sprintf(": Discord error code %d", code)
+	if fields := blamedFields(blamed, echoes); fields != "" {
+		rendered += " [" + fields + "]"
+	}
+	return rendered
+}
+
+// discordCodes are the JSON error codes Discord documents that a webhook
+// execution can answer with
+// (https://discord.com/developers/docs/topics/opcodes-and-status-codes#json).
+// The endpoint answering the POST holds the whole webhook URL, so a number
+// outside this list could be a credential it echoed and is never published.
+var discordCodes = []int{
+	0, 10003, 10015, 10016, 20028, 40004, 40005, 40006, 40333, 50001, 50006, 50008,
+	50013, 50027, 50035, 50083, 50109, 160005, 220001, 220002, 220003, 220004,
 }
 
 // discordError reports the numeric error code of a rejected response body and
 // its "errors" object, still undecoded. Only the code is bound to a value this
-// package formats; every other text field stays in the raw bytes.
+// package formats; every other text field stays in the raw bytes. The code is
+// decoded on its own, so a JSON number that is not an int (out of range, a
+// fraction, an exponent) reports unrecognizedCode and keeps the blamed fields.
+// A missing, null or non-number code means the body is not Discord's.
 func discordError(body []byte) (code int, blamed json.RawMessage, ok bool) {
 	var parsed struct {
-		Code   *int            `json:"code"`
+		Code   json.RawMessage `json:"code"`
 		Errors json.RawMessage `json:"errors"`
 	}
-	if err := json.Unmarshal(body, &parsed); err != nil || parsed.Code == nil {
+	if err := json.Unmarshal(body, &parsed); err != nil {
 		return 0, nil, false
 	}
-	return *parsed.Code, parsed.Errors, true
+	var number json.Number
+	if len(parsed.Code) == 0 || string(parsed.Code) == "null" || parsed.Code[0] == '"' ||
+		json.Unmarshal(parsed.Code, &number) != nil {
+		return 0, nil, false
+	}
+	code, err := strconv.Atoi(number.String())
+	if err != nil {
+		code = unrecognizedCode
+	}
+	return code, parsed.Errors, true
 }
 
+// unrecognizedCode stands for a numeric code that is not an int. It is outside
+// discordCodes, so it renders as unrecognized.
+const unrecognizedCode = -1
+
 // blamedFields names which of knell's own payload fields Discord rejected, as
-// dotted paths carrying the machine code reported at each. A value is
-// published only after it is proved equal to one of this package's own
-// literals or to a short index, and a code only after it matches the machine
-// code class WHOLLY; anything else is DROPPED rather than rewritten, because a
-// sanitizer that substitutes runes in remote text can assemble a credential
-// out of bytes a needle would have missed. Control characters and newlines are
-// therefore impossible by construction rather than filtered out.
-func blamedFields(blamed json.RawMessage) string {
+// dotted paths carrying the form code reported at each. A value is published
+// only after it is proved equal to one of this package's own literals, a
+// formCodes entry or a short index; anything else is DROPPED rather than
+// rewritten, because a sanitizer that substitutes runes in remote text can
+// assemble a credential out of bytes a needle would have missed. Control
+// characters and newlines are therefore impossible by construction.
+func blamedFields(blamed json.RawMessage, echoes []string) string {
 	var root map[string]any
 	if len(blamed) == 0 || json.Unmarshal(blamed, &root) != nil {
 		return ""
 	}
-	var w blameList
+	w := blameList{echoes: echoes}
 	w.walk(root, "", 0)
 	if w.dropped {
 		w.entries = append(w.entries, truncatedEntry)
@@ -574,6 +660,7 @@ const truncatedEntry = "truncated"
 // blameList accumulates the published paths under the entry-count and
 // total-length caps.
 type blameList struct {
+	echoes  []string
 	entries []string
 	runes   int
 	dropped bool
@@ -622,8 +709,8 @@ func (w *blameList) walk(fields map[string]any, path string, depth int) {
 }
 
 // addBlame records the path an _errors array blames, plus the first entry's
-// machine code when it passes the class gate. A dropped code costs the code
-// only: the path is still published.
+// code when formCodes lists it and it is not an echo of the configured URL. A
+// dropped code costs the code only: the path is still published.
 func (w *blameList) addBlame(path string, reported any) {
 	list, ok := reported.([]any)
 	if !ok || len(list) == 0 {
@@ -635,7 +722,7 @@ func (w *blameList) addBlame(path string, reported any) {
 		entry = "_errors"
 	}
 	first, _ := list[0].(map[string]any)
-	if code, ok := machineCode(first["code"]); ok {
+	if code, ok := first["code"].(string); ok && slices.Contains(formCodes, code) && !echoed(code, w.echoes) {
 		entry += ": " + code
 	}
 	w.add(entry)
@@ -679,36 +766,14 @@ func isShortIndex(key string) bool {
 	return true
 }
 
-// machineCode gates one _errors[].code for publication: upper-case ASCII,
-// digits and underscores, first rune a letter, at least one underscore, and no
-// digit run past maxErrorCodeDigitRun. The code is the one value here published
-// as the remote sent it, so the class is what stands between a hostile endpoint
-// and a knell log line: the underscore requirement refuses a bare token, the
-// digit-run limit refuses a path id, and Discord's own codes carry neither.
-func machineCode(reported any) (string, bool) {
-	code, ok := reported.(string)
-	if !ok || code == "" || len(code) > maxErrorCodeBytes {
-		return "", false
-	}
-	if code[0] < 'A' || code[0] > 'Z' {
-		return "", false
-	}
-	var underscores, digits int
-	for i := range len(code) {
-		switch c := code[i]; {
-		case c >= '0' && c <= '9':
-			digits++
-			if digits > maxErrorCodeDigitRun {
-				return "", false
-			}
-		case c >= 'A' && c <= 'Z':
-			digits = 0
-		case c == '_':
-			digits = 0
-			underscores++
-		default:
-			return "", false
-		}
-	}
-	return code, underscores > 0
+// formCodes are the _errors[].code values knell's payload can be refused
+// with: its strings' length bounds, a missing field, the allowed_mentions
+// choices, the colour's range and the timestamp's format. Discord keeps no
+// complete list (https://discord.com/developers/docs/reference#error-messages),
+// so an unlisted code is dropped like any other remote text.
+var formCodes = []string{
+	"BASE_TYPE_BAD_LENGTH", "BASE_TYPE_CHOICES", "BASE_TYPE_MAX_LENGTH",
+	"BASE_TYPE_MIN_LENGTH", "BASE_TYPE_REQUIRED", "DATE_TIME_TYPE_PARSE",
+	"MAX_EMBED_SIZE_EXCEEDED", "NUMBER_TYPE_COERCE", "NUMBER_TYPE_MAX",
+	"NUMBER_TYPE_MIN",
 }

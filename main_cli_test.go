@@ -234,9 +234,12 @@ func unusedLoopbackAddr(t *testing.T) string {
 // must not start a second switch on the same port. It exits through the
 // one exit line every other failure uses, which KnellExitedWithError reads.
 func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
-	code, out := runMain(t, nil, "serve")
+	// The argument stands in for a credential a miswired command line
+	// expanded into argv: the exit line must not echo it.
+	const canary = "https://relay.example/hooks/argvcanary"
+	code, out := runMain(t, nil, canary)
 	if code != 2 {
-		t.Errorf("knell serve = exit %d, want 2: %s", code, out)
+		t.Errorf("knell %s = exit %d, want 2: %s", canary, code, out)
 	}
 	if !strings.Contains(out, `level=ERROR msg="knell exited with error"`) {
 		t.Errorf("output = %q, want the usage failure on the one exit line: a mistyped container command crash-loops while publishing no metrics at all, so this line is the only trace of the cause", out)
@@ -244,8 +247,13 @@ func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 	if strings.Contains(out, `msg="unknown command"`) {
 		t.Errorf("output = %q, want no second exit message beside the one exit line", out)
 	}
-	if !strings.Contains(out, `unknown command \"serve\"`) {
-		t.Errorf("output = %q, want the error to name the rejected command; there is no metric to identify it from", out)
+	if !strings.Contains(out, "unknown command: the only subcommand is health") {
+		t.Errorf("output = %q, want the error to name the one supported subcommand; there is no metric to identify the cause from", out)
+	}
+	for _, leak := range []string{"argvcanary", "relay.example"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("output = %q, echoes %q from the rejected argument", out, leak)
+		}
 	}
 	if strings.Contains(out, "listening") {
 		t.Errorf("an unknown subcommand booted the server: %s", out)
