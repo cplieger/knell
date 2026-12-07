@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -139,7 +140,7 @@ func run(args []string) error {
 	// before the verdict goes healthy.
 	ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr})
 	if err != nil {
-		return classifyBindError(ctx, err)
+		return classifyBindError(ctx, "LISTEN_ADDR", err)
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics: webapi.MetricsHandler(),
@@ -151,7 +152,7 @@ func run(args []string) error {
 	})
 	if err != nil {
 		_ = ln.Close()
-		return classifyBindError(ctx, err)
+		return classifyBindError(ctx, "OPS_LISTEN_ADDR", err)
 	}
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
@@ -166,9 +167,12 @@ func run(args []string) error {
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
 	// covers pre-drain -> Shutdown -> onShutdown, so a later flip would let
 	// the `knell health` probe call a draining container healthy.
+	// Set by the hooks below; RunWithOps returns only after they have run.
+	var tornDown bool
 	preDrain := httpserver.WithPreDrain(func(context.Context) {
 		// Close beat admission first: a ping answered 200 after cancellation
 		// is a heartbeat with no sender behind it.
+		tornDown = true
 		watcher.StopAccepting()
 		beginTeardown(st, "shutting down")
 	})
@@ -181,13 +185,30 @@ func run(args []string) error {
 	// The non-graceful exit where Serve returns before a signal: httpserver
 	// invokes either this hook or the graceful ones, never both.
 	serveExit := httpserver.WithServeExit(func(exitCtx context.Context) {
+		tornDown = true
 		watchLoopStopped = teardownAfterServeExit(exitCtx, srv, st, watcher.StopAccepting, stop, watcherDone)
 	})
 	err = httpserver.RunWithOps(ctx, ops, httpserver.Served{
 		Server: srv, Listener: ln,
 		Options: []httpserver.RunOption{httpserver.WithTeardown(onShutdown), httpserver.WithShutdownGrace(shutdownGrace), preDrain, serveExit},
 	})
+	// A signal between the binds and RunWithOps makes it close every listener
+	// and return before serving, running none of the hooks above.
+	if !tornDown && httpserver.CausedByCancellation(ctx, err) {
+		return stopBeforeServing(st, watcher.StopAccepting, watcherDone)
+	}
 	return classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped)
+}
+
+// stopBeforeServing is the teardown for a stop that came before anything was
+// served: the watch loop is already cancelled, so it closes beat admission,
+// drains the verdict and waits out the loop's shutdown tally within the grace.
+func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-chan struct{}) error {
+	closeAdmission()
+	beginTeardown(st, "shutting down")
+	teardownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	return classifyAbandonedWatchLoop(nil, awaitWatchLoop(teardownCtx, watcherDone))
 }
 
 func healthzHandler(st *health.Status) http.Handler {
@@ -230,12 +251,29 @@ func teardownAfterServeExit(exitCtx context.Context, srv *http.Server, st *healt
 // signal that arrives before the bind cancels the Listen itself, so
 // CausedByCancellation distinguishes that from a genuine bind failure (a port
 // conflict coinciding with a SIGTERM is still a port conflict).
-func classifyBindError(ctx context.Context, err error) error {
+func classifyBindError(ctx context.Context, setting string, err error) error {
 	if httpserver.CausedByCancellation(ctx, err) {
 		slog.Info("shutting down before the listener was bound")
 		return nil
 	}
-	return err
+	return bindError(setting, err)
+}
+
+// bindError names the setting whose bind failed and keeps only net's reason:
+// httpserver's text quotes the address, and a miswired setting can hold a
+// credential. A DNSError's or AddrError's Err is net's fixed text, never its
+// Name or Addr; an errno names no address.
+func bindError(setting string, err error) error {
+	if de, ok := errors.AsType[*net.DNSError](err); ok {
+		return fmt.Errorf("%s: cannot resolve the host: %s", setting, de.Err)
+	}
+	if ae, ok := errors.AsType[*net.AddrError](err); ok {
+		return fmt.Errorf("%s: not an address knell can listen on: %s. Give host:port, where the host may be left empty", setting, ae.Err)
+	}
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return fmt.Errorf("%s: cannot listen on the address: %w", setting, errno)
+	}
+	return fmt.Errorf("%s: cannot listen on the address, for a reason this build does not classify", setting)
 }
 
 // watchBeats translates the config DTOs into the watch package's own input

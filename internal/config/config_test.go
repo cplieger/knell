@@ -2009,10 +2009,8 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"beats":           "2",
-		"node":            "observer-1",
-		"listen_addr":     "127.0.0.1:19190",
-		"ops_listen_addr": "127.0.0.1:19191",
+		"beats": "2",
+		"node":  "observer-1",
 		// The rendered WORD, not string(envx.SecretSourceFile): restating the constant
 		// would assert nothing about what an operator reads, and this attr's
 		// whole job is to name a channel legibly in the startup line.
