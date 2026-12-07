@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -251,8 +252,11 @@ func TestRunFailsFastWhenTheListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error; an address already in use must fail the boot instead of leaving the watcher alerting behind a listener nothing can reach")
 	}
-	if !strings.Contains(err.Error(), "LISTEN_ADDR \""+occupied.Addr().String()+"\"") {
+	if !strings.HasPrefix(err.Error(), "LISTEN_ADDR: ") {
 		t.Fatalf("run() = %v, want the bind failure surfaced to the caller, naming LISTEN_ADDR", err)
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("run() = %v, want the address-in-use errno kept for errors.Is", err)
 	}
 	if strings.Contains(err.Error(), testWebhookSecret) {
 		t.Errorf("bind error leaks the webhook URL: %v", err)
@@ -278,8 +282,8 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error for the operations port")
 	}
-	if !strings.Contains(err.Error(), "OPS_LISTEN_ADDR \""+occupied.Addr().String()+"\"") {
-		t.Fatalf("run() = %v, want the bind failure naming OPS_LISTEN_ADDR and its address", err)
+	if !strings.HasPrefix(err.Error(), "OPS_LISTEN_ADDR: ") {
+		t.Fatalf("run() = %v, want the bind failure naming OPS_LISTEN_ADDR", err)
 	}
 }
 
@@ -294,14 +298,14 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// default.
 	rec := capture.Default(t)
 
-	bindFailure := errors.New("listen tcp :9190: bind: address already in use")
+	bindFailure := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
 
-	got := classifyBindError(t.Context(), bindFailure)
+	got := classifyBindError(t.Context(), "LISTEN_ADDR", bindFailure)
 	if got == nil {
 		t.Fatal("classifyBindError(live ctx) = nil, want the bind failure surfaced so the boot fails instead of running as a switch nothing can reach")
 	}
-	if !errors.Is(got, bindFailure) {
-		t.Errorf("classifyBindError = %v, want the bind failure still unwrappable", got)
+	if !errors.Is(got, syscall.EADDRINUSE) {
+		t.Errorf("classifyBindError = %v, want the errno still unwrappable", got)
 	}
 	if rec.Contains("shutting down before the listener was bound") {
 		t.Errorf("a port conflict reported itself as a clean stop: %v", rec.Messages())
@@ -313,7 +317,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// A bind the signal itself cancelled: the error carries the cancellation, so
 	// this is the clean stop.
 	cancelledListen := fmt.Errorf("listen tcp :9190: %w", context.Canceled)
-	if got := classifyBindError(stopped, cancelledListen); got != nil {
+	if got := classifyBindError(stopped, "LISTEN_ADDR", cancelledListen); got != nil {
 		t.Errorf("classifyBindError(cancelled listen) = %v, want nil: a signal arriving before the bind is a clean stop, not a boot failure", got)
 	}
 	if !rec.Contains("shutting down before the listener was bound") {
@@ -324,7 +328,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// conflict: the cancelled context is not evidence about this error, and
 	// swallowing it would exit 0 having never bound the listener a quorum
 	// depends on.
-	if got := classifyBindError(stopped, bindFailure); got == nil {
+	if got := classifyBindError(stopped, "LISTEN_ADDR", bindFailure); got == nil {
 		t.Error("classifyBindError(cancelled ctx, genuine bind failure) = nil, want the failure surfaced: a cancelled context is not evidence that THIS error was the shutdown")
 	}
 }

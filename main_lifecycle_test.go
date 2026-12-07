@@ -824,6 +824,35 @@ func TestTeardownAfterServeExitMarksUnhealthyThenCancelsAndWaits(t *testing.T) {
 	}
 }
 
+// TestStopBeforeServingEndsAsACleanStop pins the teardown for a signal that
+// lands between the binds and RunWithOps: httpserver then closes the listeners
+// and runs no hook, so this path alone closes admission and drains the verdict,
+// and a stopped watch loop makes it a clean stop rather than a failed exit.
+func TestStopBeforeServingEndsAsACleanStop(t *testing.T) {
+	// Serial (no t.Parallel): capture.Default swaps the process-global slog
+	// default.
+	rec := capture.Default(t)
+
+	st := health.NewStatus()
+	st.Set(true)
+	watcherDone := make(chan struct{})
+	close(watcherDone)
+	admissionClosed := 0
+
+	if err := stopBeforeServing(st, func() { admissionClosed++ }, watcherDone); err != nil {
+		t.Errorf("stopBeforeServing = %v, want nil: a signal before the first request is an ordinary stop, and an error exit makes the restart look like a crash", err)
+	}
+	if admissionClosed != 1 {
+		t.Errorf("admission closed %d times, want exactly 1: no pre-drain hook runs on this path", admissionClosed)
+	}
+	if st.Healthy() {
+		t.Error("verdict still healthy after the stop: /healthz would call a stopping process healthy")
+	}
+	if !rec.Contains("shutting down") {
+		t.Errorf("messages = %v, want the shutdown announced as on a graceful stop", rec.Messages())
+	}
+}
+
 // TestTeardownAfterServeExitDrainsAcceptedHandlers pins the srv.Shutdown drain:
 // a handler accepted before the listener failed must finish before teardown
 // lets the process exit, since closing admission does not stop a handler past

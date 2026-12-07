@@ -130,7 +130,9 @@ type Config struct {
 
 // LogValue implements slog.LogValuer so a Config can never publish its own
 // secrets: DISCORD_WEBHOOK_URL's path and BEAT_TOKENS are reported by their
-// SOURCE only, and the token set holds digests. The value receiver is load-bearing: a *Config method set
+// SOURCE only, and the token set holds digests. The listen addresses are left
+// out: this line precedes the bind, which may refuse them, and the
+// "listening" line carries the bound ones. The value receiver is load-bearing: a *Config method set
 // would leave the bare Config Load returns outside slog.LogValuer.
 //
 //nolint:gocritic // hugeParam: slog.LogValuer must sit on the value receiver so a bare Config redacts too; the copy happens at most once per config log line.
@@ -145,8 +147,6 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("beats", len(c.Beats)),
 		slog.String("node", c.Node),
-		slog.String("listen_addr", c.ListenAddr),
-		slog.String("ops_listen_addr", c.OpsListenAddr),
 		slog.String("webhook", string(c.WebhookSource)),
 		slog.String("beat_tokens", string(c.BeatTokensSource)),
 		slog.Int("beat_token_entries", c.BeatTokens.Set.Len()),
@@ -195,11 +195,12 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 
 	cfg.ListenAddr = ListenAddr()
 	cfg.OpsListenAddr = OpsListenAddr()
-	if addrErr := httpserver.CheckListenAddrs(
+	// Not httpserver's error, which quotes both values.
+	if httpserver.CheckListenAddrs(
 		httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr},
 		httpserver.ListenSetting{Name: "OPS_LISTEN_ADDR", Addr: cfg.OpsListenAddr},
-	); addrErr != nil {
-		return cfg, addrErr
+	) != nil {
+		return cfg, errListenersShareASocket
 	}
 
 	hosts, names, err := allowedHosts(hostPolicyOpts)
@@ -245,7 +246,7 @@ func missingRepeat() (time.Duration, error) {
 		return 0, nil
 	}
 	if repeat < minRepeat {
-		return 0, fmt.Errorf("MISSING_REPEAT %s is below the minimum of %s. Use 0 to send one missing notice per outage", repeat, minRepeat)
+		return 0, fmt.Errorf("MISSING_REPEAT is below the minimum of %s. Use 0 to send one missing notice per outage", minRepeat)
 	}
 	return repeat, nil
 }
@@ -297,6 +298,10 @@ func ListenAddr() string {
 func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
 }
+
+// errListenersShareASocket is the refusal for a LISTEN_ADDR and an
+// OPS_LISTEN_ADDR that would bind one socket, named without their values.
+var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would listen on one socket: they name the same port and their hosts can overlap. Give one of them another port; OPS_LISTEN_ADDR defaults to " + defaultOpsListenAddr + ". A host name may resolve to the other's address, so two hosts sharing a port must be IP literals")
 
 // allowedHosts parses the ALLOWED_HOSTS exact-match Host allowlist. Unset
 // yields an inactive policy that accepts every Host. An active allowlist is
