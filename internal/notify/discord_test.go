@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/watch"
@@ -1000,7 +1000,10 @@ func TestStatusBodyReportsDiscordErrorCode(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			d := newTestNotifier(t, srv.URL+"/api/webhooks/1234567890/plainsegment", "node-1")
+			// localhost, not 127.0.0.1: every host label is a URL component,
+			// and labels "0" and "1" would withhold those embed indexes.
+			base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+			d := newTestNotifier(t, base+"/api/webhooks/1234567890/plainsegment", "node-1")
 			defer d.Close()
 
 			err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
@@ -1906,16 +1909,37 @@ func TestExhaustedDeliveryIsLoggedBelowAlarmLevel(t *testing.T) {
 		t.Fatal("BeatMissing against a refused connection = nil, want error")
 	}
 	requireLogged(t, rec)
-	// Both lines must still say WHICH notice failed. httpclient builds them as
-	// "<label> failed, retrying" and "<label> retries exhausted" from post's
-	// WithLabel; with the option dropped they read "operation ...", so the
-	// per-attempt record during a webhook outage names neither the
-	// notification kind nor the beat. requireLogged matches httpclient's own words
-	// only, so nothing else in this package notices.
+	// Both lines must still say WHICH notice failed: httpclient writes post's
+	// WithLabel to each as its "operation" attribute, and requireLogged matches
+	// httpclient's words only. Each record is checked on its own, so a missing
+	// retry line, or two labels on one and none on the next, is caught.
 	const label = "discord webhook missing api"
-	for _, line := range []string{label + " failed, retrying", label + " retries exhausted"} {
-		if rec.Count(line) == 0 {
-			t.Errorf("delivery logs have no %q line; records = %v", line, rec.Records())
+	for _, tc := range []struct {
+		msg  string
+		want int
+	}{
+		{"httpclient: request failed, retrying", maxAttempts - 1},
+		{"httpclient: retries exhausted", 1},
+	} {
+		got := 0
+		for _, r := range rec.Records() {
+			if r.Message != tc.msg {
+				continue
+			}
+			got++
+			var ops []string
+			r.Attrs(func(a slog.Attr) bool {
+				if a.Key == "operation" {
+					ops = append(ops, a.Value.String())
+				}
+				return true
+			})
+			if len(ops) != 1 || ops[0] != label {
+				t.Errorf("%q record carries operation attributes %q, want exactly [%q]", tc.msg, ops, label)
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%d %q records, want %d; records = %v", got, tc.msg, tc.want, rec.Records())
 		}
 	}
 	// The level asserted as a level, not as TextHandler's `level=WARN`

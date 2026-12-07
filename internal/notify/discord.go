@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -139,11 +139,11 @@ func urlComponents(rawURL string) []string {
 	return slices.DeleteFunc(parts, func(p string) bool { return p == "" })
 }
 
-// echoed reports whether a code read from a response equals one of the
+// echoed reports whether text read from a response equals one of the
 // configured URL's components, ignoring case, so a relay cannot publish a
-// credential by returning it in a code's position.
-func echoed(code string, echoes []string) bool {
-	return slices.ContainsFunc(echoes, func(e string) bool { return strings.EqualFold(e, code) })
+// credential by returning it in a code's or a field path's position.
+func echoed(text string, echoes []string) bool {
+	return slices.ContainsFunc(echoes, func(e string) bool { return strings.EqualFold(e, text) })
 }
 
 // Close releases idle connections. Call once on shutdown.
@@ -571,8 +571,9 @@ func statusVerdict(resp *http.Response, webhookURL masked.Secret) error {
 
 // statusDetail renders what a rejected response adds to its status code:
 // Discord's numeric "code" field, and which of knell's own payload fields it
-// blamed. The empty string means the status is the whole verdict. A code equal
-// to one of echoes, the configured URL's components, is not published.
+// blamed. The empty string means the status is the whole verdict. A code or
+// field path equal to one of echoes, the configured URL's components, is not
+// published.
 func statusDetail(body io.Reader, echoes []string) string {
 	// One byte past the cap, so an over-cap body is detectable and dropped
 	// instead of being decoded as a whole one.
@@ -703,14 +704,15 @@ func (w *blameList) walk(fields map[string]any, path string, depth int) {
 			continue
 		}
 		if child, ok := fields[key].(map[string]any); ok {
-			w.walk(child, joinPath(path, pathToken(key)), depth+1)
+			w.walk(child, joinPath(path, w.pathToken(key)), depth+1)
 		}
 	}
 }
 
 // addBlame records the path an _errors array blames, plus the first entry's
-// code when formCodes lists it and it is not an echo of the configured URL. A
-// dropped code costs the code only: the path is still published.
+// code when formCodes lists it. A path, code or path-and-code entry equal to a
+// component of the configured URL is withheld: the path renders as "?" and a
+// dropped code costs the code only.
 func (w *blameList) addBlame(path string, reported any) {
 	list, ok := reported.([]any)
 	if !ok || len(list) == 0 {
@@ -721,8 +723,12 @@ func (w *blameList) addBlame(path string, reported any) {
 		// Discord's whole-message form: the errors object blames no field.
 		entry = "_errors"
 	}
+	if echoed(entry, w.echoes) {
+		entry = "?"
+	}
 	first, _ := list[0].(map[string]any)
-	if code, ok := first["code"].(string); ok && slices.Contains(formCodes, code) && !echoed(code, w.echoes) {
+	if code, ok := first["code"].(string); ok && slices.Contains(formCodes, code) &&
+		!echoed(code, w.echoes) && !echoed(entry+": "+code, w.echoes) {
 		entry += ": " + code
 	}
 	w.add(entry)
@@ -744,9 +750,10 @@ var blamedFieldNames = []string{
 }
 
 // pathToken renders one JSON key of the errors object, or "?" for a key this
-// package's payload cannot have produced.
-func pathToken(key string) string {
-	if slices.Contains(blamedFieldNames, key) || isShortIndex(key) {
+// package's payload cannot have produced or one equal to a component of the
+// configured URL, which may be the credential.
+func (w *blameList) pathToken(key string) string {
+	if (slices.Contains(blamedFieldNames, key) || isShortIndex(key)) && !echoed(key, w.echoes) {
 		return key
 	}
 	return "?"

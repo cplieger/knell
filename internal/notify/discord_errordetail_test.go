@@ -215,6 +215,36 @@ func TestStatusDetailSuppressesACodeEchoingTheWebhookURL(t *testing.T) {
 			want:       ": unrecognized Discord error code",
 			notWant:    "50035",
 		},
+		"field name key equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/1234567890/description",
+			body:       `{"code":50035,"errors":{"embeds":{"0":{"description":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}}}`,
+			want:       ": Discord error code 50035 [embeds.0.?: BASE_TYPE_REQUIRED]",
+			notWant:    "description",
+		},
+		"index key equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/7/plainsegment",
+			body:       `{"code":50035,"errors":{"embeds":{"7":{"title":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}}}`,
+			want:       ": Discord error code 50035 [embeds.?.title: BASE_TYPE_REQUIRED]",
+			notWant:    "7",
+		},
+		"dotted path equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/1234567890/embeds.0.title",
+			body:       `{"code":50035,"errors":{"embeds":{"0":{"title":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}}}`,
+			want:       ": Discord error code 50035 [?: BASE_TYPE_REQUIRED]",
+			notWant:    "embeds.0.title",
+		},
+		"whole-message path equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/1234567890/_errors",
+			body:       `{"code":50035,"errors":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}`,
+			want:       ": Discord error code 50035 [?: BASE_TYPE_REQUIRED]",
+			notWant:    "_errors",
+		},
+		"path and form code together equal to a path segment": {
+			webhookURL: "https://discord.example/api/webhooks/1234567890/content:%20BASE_TYPE_REQUIRED",
+			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
+			want:       ": Discord error code 50035 [content]",
+			notWant:    "content: BASE_TYPE_REQUIRED",
+		},
 		"both codes against an unrelated URL": {
 			webhookURL: unrelated,
 			body:       `{"code":50035,"errors":{"content":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}`,
