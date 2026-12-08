@@ -10,13 +10,13 @@ require (
 	github.com/cplieger/go/httpwire v1.0.0-dev.20
 	github.com/cplieger/go/masked v1.0.0
 	github.com/cplieger/go/measure/v2 v2.1.0
-	github.com/cplieger/go/slogx v1.1.0
+	github.com/cplieger/go/slogx v1.2.0-dev.1
 )
 
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.1 // indirect
 	github.com/cplieger/go/pathinside v1.1.0 // indirect
-	github.com/cplieger/go/sealed v1.0.0-dev.6 // indirect
+	github.com/cplieger/go/sealed v1.1.0-dev.1 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.1.0 // indirect
 	github.com/cplieger/go/urlform v1.2.0 // indirect
