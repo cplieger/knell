@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/envx/v2"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // maxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
