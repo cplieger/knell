@@ -54,7 +54,7 @@ services:
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".
-      # /healthz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
+      # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
       - "9190:9190"
 ```
 
@@ -87,16 +87,19 @@ knell reads its settings from environment variables when it starts and never rel
 | `BEAT_TOKENS` | One `<beats>:<token>` line per token, such as `backup+offsite:<token>`. A token pings only the beats its line names. `BEAT_TOKENS_FILE` reads a secret file | required |
 | `NODE_NAME` | Names this instance in every notice, at most 256 bytes | container hostname |
 | `LISTEN_ADDR` | TCP listen address of the pings, `host:port` | `:9190` |
-| `OPS_LISTEN_ADDR` | TCP listen address of `/healthz` and `/metrics`, `host:port`. It must use another port than `LISTEN_ADDR` | `:9191` |
+| `OPS_LISTEN_ADDR` | TCP listen address of `/healthz`, `/readyz` and `/metrics`, `host:port`. It must use another port than `LISTEN_ADDR` | `:9191` |
 | `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset accepts every `Host` | _(unset)_ |
 | `TRUSTED_PROXIES` | Comma-separated CIDRs or IPs of the reverse proxies whose `X-Forwarded-For` names the real sender | _(unset)_ |
 | `MISSING_REPEAT` | Repeats a beat's missing notice at this interval while it stays missing, such as `6h`. At least `10m`. `0` sends one notice per outage | `0` |
 | `LOG_LEVEL` | `debug`, `info`, `warn` or `error`. An unknown value falls back to `info` | `info` |
+| `HTTP_PROXY` | Checked at start like `HTTPS_PROXY`. knell sends nothing over `http`, so it routes nothing. `http_proxy` wins when both are set | _(unset)_ |
+| `HTTPS_PROXY` | Proxy for the notices sent to the `https` webhook, such as `http://proxy.example:3128`. `https_proxy` wins when both are set | _(unset)_ |
+| `NO_PROXY` | Comma-separated hosts, domains or IP ranges reached without the proxy. `no_proxy` wins when both are set | _(unset)_ |
 
 | Port | Description |
 | --- | --- |
 | `9190` | Pings on `POST /beat/<id>`. `LISTEN_ADDR` moves it |
-| `9191` | The health endpoint `/healthz` and Prometheus metrics on `/metrics`, which need no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
+| `9191` | The health endpoint `/healthz`, the readiness endpoint `/readyz` and Prometheus metrics on `/metrics`, which need no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
 
 knell needs no volume.
 
@@ -104,7 +107,7 @@ knell needs no volume.
 
 knell serves plain HTTP, so a beat's token crosses the network in cleartext on every ping, and anything that reads one ping can replay it. Put a [TLS reverse proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md) in front, or keep pings on a network you trust to the same standard. To reach knell from the internet, follow [Reaching knell from the internet](docs/hardening.md#reaching-knell-from-the-internet).
 
-A token pings only the beats its `BEAT_TOKENS` line names, so a leaked one keeps only those beats looking alive. `/healthz` and `/metrics` answer on port `9191` with no token. `/metrics` lists every beat with its last ping, so publish `9191` to your monitoring network only. Set `ALLOWED_HOSTS` to the names you use to reach knell.
+A token pings only the beats its `BEAT_TOKENS` line names, so a leaked one keeps only those beats looking alive. `/healthz`, `/readyz` and `/metrics` answer on port `9191` with no token. `/metrics` lists every beat with its last ping, so publish `9191` to your monitoring network only. Set `ALLOWED_HOSTS` to the names you use to reach knell.
 
 The image runs as the non-root user 65534 on `scratch`, and the webhook URL never appears in a log line or an error. [Security](docs/hardening.md) covers reverse proxies, `ALLOWED_HOSTS` and the hardened compose profile.
 
@@ -119,6 +122,7 @@ The image checks itself every 30 seconds with `knell health`, which asks `/healt
 - A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [Monitoring and alerts](docs/monitoring.md#alerting) lists the causes.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice every 15 seconds.
+- `knell exited with error` naming `HTTPS_PROXY`, `HTTP_PROXY` or their lowercase forms means that proxy address is malformed, such as one without `http://`. [Outbound proxy](docs/configuration.md#outbound-proxy) has the rules.
 
 [How knell works](docs/how-it-works.md) has the retry rules and every answer a ping can get.
 

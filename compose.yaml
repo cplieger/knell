@@ -15,5 +15,5 @@ services:
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".
-      # /healthz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
+      # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
       - "9190:9190"

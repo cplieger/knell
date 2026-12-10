@@ -44,7 +44,8 @@ var knellSettings = []string{
 	"ALLOWED_HOSTS", "BEATS", "BEAT_TOKEN", "BEAT_TOKEN_FILE", "BEAT_TOKENS",
 	"BEAT_TOKENS_FILE", "DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL_FILE",
 	"LISTEN_ADDR", "LOG_LEVEL", "MISSING_REPEAT", "NODE_NAME",
-	"OPS_LISTEN_ADDR", "TRUSTED_PROXIES",
+	"OPS_LISTEN_ADDR", "TRUSTED_PROXIES", "HTTP_PROXY", "HTTPS_PROXY",
+	"NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 }
 
 // childEnv builds a re-executed knell child's environment: the parent's, with

@@ -54,6 +54,7 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | --- | --- | --- |
 | `POST /beat/{id}` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `{"ok":true}` |
 | `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving, `503 {"status":"unhealthy","reasons":[...]}` while knell shuts down. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) has the details |
+| `GET /readyz` | `9191` | Readiness: `200` with no body while knell accepts pings, `503` before that and from the start of a shutdown. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) has the details |
 | `GET /metrics` | `9191` | Prometheus metrics |
 
 ### Answers a ping can get
@@ -83,7 +84,7 @@ Headers are limited the other way round, because knell must read them before it 
 
 ### Probe logging
 
-`/healthz` and `/metrics` are logged as machine probes, at `debug` whatever the status. Set `LOG_LEVEL=debug` to confirm a probe or scrape reaches knell. knell logs `health state changed` once each time its health verdict changes, and a failed scrape shows as `up` 0 in Prometheus. A scrape that never reaches knell produces no request log.
+`/healthz`, `/readyz` and `/metrics` are logged as machine probes, at `debug` whatever the status. Set `LOG_LEVEL=debug` to confirm a probe or scrape reaches knell. knell logs `health state changed` once each time its health verdict changes, and a failed scrape shows as `up` 0 in Prometheus. A scrape that never reaches knell produces no request log.
 
 ## Several instances
 

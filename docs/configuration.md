@@ -37,6 +37,16 @@ The deadline is the silence knell tolerates. A job that runs once a day with a 2
 
 Any other `https` path is accepted, so a Discord-compatible relay works too, provided it accepts Discord's `content` plus `embeds` message shape.
 
+## Outbound proxy
+
+knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PROXY` is set. It reads the proxy settings once, at startup. With none set, it connects to the webhook directly.
+
+- `HTTPS_PROXY` is used for the `https` webhook. `HTTP_PROXY` is read and checked too, but knell sends nothing over `http`.
+- Each must be an `http://` or `https://` address with a host and an optional port, such as `http://proxy.example:3128`. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
+- `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`: an entry it cannot read is skipped, so that host goes through the proxy.
+- The lowercase forms `http_proxy`, `https_proxy` and `no_proxy` win over the uppercase ones when both are set.
+- A malformed `HTTP_PROXY` or `HTTPS_PROXY`, such as `proxy.example:3128` without `http://` or a `socks5://` address, stops startup. The error names the proxy settings you set and never shows their values, because a proxy address can hold a password.
+
 ## Beat tokens
 
 `BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /beat/<id>`, and it is the only gate on that endpoint. knell does not start without it.
@@ -83,7 +93,7 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 knell opens two listeners, so the port you publish for pings never serves `/metrics`.
 
 - `LISTEN_ADDR` is the `host:port` of the pings, `:9190` by default.
-- `OPS_LISTEN_ADDR` is the `host:port` of `/healthz` and `/metrics`, `:9191` by default. The built-in `knell health` check asks this one.
+- `OPS_LISTEN_ADDR` is the `host:port` of `/healthz`, `/readyz` and `/metrics`, `:9191` by default. The built-in `knell health` check asks this one.
 - A blank value uses the default. Spaces and invisible characters around a value are removed.
 - The two must use different ports. `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port stops startup, so if your `LISTEN_ADDR` is `:9191`, set `OPS_LISTEN_ADDR` to another port.
 - A port another process holds stops startup, with the error naming the setting.
@@ -94,7 +104,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 - Unset, knell answers every `Host`.
 - Set, a request with any other `Host` is refused with `403 host_not_allowed` on both ports. This is what blocks DNS rebinding from a browser inside your network.
-- It covers `/healthz` and `/metrics` on port `9191` too, so list every name your probes and your Prometheus scraper use.
+- It covers `/healthz`, `/readyz` and `/metrics` on port `9191` too, so list every name your probes and your Prometheus scraper use.
 - knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
 - An entry no `Host` could ever match stops startup, because a dropped entry would leave pings to that name refused.
 - The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
@@ -124,6 +134,7 @@ knell refuses to start rather than run with a setting it cannot honor, because a
 - a webhook URL that is not `https`, has no host or no path, or holds a space or an invisible character,
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - a `NODE_NAME` over 256 bytes,
+- an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://` or `https://` address with a host,
 - an `ALLOWED_HOSTS` entry no `Host` could match,
 - a `BEAT_TOKENS` that is unset or empty, a line with no colon or naming a beat not in `BEATS`, a beat no line names, a token on two lines, or more than 128 lines,
 - a token outside 16 to 512 bytes, wrapped in whitespace, or carrying a forbidden control character, an invisible character or invalid UTF-8,

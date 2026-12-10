@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
@@ -32,12 +32,12 @@ import (
 // fails the tests that assert on it rather than silently matching nothing.
 const stillRunningWarn = "watch loop still running at the end of the shutdown grace"
 
-// waitForHealthyWithin blocks until /healthz at addr answers 200, or fails
-// the test. A refused connection is not yet serving, so it keeps polling.
 // opsShutdownGrace is the grace httpserver gives the operations listener once
 // the ping listener has drained, so it adds to shutdownGrace.
 const opsShutdownGrace = time.Second
 
+// waitForHealthyWithin blocks until /healthz at addr answers 200, or fails
+// the test. A refused connection is not yet serving, so it keeps polling.
 func waitForHealthyWithin(t *testing.T, addr string, timeout time.Duration) {
 	t.Helper()
 	client := &http.Client{Timeout: time.Second}
@@ -204,6 +204,9 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 
 	r := startLifecycleRun(t)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
+	if status := getReadyz(t, opsAddr); status != http.StatusOK {
+		t.Errorf("/readyz on a serving switch = %d, want 200: an orchestrator would hold back the pings knell is accepting", status)
+	}
 
 	// Hold one real request open across the shutdown so the interval between
 	// pre-drain and the deferred cleanup becomes observable. Expect:
@@ -228,6 +231,9 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 	// gets an answer, 503, and never a refused connection.
 	if status, body := getHealthz(t, opsAddr); status != http.StatusServiceUnavailable || !strings.Contains(body, notServingReason) {
 		t.Errorf("/healthz on the ops port during the ping drain = %d %q, want 503 naming %q: the operations listener must stop only after the ping listener has drained", status, body, notServingReason)
+	}
+	if status := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable {
+		t.Errorf("/readyz during the ping drain = %d, want 503: beat admission is closed, so a ping routed here now is refused", status)
 	}
 
 	if err := conn.Close(); err != nil {
@@ -779,8 +785,7 @@ func TestAwaitWatchLoopWaitsForALoopThatStopsInsideTheGrace(t *testing.T) {
 // teardown when Serve returns before a signal: httpserver then skips the drain
 // hooks, so this path alone closes beat admission, drains the health verdict
 // and cancels the watch loop. The stop func closes watcherDone, so a teardown
-// that waits before cancelling fails here. The server never starts, so
-// TestTeardownAfterServeExitDrainsAcceptedHandlers owns the handler drain.
+// that waits before cancelling fails here.
 func TestTeardownAfterServeExitMarksUnhealthyThenCancelsAndWaits(t *testing.T) {
 	// Serial (no t.Parallel): capture.Default swaps the process-global slog
 	// default.
@@ -801,7 +806,7 @@ func TestTeardownAfterServeExitMarksUnhealthyThenCancelsAndWaits(t *testing.T) {
 	}
 
 	start := time.Now()
-	teardownAfterServeExit(exitCtx, newServer(http.NewServeMux()), st, closeAdmission, stop, watcherDone)
+	teardownAfterServeExit(exitCtx, st, closeAdmission, stop, watcherDone)
 	waited := time.Since(start)
 
 	if admissionClosed != 1 {
@@ -850,175 +855,6 @@ func TestStopBeforeServingEndsAsACleanStop(t *testing.T) {
 	}
 	if !rec.Contains("shutting down") {
 		t.Errorf("messages = %v, want the shutdown announced as on a graceful stop", rec.Messages())
-	}
-}
-
-// TestTeardownAfterServeExitDrainsAcceptedHandlers pins the srv.Shutdown drain:
-// a handler accepted before the listener failed must finish before teardown
-// lets the process exit, since closing admission does not stop a handler past
-// its admission check. The sibling test above uses a never-started server, so
-// it cannot see this drain being dropped.
-func TestTeardownAfterServeExitDrainsAcceptedHandlers(t *testing.T) {
-	// Serial (no t.Parallel): the teardown logs through the process-global slog
-	// default.
-	st := health.NewStatus()
-	st.Set(true)
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	handlerDone := make(chan struct{})
-	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		close(entered)
-		<-release
-		close(handlerDone)
-		w.WriteHeader(http.StatusOK)
-	}))
-	ln, lnErr := net.Listen("tcp", "127.0.0.1:0")
-	if lnErr != nil {
-		t.Fatalf("listen: %v", lnErr)
-	}
-	// Serve's result is the ORDERING WITNESS: http.Server.Shutdown closes the
-	// listener before it waits for active handlers, so Serve returning
-	// ErrServerClosed proves the drain is under way. A fixed real-time wait
-	// would only prove a goroutine had time to be scheduled, and a teardown
-	// with Shutdown deleted passes that on a loaded runner.
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(ln) }()
-	go func() {
-		resp, getErr := http.Get("http://" + ln.Addr().String() + "/")
-		if getErr == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-	<-entered
-
-	released := false
-	releaseHandler := func() {
-		if !released {
-			released = true
-			close(release)
-		}
-	}
-	// On an early failure the handler is still parked on <-release and the
-	// listener is still open: free both, or a failing run hangs at exit.
-	t.Cleanup(func() {
-		releaseHandler()
-		_ = srv.Close()
-	})
-
-	watcherDone := make(chan struct{})
-	exitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	returned := make(chan struct{})
-	go func() {
-		teardownAfterServeExit(exitCtx, srv, st, func() {}, func() { close(watcherDone) }, watcherDone)
-		close(returned)
-	}()
-	select {
-	case serveErr := <-serveDone:
-		if !errors.Is(serveErr, http.ErrServerClosed) {
-			t.Fatalf("Serve returned %v, want http.ErrServerClosed: teardown must shut the server down rather than leave the listener up", serveErr)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve never returned: teardownAfterServeExit did not shut the server down, so an accepted handler's own loss diagnostic (the only trace of a discarded outage record) would be cut off by process exit")
-	}
-	// Shutdown has closed the listener and is now waiting on the parked
-	// handler, so teardown MUST still be inside it.
-	select {
-	case <-returned:
-		t.Fatal("teardownAfterServeExit returned while an accepted handler was still in flight: srv.Shutdown must drain it, or a handler's own loss diagnostic (the only trace of a discarded outage record) is cut off by process exit")
-	default:
-	}
-	releaseHandler()
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("teardownAfterServeExit did not return after the accepted handler finished")
-	}
-	select {
-	case <-handlerDone:
-	default:
-		t.Fatal("teardown returned without the handler having completed")
-	}
-}
-
-// TestTeardownAfterServeExitWarnsWhenTheDrainOutlivesTheGrace pins the WARN for
-// srv.Shutdown returning with an accepted handler still in flight, the
-// operator's only notice that the handler may not have finished. It carries
-// retryable=false like the rest of the loss family, so a Loki rule keyed on
-// consequence matches it.
-func TestTeardownAfterServeExitWarnsWhenTheDrainOutlivesTheGrace(t *testing.T) {
-	// Serial (no t.Parallel): capture.Default swaps the process-global slog
-	// default.
-	rec := capture.Default(t)
-
-	st := health.NewStatus()
-	st.Set(true)
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		close(entered)
-		<-release
-		w.WriteHeader(http.StatusOK)
-	}))
-	ln, lnErr := net.Listen("tcp", "127.0.0.1:0")
-	if lnErr != nil {
-		t.Fatalf("listen: %v", lnErr)
-	}
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(ln) }()
-	go func() {
-		resp, getErr := http.Get("http://" + ln.Addr().String() + "/")
-		if getErr == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-	<-entered
-
-	released := false
-	releaseHandler := func() {
-		if !released {
-			released = true
-			close(release)
-		}
-	}
-	// On an early failure the handler is still parked on <-release and the
-	// listener is still open: free both, or a failing run hangs at exit.
-	t.Cleanup(func() {
-		releaseHandler()
-		_ = srv.Close()
-	})
-
-	// An already-expired grace: Shutdown still closes the listener, cannot
-	// drain the parked handler, and returns the deadline error -- the branch
-	// under test, unreachable while a drain succeeds.
-	exitCtx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
-	defer cancel()
-	<-exitCtx.Done()
-
-	watcherDone := make(chan struct{})
-	teardownAfterServeExit(exitCtx, srv, st, func() {}, func() { close(watcherDone) }, watcherDone)
-
-	const inFlightWarn = "accepted requests were still in flight"
-	if n := rec.CountLevel(slog.LevelWarn, inFlightWarn); n != 1 {
-		t.Errorf("%q at WARN = %d, want exactly 1: this line is the only notice that a cut-off handler's loss diagnostic may be missing; messages = %v", inFlightWarn, n, rec.Messages())
-	}
-	if !rec.HasAttr(inFlightWarn, "retryable", "false") {
-		t.Errorf("in-flight warning omits retryable=false: the loss family promises the attribute so a log rule can key on consequence; records = %v", rec.Records())
-	}
-	if !rec.HasAttr(inFlightWarn, "grace", shutdownGrace.String()) {
-		t.Errorf("in-flight warning omits grace=%s: nothing then names the constant an operator would raise; records = %v", shutdownGrace, rec.Records())
-	}
-
-	releaseHandler()
-	select {
-	case serveErr := <-serveDone:
-		if !errors.Is(serveErr, http.ErrServerClosed) {
-			t.Errorf("Serve returned %v, want http.ErrServerClosed: even an expired grace must still close the listener", serveErr)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Serve never returned after the handler was released")
 	}
 }
 
@@ -1152,6 +988,50 @@ func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
 	if code, body := answer(); code != http.StatusServiceUnavailable || body != unhealthy {
 		t.Errorf("after BeginDrain = %d %q, want 503 %q", code, body, unhealthy)
 	}
+}
+
+// TestReadyzHandlerFollowsTheVerdict pins what /readyz answers for each state
+// of the verdict run() keeps: not ready before the listeners bind, ready while
+// beat admission is open, and not ready for good once shutdown begins. A
+// readiness answer is never cached.
+func TestReadyzHandlerFollowsTheVerdict(t *testing.T) {
+	t.Parallel()
+	st := health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler)))
+	h := readyzHandler(st)
+	answer := func() (int, string, string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+		return w.Code, w.Body.String(), w.Header().Get("Cache-Control")
+	}
+	if code, body, cc := answer(); code != http.StatusServiceUnavailable || body != "" || cc != "no-store" {
+		t.Errorf("before Set(true) = %d %q Cache-Control %q, want 503, no body, no-store", code, body, cc)
+	}
+	st.Set(true)
+	if code, body, cc := answer(); code != http.StatusOK || body != "" || cc != "no-store" {
+		t.Errorf("serving = %d %q Cache-Control %q, want 200, no body, no-store", code, body, cc)
+	}
+	st.BeginDrain()
+	st.Set(true)
+	if code, _, _ := answer(); code != http.StatusServiceUnavailable {
+		t.Errorf("after BeginDrain = %d, want 503", code)
+	}
+}
+
+// getReadyz probes the readiness endpoint of a serving knell.
+func getReadyz(t *testing.T, addr string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/readyz", nil)
+	if err != nil {
+		t.Fatalf("building readyz request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("probe /readyz: %v", err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("close /readyz body: %v", err)
+	}
+	return resp.StatusCode
 }
 
 // getHealthz probes the liveness endpoint of a serving knell, returning the

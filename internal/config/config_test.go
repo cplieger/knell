@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/notify"
@@ -54,6 +54,7 @@ func TestMain(m *testing.M) {
 		"NODE_NAME",
 		"OPS_LISTEN_ADDR",
 		"TRUSTED_PROXIES",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 	} {
 		if err := os.Unsetenv(key); err != nil {
 			panic(err)
@@ -2334,4 +2335,72 @@ func mustBeatTokens(t *testing.T, raw string) BeatTokens {
 		t.Fatalf("parseBeatTokens: %v", err)
 	}
 	return tokens
+}
+
+// TestLoadReadsTheOutboundProxy pins that Load hands the webhook client the
+// proxy the environment names for an https request, and none when it names
+// none or excludes the webhook host, so an unset proxy keeps every request
+// direct.
+func TestLoadReadsTheOutboundProxy(t *testing.T) {
+	webhook, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://discord.example/hook", nil)
+	if err != nil {
+		t.Fatalf("building the webhook request: %v", err)
+	}
+	const proxy = "http://proxy.internal:3128"
+	cases := map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"unset":         {want: ""},
+		"uppercase":     {env: map[string]string{"HTTPS_PROXY": proxy}, want: proxy},
+		"lowercase":     {env: map[string]string{"https_proxy": proxy}, want: proxy},
+		"http only":     {env: map[string]string{"HTTP_PROXY": proxy}, want: ""},
+		"host excluded": {env: map[string]string{"HTTPS_PROXY": proxy, "NO_PROXY": "discord.example"}, want: ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := Load(maxNodeNameBytes)
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			u, err := cfg.Proxy(webhook)
+			if err != nil {
+				t.Fatalf("Proxy(webhook) error: %v", err)
+			}
+			got := ""
+			if u != nil {
+				got = u.String()
+			}
+			if got != tc.want {
+				t.Errorf("Proxy(webhook) = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadRefusesAnInvalidProxyWithoutEchoingIt pins that a proxy setting the
+// webhook client cannot use stops startup naming the key, and never the
+// value, whose userinfo can carry the proxy's password.
+func TestLoadRefusesAnInvalidProxyWithoutEchoingIt(t *testing.T) {
+	const password = "proxy-pass-7f3a"
+	for _, key := range []string{"HTTPS_PROXY", "http_proxy"} {
+		t.Run(key, func(t *testing.T) {
+			setValidLoadEnv(t)
+			t.Setenv(key, "ftp://knell:"+password+"@proxy.internal:3128")
+			_, err := Load(maxNodeNameBytes)
+			if err == nil {
+				t.Fatalf("Load() = nil, want %s refused: an unusable proxy would fail every notice at delivery time instead of at start", key)
+			}
+			if !strings.Contains(err.Error(), key) {
+				t.Errorf("Load() = %q, want the refusal to name %s", err, key)
+			}
+			if strings.Contains(err.Error(), password) || strings.Contains(err.Error(), "proxy.internal") {
+				t.Errorf("Load() = %q, want no part of the proxy value echoed", err)
+			}
+		})
+	}
 }

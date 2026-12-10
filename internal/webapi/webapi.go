@@ -11,7 +11,7 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -60,7 +60,7 @@ type Deps struct {
 }
 
 // New assembles the ping listener's handler: the /beat routes only, so
-// /healthz and /metrics answer 404 there. The beat endpoint keeps no
+// /healthz, /readyz and /metrics answer 404 there. The beat endpoint keeps no
 // lifecycle state of its own: watch.Watcher decides admission under the
 // mutex that guards the beat mutation.
 func New(b Beater, deps *Deps) http.Handler {

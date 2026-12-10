@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -21,7 +22,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx"
 )
@@ -110,9 +112,12 @@ type Config struct {
 	// names it: the one non-secret FACT about the credential worth publishing at
 	// startup, since the plain variable sits in `docker inspect` output.
 	WebhookSource envx.SecretSource
-	Node          string
-	ListenAddr    string
-	// OpsListenAddr serves /healthz and /metrics, never on ListenAddr's port.
+	// Proxy picks the proxy for each webhook request from http_proxy,
+	// https_proxy and no_proxy; it dials direct when none is set.
+	Proxy      func(*http.Request) (*url.URL, error)
+	Node       string
+	ListenAddr string
+	// OpsListenAddr serves /healthz, /readyz and /metrics, never on ListenAddr's port.
 	OpsListenAddr string
 	// BeatTokens holds each beat's token set and what each token covers.
 	BeatTokens BeatTokens
@@ -186,6 +191,12 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 	}
 	cfg.WebhookURL = webhook
 	cfg.WebhookSource = webhookRead.src
+
+	proxy, err := envx.Proxy(httpclient.ProxyFunc)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Proxy = proxy
 
 	node, err := nodeName(maxNodeNameBytes)
 	if err != nil {
