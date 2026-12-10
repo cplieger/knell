@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/notify"
@@ -115,7 +115,7 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	notifier := notify.New(cfg.WebhookURL, cfg.Node)
+	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
 	defer notifier.Close()
 
 	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, time.Now, processStart)
@@ -145,6 +145,7 @@ func run(args []string) error {
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics: webapi.MetricsHandler(),
 		Healthz: healthzHandler(st),
+		Readyz:  readyzHandler(st),
 		Errors:  webapi.Errors,
 		Setting: "OPS_LISTEN_ADDR",
 		Addr:    cfg.OpsListenAddr,
@@ -186,7 +187,7 @@ func run(args []string) error {
 	// invokes either this hook or the graceful ones, never both.
 	serveExit := httpserver.WithServeExit(func(exitCtx context.Context) {
 		tornDown = true
-		watchLoopStopped = teardownAfterServeExit(exitCtx, srv, st, watcher.StopAccepting, stop, watcherDone)
+		watchLoopStopped = teardownAfterServeExit(exitCtx, st, watcher.StopAccepting, stop, watcherDone)
 	})
 	err = httpserver.RunWithOps(ctx, ops, httpserver.Served{
 		Server: srv, Listener: ln,
@@ -215,6 +216,19 @@ func healthzHandler(st *health.Status) http.Handler {
 	return health.CheckHandler(health.Check{Signal: st, Reason: notServingReason})
 }
 
+// readyzHandler answers 200 with no body while st is healthy, and 503
+// otherwise. Every teardown closes beat admission and drains st; on a serve
+// exit httpserver has already drained the ping listener by then, so the 503
+// follows that drain.
+func readyzHandler(st *health.Status) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !st.Healthy() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+}
+
 // newServer builds knell's HTTP server in one place a test can build without a
 // listener. WithSlogErrorLog resolves slog.Default() as NewServer applies it,
 // so this must run after run() installs the process handler.
@@ -231,19 +245,14 @@ func newServer(handler http.Handler) *http.Server {
 }
 
 // teardownAfterServeExit runs the teardown for the non-graceful exit where
-// Serve returns before a signal: httpserver skips the drain hooks there, so this
-// is the only place that closes beat admission, marks the process unhealthy,
-// drains accepted handlers, cancels the watcher and waits for it. stop() runs
-// before srv.Shutdown so the loop tallies concurrently rather than behind the
-// drain.
-func teardownAfterServeExit(exitCtx context.Context, srv *http.Server, st *health.Status, closeAdmission func(), stop context.CancelFunc, watcherDone <-chan struct{}) bool {
+// Serve returns before a signal. httpserver runs no pre-drain or teardown hook
+// there and has already drained the accepted handlers, so this is the only
+// place that closes beat admission, marks the process unhealthy, cancels the
+// watcher and waits for it within what the drain left of the grace.
+func teardownAfterServeExit(exitCtx context.Context, st *health.Status, closeAdmission func(), stop context.CancelFunc, watcherDone <-chan struct{}) bool {
 	closeAdmission()
 	beginTeardown(st, "serve loop exited, tearing down")
 	stop()
-	if err := srv.Shutdown(exitCtx); err != nil {
-		slog.Warn("accepted requests were still in flight at the end of the shutdown grace, so a handler's own loss diagnostic may never have been logged",
-			"grace", shutdownGrace.String(), "error", err, "retryable", false)
-	}
 	return awaitWatchLoop(exitCtx, watcherDone)
 }
 

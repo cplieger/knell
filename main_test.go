@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
@@ -233,6 +233,27 @@ func TestRunEnforcesTheNodeNameCapNotifyOwns(t *testing.T) {
 	}
 	if want := strconv.Itoa(notify.MaxNodeNameBytes); !strings.Contains(err.Error(), want) {
 		t.Errorf("run() = %v, want the enforced cap %s named: config enforces whatever main passes, so a different constant here silently decouples the cap from the render budget it protects", err, want)
+	}
+}
+
+// TestRunRefusesAnInvalidProxyAtStart pins that an outbound proxy setting the
+// webhook client cannot use fails the boot at the configuration gate, naming
+// the key and never echoing the value, instead of booting a switch whose
+// every notice then fails at delivery.
+func TestRunRefusesAnInvalidProxyAtStart(t *testing.T) {
+	// Serial (no t.Parallel): t.Setenv, plus run() installs a process-global
+	// slog default of its own.
+	const password = "proxy-pass-7f3a"
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	t.Setenv("https_proxy", "socks5://knell:"+password+"@proxy.internal:1080")
+	capture.Default(t)
+
+	err := run(nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "configuration: ") || !strings.Contains(err.Error(), "https_proxy") {
+		t.Fatalf("run() = %v, want the configuration gate to refuse https_proxy by name", err)
+	}
+	if strings.Contains(err.Error(), password) || strings.Contains(err.Error(), "proxy.internal") {
+		t.Errorf("run() = %q, want no part of the proxy value echoed: its userinfo carries the proxy password", err)
 	}
 }
 

@@ -90,9 +90,9 @@ var _ watch.Notifier = (*Discord)(nil)
 
 // New builds a Discord notifier for the given webhook URL. node names this
 // observer instance in every message so multi-node deployments read as
-// distinct reports.
-func New(webhookURL masked.Secret, node string) *Discord {
-	client := httpclient.New(attemptTimeout + 5*time.Second)
+// distinct reports. proxy picks each request's proxy; nil dials direct.
+func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.URL, error)) *Discord {
+	client := httpclient.New(attemptTimeout+5*time.Second, httpclient.WithProxy(proxy))
 	// Follow only a same-origin hop, never one net/http would rewrite to another
 	// method: the webhook POST must not be replayed as a bodyless GET, nor sent
 	// with its credential path to another port. Referer is deleted because

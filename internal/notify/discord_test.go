@@ -60,20 +60,10 @@ func (rec *webhookRecorder) handler(t *testing.T) http.HandlerFunc {
 	}
 }
 
-// newTestNotifier builds a notifier whose connection pool is its own.
-// httpclient.New leaves Transport nil, so every notifier here would otherwise
-// share http.DefaultTransport's process-wide idle pool, and two mechanisms then
-// make one test fail because of another: Close calls CloseIdleConnections on
-// that shared transport, closing every other notifier's idle connections, and a
-// pooled connection to a port an httptest server has already released is handed
-// to whichever test next binds that port. Both surface as "webhook transport
-// failed" in an unrelated test.
+// newTestNotifier builds a notifier that dials direct.
 func newTestNotifier(t *testing.T, webhookURL, node string) *Discord {
 	t.Helper()
-
-	d := New(masked.NewSecret(webhookURL), node)
-	d.client.Transport = &http.Transport{}
-	return d
+	return New(masked.NewSecret(webhookURL), node, nil)
 }
 
 // captureDeliveryLogs captures slog.Default()'s records for the duration of
@@ -662,7 +652,7 @@ func TestSafeTransportErrorNeverReducesAFailureToNil(t *testing.T) {
 func TestFormattedNotifierNeverRendersTheWebhookCredential(t *testing.T) {
 	t.Parallel()
 	const id, token = "1234567890", "verysecretformattoken"
-	d := New(masked.NewSecret("https://discord.com/api/webhooks/"+id+"/"+token+"?thread_id=secretthread"), "node-1")
+	d := New(masked.NewSecret("https://discord.com/api/webhooks/"+id+"/"+token+"?thread_id=secretthread"), "node-1", nil)
 	t.Cleanup(d.Close)
 
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
@@ -1657,7 +1647,7 @@ func TestCrossPortRedirectIsNotDelivery(t *testing.T) {
 
 func redirectOnce(t *testing.T, from, to string) (sent int, err error) {
 	t.Helper()
-	d := New(masked.NewSecret(from), "node-1")
+	d := New(masked.NewSecret(from), "node-1", nil)
 	defer d.Close()
 	d.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		sent++
@@ -2093,5 +2083,32 @@ func TestTransportErrorNamesTheFailedStage(t *testing.T) {
 				t.Errorf("safeTransportError(*net.OpError{Op: %q}).Error() = %q, want %q", tc.op, got.Error(), tc.want)
 			}
 		})
+	}
+}
+
+// TestNewSendsThroughTheGivenProxy pins that New hands its proxy to the
+// webhook client's transport: the webhook host does not resolve, so only a
+// request routed through the proxy can be delivered.
+func TestNewSendsThroughTheGivenProxy(t *testing.T) {
+	t.Parallel()
+	var proxiedHost atomic.Value
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxiedHost.Store(r.URL.Host)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatalf("parse proxy URL: %v", err)
+	}
+
+	d := New(masked.NewSecret("http://discord.invalid/api/webhooks/1234567890/plainsegment"), "node-1", http.ProxyURL(proxyURL))
+	t.Cleanup(d.Close)
+
+	if err := d.post(t.Context(), "probe", probeNotice()); err != nil {
+		t.Fatalf("post through the proxy = %v, want delivered", err)
+	}
+	if got, _ := proxiedHost.Load().(string); got != "discord.invalid" {
+		t.Errorf("proxy saw a request for %q, want the webhook host discord.invalid", got)
 	}
 }

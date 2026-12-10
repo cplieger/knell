@@ -30,7 +30,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 | `knell_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `knell_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |
 | `knell_beats_recorded_while_throttled_total{beat}` | counter | Valid pings knell recorded although it answered them `429`: the sender's address passed its own limit, or the shared limit was full while the address was not exempt |
-| `knell_http_requests_total{method,path,status}` | counter | Requests the ping listener served, by route template, never the raw path. Host and malformed-path refusals have `path="unmatched"`. The operations listener's own `/healthz` and `/metrics` requests are not counted |
+| `knell_http_requests_total{method,path,status}` | counter | Requests the ping listener served, by route template, never the raw path. Host and malformed-path refusals have `path="unmatched"`. The operations listener's own `/healthz`, `/readyz` and `/metrics` requests are not counted |
 | `knell_http_request_duration_seconds` | histogram | Ping listener request latency across all routes, with no labels |
 | `knell_build_info{version}` | gauge | Always `1`. `version` is the running release. A rule joins on it to read `process_*` for knell alone, whatever the scrape job is named |
 
@@ -111,11 +111,14 @@ Thresholds and windows are starting points. Set the churn window to your longest
 | Route | Method | Port | Login | Answers |
 | --- | --- | --- | --- | --- |
 | `/healthz` | `GET`, `HEAD` | `OPS_LISTEN_ADDR`, `9191` by default | none. `ALLOWED_HOSTS` applies, except to knell's own `knell health` check, unless `OPS_LISTEN_ADDR` names a host other than `localhost` | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}` |
+| `/readyz` | `GET`, `HEAD` | the same port | none. `ALLOWED_HOSTS` applies as it does to `/healthz` | `200` while knell accepts pings, or `503`, with no body |
 | `/metrics` | `GET` | the same port | none. Keep the port on your monitoring network | Prometheus text format |
 
 **What healthy means.** knell answers `/healthz` itself, so a `200` proves port `9191` accepts and serves requests. A ping port that stops accepting shows on `knell_listener_accept_errors_total` and `KnellAcceptFailing`, not here.
 
 Nothing answers before the listeners are up. From the moment knell begins to shut down, it answers `503`. It keeps answering until the ping port has drained. If port `9191` stops on its own, knell stops too and exits with an error. Your restart policy then brings both ports back. knell keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Discord being unreachable never makes knell unhealthy. It shows on `knell_notifications_failed_total` and in the log.
+
+**What ready means.** `/readyz` answers `200` once both ports are bound and knell records pings, and `503` from the moment knell begins to shut down, when it stops recording them, until the ping port has drained. It follows the same verdict as `/healthz` and differs only in its answer, a bare status code. Discord being unreachable never makes knell unready, because knell still records pings and holds the notices until Discord answers.
 
 **Docker health.** The image checks itself every 30 seconds with `knell health`, which asks `/healthz` on port `9191` on the container's loopback, or on the address `OPS_LISTEN_ADDR` names. A check fails when no answer comes within 4 seconds. Docker marks the container unhealthy after 3 failures, and allows 15 seconds after a start. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container.
 
@@ -129,4 +132,4 @@ Nothing answers before the listeners are up. From the moment knell begins to shu
 
 One wedge reaches the down alerts instead. At `LOG_LEVEL=debug`, a log destination that stops reading blocks the loop that judges beats, and it also blocks every scrape, because each scrape's access line waits for the same output. The scrape then fails, so `KnellTargetDown` fires. At `info` neither writes a line per request or per check.
 
-**Probing from outside.** Check `GET http://<host>:9191/healthz` and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. Address knell by a name in `ALLOWED_HOSTS`, or knell refuses the request with `403`. Run the prober somewhere other than the host knell runs on, so it can report that host going down. Publish `9191` to the address the prober reaches, such as `"192.0.2.10:9191:9191"`, and never to the internet. A Kubernetes liveness probe that must ignore readiness uses a `tcpSocket` probe on port `9191`.
+**Probing from outside.** Check `GET http://<host>:9191/healthz` and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. Address knell by a name in `ALLOWED_HOSTS`, or knell refuses the request with `403`. Run the prober somewhere other than the host knell runs on, so it can report that host going down. Publish `9191` to the address the prober reaches, such as `"192.0.2.10:9191:9191"`, and never to the internet. In Kubernetes, point the readiness probe at `GET /readyz` on port `9191`. With `ALLOWED_HOSTS` set, give the probe an `httpHeaders` entry whose `Host` value is a name `ALLOWED_HOSTS` lists. A liveness probe that must ignore readiness uses a `tcpSocket` probe on port `9191`.
