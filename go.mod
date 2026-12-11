@@ -11,7 +11,7 @@ require (
 	github.com/cplieger/go/httpwire v1.0.0-dev.34
 	github.com/cplieger/go/masked v1.1.0-dev.2
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.1
-	github.com/cplieger/go/slogx v1.2.0-dev.3
+	github.com/cplieger/go/slogx v1.2.0-dev.4
 )
 
 require (
