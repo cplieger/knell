@@ -541,11 +541,16 @@ func TestDashboardScopesSharedFamiliesToKnell(t *testing.T) {
 	}
 }
 
-// shippedRules maps each rule in alerts/promql.yaml to its expression.
+// shippedRules maps each rule in alerts/promql.yaml to its expression. A
+// repeated alert name fails the test: neither Load nor CheckPromQL refuses
+// one, and the map would keep only the last.
 func shippedRules(t *testing.T) map[string]string {
 	t.Helper()
 	rules := map[string]string{}
 	for _, r := range alertrules.Load(t, promqlRules) {
+		if _, dup := rules[r.Alert]; dup {
+			t.Fatalf("alerts/promql.yaml has two rules named %s", r.Alert)
+		}
 		rules[r.Alert] = r.Expr
 	}
 	return rules

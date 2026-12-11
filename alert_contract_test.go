@@ -75,8 +75,13 @@ func TestLogQLRules(t *testing.T) {
 	if awaitWatchLoop(expired, make(chan struct{})) {
 		t.Fatal("awaitWatchLoop reported a never-finishing loop as stopped")
 	}
-	if _, ok := lineWith(buf.String(), "watch loop still running"); !ok {
+	lost, ok := lineWith(buf.String(), "watch loop still running")
+	if !ok {
 		t.Fatalf("no abandoned-loop line in the log:\n%s", buf.String())
+	}
+	// CheckLogQL asks only that a rule select some line of the pool.
+	if !alertrules.Matches(t, "alerts/logql.yaml", "KnellNoticeLostForGood", lost) {
+		t.Errorf("KnellNoticeLostForGood does not select abandoned-loop line %q", lost)
 	}
 	lines = append(lines, strings.Split(strings.TrimSpace(buf.String()), "\n")...)
 
