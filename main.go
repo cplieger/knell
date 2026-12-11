@@ -52,6 +52,10 @@ var version = "dev"
 // loading open after run has captured its boot baseline.
 var loadConfig = config.Load
 
+// beforeServe is a seam a test uses to land a stop between the binds and
+// RunWithOps.
+var beforeServe = func(context.Context) {}
+
 func main() {
 	// The Docker healthcheck: the scratch image has no shell and no curl.
 	if len(os.Args) > 1 && os.Args[1] == "health" {
@@ -168,7 +172,7 @@ func run(args []string) error {
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
 	// covers pre-drain -> Shutdown -> onShutdown, so a later flip would let
 	// the `knell health` probe call a draining container healthy.
-	// Set by the hooks below; RunWithOps returns only after they have run.
+	// Set by the hooks below; any hook that runs finishes before RunWithOps returns.
 	var tornDown bool
 	preDrain := httpserver.WithPreDrain(func(context.Context) {
 		// Close beat admission first: a ping answered 200 after cancellation
@@ -189,14 +193,16 @@ func run(args []string) error {
 		tornDown = true
 		watchLoopStopped = teardownAfterServeExit(exitCtx, st, watcher.StopAccepting, stop, watcherDone)
 	})
+	beforeServe(ctx)
 	err = httpserver.RunWithOps(ctx, ops, httpserver.Served{
 		Server: srv, Listener: ln,
 		Options: []httpserver.RunOption{httpserver.WithTeardown(onShutdown), httpserver.WithShutdownGrace(shutdownGrace), preDrain, serveExit},
 	})
 	// A signal between the binds and RunWithOps makes it close every listener
-	// and return before serving, running none of the hooks above.
-	if !tornDown && httpserver.CausedByCancellation(ctx, err) {
-		return stopBeforeServing(st, watcher.StopAccepting, watcherDone)
+	// and return nil or only a close failure, running none of the hooks above:
+	// no error carries the cancellation, so the ended ctx identifies this stop.
+	if !tornDown && ctx.Err() != nil {
+		return stopBeforeServing(st, watcher.StopAccepting, watcherDone, err)
 	}
 	return classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped)
 }
@@ -204,12 +210,13 @@ func run(args []string) error {
 // stopBeforeServing is the teardown for a stop that came before anything was
 // served: the watch loop is already cancelled, so it closes beat admission,
 // drains the verdict and waits out the loop's shutdown tally within the grace.
-func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-chan struct{}) error {
+// A non-nil serveErr is returned once that wait is over.
+func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-chan struct{}, serveErr error) error {
 	closeAdmission()
 	beginTeardown(st, "shutting down")
 	teardownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
-	return classifyAbandonedWatchLoop(nil, awaitWatchLoop(teardownCtx, watcherDone))
+	return classifyAbandonedWatchLoop(serveErr, awaitWatchLoop(teardownCtx, watcherDone))
 }
 
 func healthzHandler(st *health.Status) http.Handler {

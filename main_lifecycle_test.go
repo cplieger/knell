@@ -844,7 +844,7 @@ func TestStopBeforeServingEndsAsACleanStop(t *testing.T) {
 	close(watcherDone)
 	admissionClosed := 0
 
-	if err := stopBeforeServing(st, func() { admissionClosed++ }, watcherDone); err != nil {
+	if err := stopBeforeServing(st, func() { admissionClosed++ }, watcherDone, nil); err != nil {
 		t.Errorf("stopBeforeServing = %v, want nil: a signal before the first request is an ordinary stop, and an error exit makes the restart look like a crash", err)
 	}
 	if admissionClosed != 1 {
@@ -856,6 +856,51 @@ func TestStopBeforeServingEndsAsACleanStop(t *testing.T) {
 	if !rec.Contains("shutting down") {
 		t.Errorf("messages = %v, want the shutdown announced as on a graceful stop", rec.Messages())
 	}
+}
+
+// TestStopBeforeServingKeepsTheListenerCloseFailure pins that a listener close
+// failure RunWithOps reports on the pre-serve stop still fails the exit, after
+// the same teardown a clean pre-serve stop runs.
+func TestStopBeforeServingKeepsTheListenerCloseFailure(t *testing.T) {
+	// Serial (no t.Parallel): capture.Default swaps the process-global slog
+	// default.
+	capture.Default(t)
+	st := health.NewStatus()
+	st.Set(true)
+	watcherDone := make(chan struct{})
+	close(watcherDone)
+	closeFailure := errors.New("OPS_LISTEN_ADDR: closing the listener failed")
+
+	if err := stopBeforeServing(st, func() {}, watcherDone, closeFailure); !errors.Is(err, closeFailure) {
+		t.Errorf("stopBeforeServing = %v, want the close failure: dropping it would report a stop that leaked a listener as clean", err)
+	}
+	if st.Healthy() {
+		t.Error("verdict still healthy after the stop: the close failure must not skip the teardown")
+	}
+}
+
+// TestStopBeforeServingReportsALoopThatOutlivesTheGrace pins the overrun arm
+// of the pre-serve stop: a watch loop still flushing when the grace ends must
+// fail the exit, or exit 0 would vouch for notices the loop was still holding.
+func TestStopBeforeServingReportsALoopThatOutlivesTheGrace(t *testing.T) {
+	// Serial (no t.Parallel): capture.Default swaps the process-global slog
+	// default.
+	rec := capture.Default(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		st := health.NewStatus()
+		st.Set(true)
+		stillRunning := make(chan struct{})
+
+		err := stopBeforeServing(st, func() {}, stillRunning, nil)
+
+		if err == nil || !strings.Contains(err.Error(), shutdownGrace.String()) {
+			t.Errorf("stopBeforeServing = %v, want the abandoned-loop error naming the grace: a nil exit over an unstopped loop reads as a clean stop", err)
+		}
+		if n := rec.CountLevel(slog.LevelWarn, stillRunningWarn); n != 1 {
+			t.Errorf("%q at WARN = %d, want 1: the overrun must be logged for the operator", stillRunningWarn, n)
+		}
+	})
 }
 
 // TestClassifyAbandonedWatchLoopDeniesACleanExitOverAnAbandonedLoop pins run's
@@ -1066,4 +1111,31 @@ func getHealthzAsHost(t *testing.T, addr, host string) (int, string) {
 		t.Fatalf("close /healthz body: %v", err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+// TestSignalBetweenTheBindsAndServingIsACleanStop pins the exit for a signal
+// that lands after both binds but before RunWithOps serves: httpserver then
+// refuses to serve, runs no hook and returns nil, and run() must still tear
+// down and return nil rather than call the unserved watch loop abandoned.
+func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
+	// Serial (no t.Parallel): t.Setenv, a process-global slog default and
+	// os.Stderr, a process-wide signal and the beforeServe seam.
+	prepareLifecycleRun(t, "api")
+	logs := captureRunLog(t)
+	realBeforeServe := beforeServe
+	beforeServe = func(ctx context.Context) {
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Errorf("signalling self: %v", err)
+		}
+		<-ctx.Done()
+	}
+	t.Cleanup(func() { beforeServe = realBeforeServe })
+
+	r := startLifecycleRun(t)
+	r.waitForReturn(t, 5*time.Second, "after a signal that landed before serving")
+	// The first line proves the signal hit the pre-serve window; without it a
+	// run that served anyway would pass too.
+	for _, want := range []string{"the ops listener closed before it was served", `msg="shutting down"`, `msg="watch loop stopped"`} {
+		waitForLogWithin(t, logs, want, 2*time.Second)
+	}
 }
