@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/apptest/alertrules"
 )
 
 const (
@@ -285,8 +287,6 @@ var (
 	functionRe    = regexp.MustCompile(`\b[a-z_]+\s*\(`)
 	identRe       = regexp.MustCompile(`\b[a-zA-Z_:][a-zA-Z0-9_:]*\b`)
 	alertsRe      = regexp.MustCompile(`ALERTS\{alertname="(\w+)"([^}]*)\}`)
-	ruleNameRe    = regexp.MustCompile(`(?m)^\s*- alert: (\w+)$`)
-	ruleRe        = regexp.MustCompile(`(?ms)^\s*- alert: (\w+)\n\s*expr: (.*?)\n\s*for:`)
 )
 
 var promqlKeywords = []string{"and", "or", "unless", "bool", "offset", "group_left", "group_right"}
@@ -544,16 +544,9 @@ func TestDashboardScopesSharedFamiliesToKnell(t *testing.T) {
 // shippedRules maps each rule in alerts/promql.yaml to its expression.
 func shippedRules(t *testing.T) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile(promqlRules)
-	if err != nil {
-		t.Fatalf("reading %s: %v", promqlRules, err)
-	}
 	rules := map[string]string{}
-	for _, m := range ruleRe.FindAllStringSubmatch(string(raw), -1) {
-		rules[m[1]] = m[2]
-	}
-	if n := len(ruleNameRe.FindAllString(string(raw), -1)); n == 0 || len(rules) != n {
-		t.Fatalf("%s has %d - alert: lines but %d distinct names read with expr: on the next line and a for: after it", promqlRules, n, len(rules))
+	for _, r := range alertrules.Load(t, promqlRules) {
+		rules[r.Alert] = r.Expr
 	}
 	return rules
 }
