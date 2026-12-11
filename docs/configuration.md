@@ -42,10 +42,10 @@ Any other `https` path is accepted, so a Discord-compatible relay works too, pro
 knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PROXY` is set. It reads the proxy settings once, at startup. With none set, it connects to the webhook directly.
 
 - `HTTPS_PROXY` is used for the `https` webhook. `HTTP_PROXY` is read and checked too, but knell sends nothing over `http`.
-- Each must be an `http://` or `https://` address with a host and an optional port, such as `http://proxy.example:3128`. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
+- Each must be an `http://`, `https://`, `socks5://` or `socks5h://` address with a host and an optional port, such as `http://proxy.example:3128` or `socks5://proxy.example:1080`. Both SOCKS forms let the proxy resolve the webhook's host name. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
 - `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`: an entry it cannot read is skipped, so that host goes through the proxy.
 - The lowercase forms `http_proxy`, `https_proxy` and `no_proxy` win over the uppercase ones when both are set.
-- A malformed `HTTP_PROXY` or `HTTPS_PROXY`, such as `proxy.example:3128` without `http://` or a `socks5://` address, stops startup. The error names the proxy settings you set and never shows their values, because a proxy address can hold a password.
+- A malformed `HTTP_PROXY` or `HTTPS_PROXY`, such as `proxy.example:3128` without `http://` or a `socks4://` address, stops startup. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password.
 
 ## Beat tokens
 

@@ -245,7 +245,8 @@ func TestRunRefusesAnInvalidProxyAtStart(t *testing.T) {
 	// slog default of its own.
 	const password = "proxy-pass-7f3a"
 	installRunEnv(t, "api:20m", "127.0.0.1:0")
-	t.Setenv("https_proxy", "socks5://knell:"+password+"@proxy.internal:1080")
+	// socks4 is a scheme net/http cannot dial, so httpclient refuses it.
+	t.Setenv("https_proxy", "socks4://knell:"+password+"@proxy.internal:1080")
 	capture.Default(t)
 
 	err := run(nil)
