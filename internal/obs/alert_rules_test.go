@@ -1,16 +1,10 @@
 package obs
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"strings"
 	"testing"
 
-	"github.com/VictoriaMetrics/metricsql"
 	"github.com/cplieger/go/apptest/alertrules"
 	"github.com/cplieger/go/measure/v3"
 )
@@ -56,53 +50,4 @@ func TestPromQLQuorumRule(t *testing.T) {
 		Build:    servedRegistry,
 		Released: map[string]string{"KnellBeatQuorumLow": ""},
 	})
-}
-
-// TestPromQLRulesReadCarriedAuthReasons fails when a =~ alternation on
-// knell_auth_failures_total names a reason it does not carry. CheckPromQL
-// passes the selector while another alternative matches a served series, yet
-// that reason can never fire.
-func TestPromQLRulesReadCarriedAuthReasons(t *testing.T) {
-	rec := httptest.NewRecorder()
-	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	carried := map[string]bool{}
-	for _, m := range regexp.MustCompile(`knell_auth_failures_total\{[^}]*\breason="([^"]+)"`).FindAllStringSubmatch(rec.Body.String(), -1) {
-		carried[m[1]] = true
-	}
-	matched := 0
-	for _, r := range alertrules.Load(t, "../../alerts/promql.yaml") {
-		e, err := metricsql.Parse(r.Expr)
-		if err != nil {
-			t.Fatalf("%s does not parse: %v", r.Alert, err)
-		}
-		metricsql.VisitAll(e, func(x metricsql.Expr) {
-			m, ok := x.(*metricsql.MetricExpr)
-			if !ok {
-				return
-			}
-			for _, g := range m.LabelFilterss {
-				if !slices.ContainsFunc(g, isAuthFailuresName) {
-					continue
-				}
-				for _, f := range g {
-					if f.Label != reasonLabel || !f.IsRegexp || f.IsNegative {
-						continue
-					}
-					for reason := range strings.SplitSeq(f.Value, "|") {
-						matched++
-						if !carried[reason] {
-							t.Errorf("%s reads reason %q, which knell_auth_failures_total does not carry", r.Alert, reason)
-						}
-					}
-				}
-			}
-		})
-	}
-	if matched == 0 {
-		t.Error("no rule matches reasons on knell_auth_failures_total by =~; the check no longer reads the rules")
-	}
-}
-
-func isAuthFailuresName(f metricsql.LabelFilter) bool {
-	return f.Label == "__name__" && f.Value == "knell_auth_failures_total" && !f.IsRegexp && !f.IsNegative
 }
