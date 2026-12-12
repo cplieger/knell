@@ -57,78 +57,75 @@ func TestPromQLQuorumRule(t *testing.T) {
 	})
 }
 
-// TestPromQLRulesReadCarriedAuthReasons covers the reason matchers on
-// knell_auth_failures_total that CheckPromQL does not value-check per
-// alternative (apptest docs/alert-rules.md, check 2). A != or !~ must name
-// only carried reasons, each !~ alternative alone, since the kit passes it
-// while any other reason remains. A =~ must not wrap its value in two groups,
-// since the kit unwraps one and matches the rest whole.
-func TestPromQLRulesReadCarriedAuthReasons(t *testing.T) {
-	matched := 0
-	for _, r := range alertrules.Load(t, "../../alerts/promql.yaml") {
-		e, err := metricsql.Parse(r.Expr)
-		if err != nil {
-			t.Fatalf("%s does not parse: %v", r.Alert, err)
-		}
-		metricsql.VisitAll(e, func(x metricsql.Expr) {
-			m, ok := x.(*metricsql.MetricExpr)
-			if !ok {
-				return
-			}
-			for _, g := range m.LabelFilterss {
-				if !slices.ContainsFunc(g, isAuthFailuresName) {
-					continue
-				}
-				for _, f := range g {
-					if f.Label != reasonLabel {
-						continue
-					}
-					matched++
-					if !f.IsNegative {
-						if f.IsRegexp && wrappedTwice(f.Value) {
-							t.Errorf("%s matches reason=~%q, two groups around the whole value; drop the outer one", r.Alert, f.Value)
-						}
-						continue
-					}
-					for _, problem := range uncarriedReasons(f) {
-						t.Errorf("%s %s", r.Alert, problem)
-					}
+// TestPromQLRulesWriteRegexpsAsValueLists refuses a positive =~ in a shipped
+// rule unless it is a plain list of literal values, the one shape CheckPromQL
+// value-checks per alternative (apptest docs/alert-rules.md, check 2).
+func TestPromQLRulesWriteRegexpsAsValueLists(t *testing.T) {
+	for _, path := range []string{"../../alerts/promql.yaml", "../../testdata/promql_quorum.yaml"} {
+		eachFilterGroup(t, path, func(alert string, g []metricsql.LabelFilter) {
+			for _, f := range g {
+				if f.IsRegexp && !f.IsNegative && !isValueList(f.Value) {
+					t.Errorf("%s matches %s=~%q; write it as a plain list of values (a|b|c), which CheckPromQL checks one by one", alert, f.Label, f.Value)
 				}
 			}
 		})
 	}
+}
+
+// isValueList reports whether every |-piece of v is a non-empty literal.
+func isValueList(v string) bool {
+	return !slices.ContainsFunc(strings.Split(v, "|"), func(p string) bool { return p == "" || regexp.QuoteMeta(p) != p })
+}
+
+// TestPromQLRulesReadCarriedAuthReasons fails when a != or !~ reason matcher
+// on knell_auth_failures_total names a reason the family does not carry,
+// each !~ alternative alone, since CheckPromQL passes a negative matcher
+// while any other reason remains.
+func TestPromQLRulesReadCarriedAuthReasons(t *testing.T) {
+	matched := 0
+	eachFilterGroup(t, "../../alerts/promql.yaml", func(alert string, g []metricsql.LabelFilter) {
+		if !slices.ContainsFunc(g, isAuthFailuresName) {
+			return
+		}
+		for _, f := range g {
+			if f.Label != reasonLabel {
+				continue
+			}
+			matched++
+			if !f.IsNegative {
+				continue
+			}
+			for _, problem := range uncarriedReasons(f) {
+				t.Errorf("%s %s", alert, problem)
+			}
+		}
+	})
 	if matched == 0 {
 		t.Error("no rule matches reason on knell_auth_failures_total; the check no longer reads the rules")
 	}
 }
 
+// eachFilterGroup calls fn with each label filter group of every selector in
+// the alerting rules of the rule file at path.
+func eachFilterGroup(t *testing.T, path string, fn func(alert string, g []metricsql.LabelFilter)) {
+	t.Helper()
+	for _, r := range alertrules.Load(t, path) {
+		e, err := metricsql.Parse(r.Expr)
+		if err != nil {
+			t.Fatalf("%s does not parse: %v", r.Alert, err)
+		}
+		metricsql.VisitAll(e, func(x metricsql.Expr) {
+			if m, ok := x.(*metricsql.MetricExpr); ok {
+				for _, g := range m.LabelFilterss {
+					fn(r.Alert, g)
+				}
+			}
+		})
+	}
+}
+
 func isAuthFailuresName(f metricsql.LabelFilter) bool {
 	return f.Label == "__name__" && f.Value == "knell_auth_failures_total" && !f.IsRegexp && !f.IsNegative
-}
-
-// wrappedTwice reports whether v is one (...) or (?:...) around the whole of
-// another.
-func wrappedTwice(v string) bool {
-	inner, ok := groupInner(v)
-	if !ok {
-		return false
-	}
-	_, ok = groupInner(inner)
-	return ok
-}
-
-// groupInner returns the pattern inside one (...) or (?:...) around the whole
-// of v. The inner pattern compiling alone means the first ( closes at the end.
-func groupInner(v string) (string, bool) {
-	if !strings.HasPrefix(v, "(") || !strings.HasSuffix(v, ")") {
-		return "", false
-	}
-	inner := strings.TrimPrefix(strings.TrimPrefix(v, "("), "?:")
-	inner = inner[:len(inner)-1]
-	if _, err := regexp.Compile(inner); err != nil {
-		return "", false
-	}
-	return inner, true
 }
 
 // uncarriedReasons lists each alternative of f that matches no reason in
@@ -144,13 +141,13 @@ func uncarriedReasons(f metricsql.LabelFilter) []string {
 		if f.IsRegexp {
 			re, err := regexp.Compile("^(?s:" + want + ")$")
 			if err != nil {
-				problems = append(problems, fmt.Sprintf("matches reason=~%q, an alternative that does not compile alone: %v", want, err))
+				problems = append(problems, fmt.Sprintf("excludes reason!~%q, an alternative that does not compile alone: %v", want, err))
 				continue
 			}
 			carried = func(r AuthReason) bool { return re.MatchString(string(r)) }
 		}
 		if !slices.ContainsFunc(authReasons, carried) {
-			problems = append(problems, fmt.Sprintf("matches reason %q, which knell_auth_failures_total does not carry", want))
+			problems = append(problems, fmt.Sprintf("excludes reason %q, which knell_auth_failures_total does not carry", want))
 		}
 	}
 	return problems
