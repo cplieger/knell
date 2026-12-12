@@ -48,15 +48,15 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 - A malformed `HTTP_PROXY` or `HTTPS_PROXY` stops startup. That covers an address without `http://`, such as `proxy.example:3128`, and a `socks4://` address. It also covers an address with a path, a query or a fragment. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password. Two of the refusals are easy to trip over:
   - The host must be an IP address or a name made of letters, digits, hyphens and underscores. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal: `127.1` and a name whose last part is a number, such as `proxy.123`, are refused.
   - The login must fit the scheme. An `http://` or `https://` user name cannot hold a colon. A `socks5://` or `socks5h://` user name cannot be empty, and neither it nor the password may be over 255 bytes.
-- When an `http://` or `https://` proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason:
-  - `proxy_auth_required`: the proxy answered 407. Its login is missing from `HTTPS_PROXY`, or is wrong.
-  - `proxy_refused`: the proxy answered the tunnel request with anything but 200, a 407 or a server error. It may block the webhook host.
-  - `proxy_unavailable`: the proxy answered with a server error. knell retries this within the send.
-  - `proxy_dial_failed`: the connection to the proxy failed or timed out, a stalled TLS handshake included.
+- When the outbound proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason. A SOCKS5 proxy's failures read the same reasons as an `http://` or `https://` proxy's:
+  - `proxy_auth_required`: the proxy answered 407, or a SOCKS5 proxy refused the login or accepted none of the methods knell offered. Check the login in `HTTPS_PROXY` and the methods the proxy accepts.
+  - `proxy_refused`: the proxy would not open the tunnel. An `http://` proxy answered with anything but 200, a 407 or a server error. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise, which is what a SOCKS4 proxy behind a `socks5://` address does.
+  - `proxy_unavailable`: the proxy answered with a server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this within the send.
+  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up. knell retries this within the send, as it does a failed direct connection.
   - `proxy_lookup_failed`: the proxy's host name did not resolve.
   - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
 
-  A SOCKS proxy names `proxy_dial_failed` or `proxy_lookup_failed` the same way, but one that accepts the connection and then rejects the login or the tunnel reads `webhook transport failed during socks connect`. An `http://` proxy that closes the connection without answering reads `during read`. The line never shows the proxy's address or login.
+  A proxy that stalls without answering reaches knell's 10-second per-attempt deadline first, so that line reads `attempt timeout: webhook transport failed`, with no proxy reason, and knell retries it. The line never shows the proxy's address or login.
 
 ## Beat tokens
 
