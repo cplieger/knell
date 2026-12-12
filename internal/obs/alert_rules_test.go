@@ -57,12 +57,12 @@ func TestPromQLQuorumRule(t *testing.T) {
 	})
 }
 
-// TestPromQLRulesReadCarriedAuthReasons fails when a reason matcher on
-// knell_auth_failures_total that CheckPromQL matches as a whole, a != or !~
-// or a =~ alternation with a pattern alternative (apptest
-// docs/alert-rules.md, check 2), names a reason the family does not carry.
-// Each alternative must match a carried reason alone, so a grouped
-// alternation is refused.
+// TestPromQLRulesReadCarriedAuthReasons covers the reason matchers on
+// knell_auth_failures_total that CheckPromQL does not value-check per
+// alternative (apptest docs/alert-rules.md, check 2). A != or !~ must name
+// only carried reasons, each !~ alternative alone, since the kit passes it
+// while any other reason remains. A =~ must not wrap its value in two groups,
+// since the kit unwraps one and matches the rest whole.
 func TestPromQLRulesReadCarriedAuthReasons(t *testing.T) {
 	matched := 0
 	for _, r := range alertrules.Load(t, "../../alerts/promql.yaml") {
@@ -84,7 +84,10 @@ func TestPromQLRulesReadCarriedAuthReasons(t *testing.T) {
 						continue
 					}
 					matched++
-					if kitChecksAlternatives(f) {
+					if !f.IsNegative {
+						if f.IsRegexp && wrappedTwice(f.Value) {
+							t.Errorf("%s matches reason=~%q, two groups around the whole value; drop the outer one", r.Alert, f.Value)
+						}
 						continue
 					}
 					for _, problem := range uncarriedReasons(f) {
@@ -103,16 +106,29 @@ func isAuthFailuresName(f metricsql.LabelFilter) bool {
 	return f.Label == "__name__" && f.Value == "knell_auth_failures_total" && !f.IsRegexp && !f.IsNegative
 }
 
-// kitChecksAlternatives reports whether CheckPromQL already value-checks each
-// alternative of f: an = literal, a =~ single pattern, or a =~ alternation of
-// literals.
-func kitChecksAlternatives(f metricsql.LabelFilter) bool {
-	if f.IsNegative {
+// wrappedTwice reports whether v is one (...) or (?:...) around the whole of
+// another.
+func wrappedTwice(v string) bool {
+	inner, ok := groupInner(v)
+	if !ok {
 		return false
 	}
-	alternatives := strings.Split(f.Value, "|")
-	return !f.IsRegexp || len(alternatives) == 1 ||
-		!slices.ContainsFunc(alternatives, func(a string) bool { return regexp.QuoteMeta(a) != a })
+	_, ok = groupInner(inner)
+	return ok
+}
+
+// groupInner returns the pattern inside one (...) or (?:...) around the whole
+// of v. The inner pattern compiling alone means the first ( closes at the end.
+func groupInner(v string) (string, bool) {
+	if !strings.HasPrefix(v, "(") || !strings.HasSuffix(v, ")") {
+		return "", false
+	}
+	inner := strings.TrimPrefix(strings.TrimPrefix(v, "("), "?:")
+	inner = inner[:len(inner)-1]
+	if _, err := regexp.Compile(inner); err != nil {
+		return "", false
+	}
+	return inner, true
 }
 
 // uncarriedReasons lists each alternative of f that matches no reason in
