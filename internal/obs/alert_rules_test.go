@@ -58,8 +58,9 @@ func TestPromQLQuorumRule(t *testing.T) {
 }
 
 // TestPromQLRulesWriteRegexpsAsValueLists refuses a positive =~ in a shipped
-// rule unless it is a plain list of literal values, the one shape CheckPromQL
-// value-checks per alternative (apptest docs/alert-rules.md, check 2).
+// rule unless it is a plain list of literal values, which CheckPromQL splits
+// completely and checks one by one; it matches some grouped or flagged values
+// whole (apptest docs/alert-rules.md, check 2).
 func TestPromQLRulesWriteRegexpsAsValueLists(t *testing.T) {
 	for _, path := range []string{"../../alerts/promql.yaml", "../../testdata/promql_quorum.yaml"} {
 		eachFilterGroup(t, path, func(alert string, g []metricsql.LabelFilter) {
