@@ -3,6 +3,7 @@ module github.com/cplieger/knell
 go 1.27.5
 
 require (
+	github.com/VictoriaMetrics/metricsql v0.87.6
 	github.com/cplieger/go/apptest v1.0.0-dev.6
 	github.com/cplieger/go/envx/v3 v3.0.0-dev.11
 	github.com/cplieger/go/errcode v1.0.0-dev.6
@@ -17,7 +18,6 @@ require (
 
 require (
 	github.com/VictoriaMetrics/metrics v1.45.0 // indirect
-	github.com/VictoriaMetrics/metricsql v0.87.6 // indirect
 	github.com/cplieger/go/filesafe v1.3.0-dev.3 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/pathinside v1.2.0-dev.4 // indirect
