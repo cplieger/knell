@@ -2121,24 +2121,52 @@ func TestTransportErrorNamesTheProxyConnectReason(t *testing.T) {
 	// the leak oracle: the URL field carries the webhook credential.
 	rawURL := "https://discord.example/api/webhooks/1234567890/verysecretproxytoken"
 	for name, tc := range map[string]struct {
+		op   string
 		err  error
 		want string
 	}{
 		"an unreachable proxy names the dial": {
+			op:   "proxyconnect",
 			err:  errors.New("connect: connection refused"),
-			want: "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
+			want: "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or closed before the tunnel was up: check the host and port in HTTPS_PROXY",
 		},
 		"an unresolved proxy names the lookup": {
+			op:   "proxyconnect",
 			err:  &net.DNSError{Err: "no such host", Name: "proxy.internal", IsNotFound: true},
 			want: "webhook transport failed at the outbound proxy (proxy_lookup_failed): the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+		},
+		"a SOCKS5 proxy refusing the login names the login": {
+			op:   "socks connect",
+			err:  errors.New("username/password authentication failed"),
+			want: "webhook transport failed at the outbound proxy (proxy_auth_required): the proxy did not accept knell's login: check the login in HTTPS_PROXY and the proxy's accepted methods",
+		},
+		"a SOCKS5 proxy offering no method knell has names the login": {
+			op:   "socks connect",
+			err:  errors.New("no acceptable authentication methods"),
+			want: "webhook transport failed at the outbound proxy (proxy_auth_required): the proxy did not accept knell's login: check the login in HTTPS_PROXY and the proxy's accepted methods",
+		},
+		"a SOCKS5 proxy not supporting the command names the tunnel": {
+			op:   "socks connect",
+			err:  errors.New("unknown error command not supported"),
+			want: "webhook transport failed at the outbound proxy (proxy_refused): the proxy would not open the tunnel to the webhook host: check the proxy's rules, and that HTTPS_PROXY names a proxy of that kind",
+		},
+		"a SOCKS5 reply the client does not recognise names the tunnel": {
+			op:   "socks connect",
+			err:  errors.New("unexpected protocol version 4"),
+			want: "webhook transport failed at the outbound proxy (proxy_refused): the proxy would not open the tunnel to the webhook host: check the proxy's rules, and that HTTPS_PROXY names a proxy of that kind",
+		},
+		"a SOCKS5 proxy the target refused names the route": {
+			op:   "socks connect",
+			err:  errors.New("unknown error connection refused"),
+			want: "webhook transport failed at the outbound proxy (proxy_unavailable): the proxy could not reach the webhook host or failed on its side: check the proxy and its route to the webhook",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			in := &url.Error{Op: "Post", URL: rawURL, Err: &net.OpError{Op: "proxyconnect", Net: "tcp", Err: tc.err}}
+			in := &url.Error{Op: "Post", URL: rawURL, Err: &net.OpError{Op: tc.op, Net: "tcp", Err: tc.err}}
 			if got := safeTransportError(in); got.Error() != tc.want {
-				t.Errorf("safeTransportError(proxyconnect OpError).Error() = %q, want %q", got.Error(), tc.want)
+				t.Errorf("safeTransportError(%s OpError).Error() = %q, want %q", tc.op, got.Error(), tc.want)
 			}
 		})
 	}
@@ -2149,17 +2177,17 @@ func TestProxyConnectPhraseNamesEveryReason(t *testing.T) {
 
 	// The literal phrases pin each hint, so a hint edited to send the operator
 	// to the wrong check fails here.
-	for reason, want := range map[string]string{
-		"proxy_auth_required": "webhook transport failed at the outbound proxy (proxy_auth_required): the proxy answered 407: its login in HTTPS_PROXY is missing or wrong",
-		"proxy_refused":       "webhook transport failed at the outbound proxy (proxy_refused): the proxy did not open the tunnel: check that it allows CONNECT to the webhook host",
-		"proxy_unavailable":   "webhook transport failed at the outbound proxy (proxy_unavailable): the proxy answered with a server error: check the proxy",
-		"proxy_dial_failed":   "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
-		"proxy_lookup_failed": "webhook transport failed at the outbound proxy (proxy_lookup_failed): the proxy's host name did not resolve: check the host in HTTPS_PROXY",
-		"proxy_tls_failed":    "webhook transport failed at the outbound proxy (proxy_tls_failed): the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
-		"proxy_new_reason":    "webhook transport failed at the outbound proxy (proxy_new_reason): check HTTPS_PROXY",
+	for reason, want := range map[httpclient.ProxyConnectReason]string{
+		httpclient.ProxyAuthRequired:  "webhook transport failed at the outbound proxy (proxy_auth_required): the proxy did not accept knell's login: check the login in HTTPS_PROXY and the proxy's accepted methods",
+		httpclient.ProxyRefused:       "webhook transport failed at the outbound proxy (proxy_refused): the proxy would not open the tunnel to the webhook host: check the proxy's rules, and that HTTPS_PROXY names a proxy of that kind",
+		httpclient.ProxyUnavailable:   "webhook transport failed at the outbound proxy (proxy_unavailable): the proxy could not reach the webhook host or failed on its side: check the proxy and its route to the webhook",
+		httpclient.ProxyDialFailed:    "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or closed before the tunnel was up: check the host and port in HTTPS_PROXY",
+		httpclient.ProxyLookupFailed:  "webhook transport failed at the outbound proxy (proxy_lookup_failed): the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+		httpclient.ProxyTLSFailed:     "webhook transport failed at the outbound proxy (proxy_tls_failed): the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
+		httpclient.ProxyTLSFailed + 1: "webhook transport failed at the outbound proxy (ProxyConnectReason(7)): check HTTPS_PROXY",
 	} {
 		if got := proxyConnectPhrase(reason); got != want {
-			t.Errorf("proxyConnectPhrase(%q) = %q, want %q", reason, got, want)
+			t.Errorf("proxyConnectPhrase(%v) = %q, want %q", reason, got, want)
 		}
 	}
 }
@@ -2199,4 +2227,76 @@ func TestPostNamesAProxyThatRefusesTheLogin(t *testing.T) {
 			t.Errorf("post error = %q, want no %q in it", err.Error(), secret)
 		}
 	}
+}
+
+// TestPostNamesASOCKS5ProxyThatRefusesTheLogin pins the end-to-end path for a
+// SOCKS5 proxy: one that refuses the username and password (RFC 1929 status
+// 1) surfaces through New's client as proxy_auth_required, and the error
+// carries neither the proxy's login nor the webhook credential.
+func TestPostNamesASOCKS5ProxyThatRefusesTheLogin(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot listen for the SOCKS5 proxy: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go refuseSOCKS5Login(c)
+		}
+	}()
+
+	const password = "socks-pass-5b81"
+	proxyURL := &url.URL{Scheme: "socks5", User: url.UserPassword("knell", password), Host: ln.Addr().String()}
+	d := New(masked.NewSecret("https://discord.invalid/api/webhooks/1234567890/sockssecretsegment"), "node-1", http.ProxyURL(proxyURL))
+	t.Cleanup(d.Close)
+
+	err = d.post(t.Context(), "probe", probeNotice())
+	if err == nil {
+		t.Fatal("post through a SOCKS5 proxy refusing the login = nil, want a refusal")
+	}
+	if want := "webhook transport failed at the outbound proxy (proxy_auth_required)"; !strings.Contains(err.Error(), want) {
+		t.Errorf("post error = %q, want it to contain %q", err.Error(), want)
+	}
+	for _, secret := range []string{password, "sockssecretsegment", ln.Addr().String()} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("post error = %q, want no %q in it", err.Error(), secret)
+		}
+	}
+}
+
+// refuseSOCKS5Login answers a SOCKS5 greeting with the username/password
+// method, then refuses whatever login the client sends (RFC 1928, RFC 1929).
+func refuseSOCKS5Login(c net.Conn) {
+	defer func() { _ = c.Close() }()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(c, hdr); err != nil || hdr[0] != 5 {
+		return
+	}
+	if _, err := io.ReadFull(c, make([]byte, hdr[1])); err != nil {
+		return
+	}
+	if _, err := c.Write([]byte{5, 2}); err != nil {
+		return
+	}
+	ver := make([]byte, 2)
+	if _, err := io.ReadFull(c, ver); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(c, make([]byte, ver[1])); err != nil {
+		return
+	}
+	plen := make([]byte, 1)
+	if _, err := io.ReadFull(c, plen); err != nil {
+		return
+	}
+	if _, err := io.ReadFull(c, make([]byte, plen[0])); err != nil {
+		return
+	}
+	_, _ = c.Write([]byte{1, 1})
 }

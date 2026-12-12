@@ -469,29 +469,29 @@ func safeTransportError(err error) error {
 	return te
 }
 
-// proxyConnectHints names, by httpclient's reason, what to check when the
-// tunnel through an http or https outbound proxy fails. Each hint holds for
-// every failure httpclient files under its reason (httpclient's README,
-// "Outbound proxy").
-var proxyConnectHints = map[string]string{
-	"proxy_auth_required": "the proxy answered 407: its login in HTTPS_PROXY is missing or wrong",
-	"proxy_refused":       "the proxy did not open the tunnel: check that it allows CONNECT to the webhook host",
-	"proxy_unavailable":   "the proxy answered with a server error: check the proxy",
-	"proxy_dial_failed":   "the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
-	"proxy_lookup_failed": "the proxy's host name did not resolve: check the host in HTTPS_PROXY",
-	"proxy_tls_failed":    "the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
+// proxyConnectHints says, by httpclient's reason, what failed at the outbound
+// proxy and where to look. Each reason groups several failures, an http
+// CONNECT answer and SOCKS5 replies alike (httpclient's README, "Outbound
+// proxy"), so a hint states what holds for all of them and names no single
+// cause.
+var proxyConnectHints = map[httpclient.ProxyConnectReason]string{
+	httpclient.ProxyAuthRequired: "the proxy did not accept knell's login: check the login in HTTPS_PROXY and the proxy's accepted methods",
+	httpclient.ProxyRefused:      "the proxy would not open the tunnel to the webhook host: check the proxy's rules, and that HTTPS_PROXY names a proxy of that kind",
+	httpclient.ProxyUnavailable:  "the proxy could not reach the webhook host or failed on its side: check the proxy and its route to the webhook",
+	httpclient.ProxyDialFailed:   "the connection to the proxy failed or closed before the tunnel was up: check the host and port in HTTPS_PROXY",
+	httpclient.ProxyLookupFailed: "the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+	httpclient.ProxyTLSFailed:    "the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
 }
 
-// proxyConnectPhrase is the transport phrase for a failed proxy tunnel. It
-// prints reason as given, so it relies on httpclient's reasons being fixed
-// labels; a reason httpclient adds later keeps the generic hint until it is
-// named here.
-func proxyConnectPhrase(reason string) string {
+// proxyConnectPhrase is the transport phrase for a failed proxy tunnel,
+// naming the reason by its fixed label. A reason httpclient adds later keeps
+// the generic hint until it is named here.
+func proxyConnectPhrase(reason httpclient.ProxyConnectReason) string {
 	hint, ok := proxyConnectHints[reason]
 	if !ok {
 		hint = "check HTTPS_PROXY"
 	}
-	return "webhook transport failed at the outbound proxy (" + reason + "): " + hint
+	return "webhook transport failed at the outbound proxy (" + reason.String() + "): " + hint
 }
 
 // transportError is a transport failure whose message is knell's alone and
