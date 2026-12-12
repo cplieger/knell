@@ -45,7 +45,18 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 - Each must be an `http://`, `https://`, `socks5://` or `socks5h://` address with a host and an optional port, such as `http://proxy.example:3128` or `socks5://proxy.example:1080`. Both SOCKS forms let the proxy resolve the webhook's host name. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
 - `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`: an entry it cannot read is skipped, so that host goes through the proxy.
 - The lowercase forms `http_proxy`, `https_proxy` and `no_proxy` win over the uppercase ones when both are set.
-- A malformed `HTTP_PROXY` or `HTTPS_PROXY`, such as `proxy.example:3128` without `http://` or a `socks4://` address, stops startup. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password.
+- A malformed `HTTP_PROXY` or `HTTPS_PROXY` stops startup. That covers an address without `http://`, such as `proxy.example:3128`, and a `socks4://` address. It also covers an address with a path, a query or a fragment. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password. Two of the refusals are easy to trip over:
+  - The host must be an IP address or a name made of letters, digits, hyphens and underscores. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal: `127.1` and a name whose last part is a number, such as `proxy.123`, are refused.
+  - The login must fit the scheme. An `http://` or `https://` user name cannot hold a colon. A `socks5://` or `socks5h://` user name cannot be empty, and neither it nor the password may be over 255 bytes.
+- When an `http://` or `https://` proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason:
+  - `proxy_auth_required`: the proxy answered 407. Its login is missing from `HTTPS_PROXY`, or is wrong.
+  - `proxy_refused`: the proxy answered the tunnel request with anything but 200, a 407 or a server error. It may block the webhook host.
+  - `proxy_unavailable`: the proxy answered with a server error. knell retries this within the send.
+  - `proxy_dial_failed`: the connection to the proxy failed or timed out, a stalled TLS handshake included.
+  - `proxy_lookup_failed`: the proxy's host name did not resolve.
+  - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
+
+  A SOCKS proxy names `proxy_dial_failed` or `proxy_lookup_failed` the same way, but one that accepts the connection and then rejects the login or the tunnel reads `webhook transport failed during socks connect`. An `http://` proxy that closes the connection without answering reads `during read`. The line never shows the proxy's address or login.
 
 ## Beat tokens
 
@@ -134,7 +145,7 @@ knell refuses to start rather than run with a setting it cannot honor, because a
 - a webhook URL that is not `https`, has no host or no path, or holds a space or an invisible character,
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - a `NODE_NAME` over 256 bytes,
-- an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://` or `https://` address with a host,
+- an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address with a valid host and a login the scheme can carry, or that has a path, a query or a fragment,
 - an `ALLOWED_HOSTS` entry no `Host` could match,
 - a `BEAT_TOKENS` that is unset or empty, a line with no colon or naming a beat not in `BEATS`, a beat no line names, a token on two lines, or more than 128 lines,
 - a token outside 16 to 512 bytes, wrapped in whitespace, or carrying a forbidden control character, an invisible character or invalid UTF-8,

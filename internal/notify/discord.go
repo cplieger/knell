@@ -460,11 +460,38 @@ func safeTransportError(err error) error {
 	}
 	if r := te.redirect; r != nil && (r.Reason == httpclient.RedirectOtherOrigin || r.Reason == httpclient.RedirectDowngrade) {
 		phrase = "webhook redirected to another origin, not followed, nothing was delivered (put the URL of the endpoint that accepts the POST in DISCORD_WEBHOOK_URL, or in the secret file named by DISCORD_WEBHOOK_URL_FILE)"
+	} else if pce, ok := httpclient.ProxyConnectErrorOf(cause); ok {
+		phrase = proxyConnectPhrase(pce.ProxyConnectReason())
 	} else if opErr, ok := errors.AsType[*net.OpError](cause); ok && opErr.Op != "" {
 		phrase += " during " + opErr.Op
 	}
 	te.phrase = phrase
 	return te
+}
+
+// proxyConnectHints names, by httpclient's reason, what to check when the
+// tunnel through an http or https outbound proxy fails. Each hint holds for
+// every failure httpclient files under its reason (httpclient's README,
+// "Outbound proxy").
+var proxyConnectHints = map[string]string{
+	"proxy_auth_required": "the proxy answered 407: its login in HTTPS_PROXY is missing or wrong",
+	"proxy_refused":       "the proxy did not open the tunnel: check that it allows CONNECT to the webhook host",
+	"proxy_unavailable":   "the proxy answered with a server error: check the proxy",
+	"proxy_dial_failed":   "the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
+	"proxy_lookup_failed": "the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+	"proxy_tls_failed":    "the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
+}
+
+// proxyConnectPhrase is the transport phrase for a failed proxy tunnel. It
+// prints reason as given, so it relies on httpclient's reasons being fixed
+// labels; a reason httpclient adds later keeps the generic hint until it is
+// named here.
+func proxyConnectPhrase(reason string) string {
+	hint, ok := proxyConnectHints[reason]
+	if !ok {
+		hint = "check HTTPS_PROXY"
+	}
+	return "webhook transport failed at the outbound proxy (" + reason + "): " + hint
 }
 
 // transportError is a transport failure whose message is knell's alone and
