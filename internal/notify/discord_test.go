@@ -2112,3 +2112,91 @@ func TestNewSendsThroughTheGivenProxy(t *testing.T) {
 		t.Errorf("proxy saw a request for %q, want the webhook host discord.invalid", got)
 	}
 }
+
+func TestTransportErrorNamesTheProxyConnectReason(t *testing.T) {
+	t.Parallel()
+
+	// A failed tunnel reads httpclient's fixed reason, so the operator learns
+	// which part of HTTPS_PROXY to check. The exact-equality assertion is also
+	// the leak oracle: the URL field carries the webhook credential.
+	rawURL := "https://discord.example/api/webhooks/1234567890/verysecretproxytoken"
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"an unreachable proxy names the dial": {
+			err:  errors.New("connect: connection refused"),
+			want: "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
+		},
+		"an unresolved proxy names the lookup": {
+			err:  &net.DNSError{Err: "no such host", Name: "proxy.internal", IsNotFound: true},
+			want: "webhook transport failed at the outbound proxy (proxy_lookup_failed): the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			in := &url.Error{Op: "Post", URL: rawURL, Err: &net.OpError{Op: "proxyconnect", Net: "tcp", Err: tc.err}}
+			if got := safeTransportError(in); got.Error() != tc.want {
+				t.Errorf("safeTransportError(proxyconnect OpError).Error() = %q, want %q", got.Error(), tc.want)
+			}
+		})
+	}
+}
+
+func TestProxyConnectPhraseNamesEveryReason(t *testing.T) {
+	t.Parallel()
+
+	// The literal phrases pin each hint, so a hint edited to send the operator
+	// to the wrong check fails here.
+	for reason, want := range map[string]string{
+		"proxy_auth_required": "webhook transport failed at the outbound proxy (proxy_auth_required): the proxy answered 407: its login in HTTPS_PROXY is missing or wrong",
+		"proxy_refused":       "webhook transport failed at the outbound proxy (proxy_refused): the proxy did not open the tunnel: check that it allows CONNECT to the webhook host",
+		"proxy_unavailable":   "webhook transport failed at the outbound proxy (proxy_unavailable): the proxy answered with a server error: check the proxy",
+		"proxy_dial_failed":   "webhook transport failed at the outbound proxy (proxy_dial_failed): the connection to the proxy failed or stalled: check the host and port in HTTPS_PROXY",
+		"proxy_lookup_failed": "webhook transport failed at the outbound proxy (proxy_lookup_failed): the proxy's host name did not resolve: check the host in HTTPS_PROXY",
+		"proxy_tls_failed":    "webhook transport failed at the outbound proxy (proxy_tls_failed): the TLS handshake with the proxy failed: check its certificate, or use http:// if it speaks plain HTTP",
+		"proxy_new_reason":    "webhook transport failed at the outbound proxy (proxy_new_reason): check HTTPS_PROXY",
+	} {
+		if got := proxyConnectPhrase(reason); got != want {
+			t.Errorf("proxyConnectPhrase(%q) = %q, want %q", reason, got, want)
+		}
+	}
+}
+
+// TestPostNamesAProxyThatRefusesTheLogin pins the end-to-end path: a proxy
+// answering CONNECT with 407 surfaces as proxy_auth_required, and the error
+// carries neither the proxy's login nor the webhook credential.
+func TestPostNamesAProxyThatRefusesTheLogin(t *testing.T) {
+	t.Parallel()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			t.Errorf("proxy got %s, want CONNECT for an https webhook", r.Method)
+		}
+		w.Header().Set("Proxy-Authenticate", `Basic realm="egress"`)
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatalf("parse proxy URL: %v", err)
+	}
+	const password = "proxy-pass-91c2"
+	proxyURL.User = url.UserPassword("knell", password)
+
+	d := New(masked.NewSecret("https://discord.invalid/api/webhooks/1234567890/proxysecretsegment"), "node-1", http.ProxyURL(proxyURL))
+	t.Cleanup(d.Close)
+
+	err = d.post(t.Context(), "probe", probeNotice())
+	if err == nil {
+		t.Fatal("post through a proxy answering 407 = nil, want a refusal")
+	}
+	if want := "webhook transport failed at the outbound proxy (proxy_auth_required)"; !strings.Contains(err.Error(), want) {
+		t.Errorf("post error = %q, want it to contain %q", err.Error(), want)
+	}
+	for _, secret := range []string{password, "proxysecretsegment", proxyURL.Host} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("post error = %q, want no %q in it", err.Error(), secret)
+		}
+	}
+}
