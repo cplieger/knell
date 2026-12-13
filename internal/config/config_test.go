@@ -1720,8 +1720,7 @@ func TestLoadReadsTheOpsListenAddr(t *testing.T) {
 
 // TestLoadRefusesTheOpsListenerOnThePingPort pins that /healthz and /metrics
 // never share LISTEN_ADDR's port: ports compare as the
-// numbers net.Listen resolves, and the refusal names both settings and the
-// default so an operator whose LISTEN_ADDR is :9191 sees where 9191 came from.
+// numbers net.Listen resolves, and the refusal names both settings.
 func TestLoadRefusesTheOpsListenerOnThePingPort(t *testing.T) {
 	refused := map[string]struct{ listen, ops string }{
 		"the same address":                    {":9300", ":9300"},

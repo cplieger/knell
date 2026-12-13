@@ -273,7 +273,7 @@ func TestRunFailsFastWhenTheListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error; an address already in use must fail the boot instead of leaving the watcher alerting behind a listener nothing can reach")
 	}
-	if !strings.HasPrefix(err.Error(), "LISTEN_ADDR: ") {
+	if !strings.Contains(err.Error(), "cannot listen on LISTEN_ADDR") {
 		t.Fatalf("run() = %v, want the bind failure surfaced to the caller, naming LISTEN_ADDR", err)
 	}
 	if !errors.Is(err, syscall.EADDRINUSE) {
@@ -303,7 +303,7 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error for the operations port")
 	}
-	if !strings.HasPrefix(err.Error(), "OPS_LISTEN_ADDR: ") {
+	if !strings.Contains(err.Error(), "cannot listen on OPS_LISTEN_ADDR") {
 		t.Fatalf("run() = %v, want the bind failure naming OPS_LISTEN_ADDR", err)
 	}
 }
@@ -321,7 +321,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 
 	bindFailure := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
 
-	got := classifyBindError(t.Context(), "LISTEN_ADDR", bindFailure)
+	got := classifyBindError(t.Context(), bindFailure)
 	if got == nil {
 		t.Fatal("classifyBindError(live ctx) = nil, want the bind failure surfaced so the boot fails instead of running as a switch nothing can reach")
 	}
@@ -338,7 +338,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// A bind the signal itself cancelled: the error carries the cancellation, so
 	// this is the clean stop.
 	cancelledListen := fmt.Errorf("listen tcp :9190: %w", context.Canceled)
-	if got := classifyBindError(stopped, "LISTEN_ADDR", cancelledListen); got != nil {
+	if got := classifyBindError(stopped, cancelledListen); got != nil {
 		t.Errorf("classifyBindError(cancelled listen) = %v, want nil: a signal arriving before the bind is a clean stop, not a boot failure", got)
 	}
 	if !rec.Contains("shutting down before the listener was bound") {
@@ -349,7 +349,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// conflict: the cancelled context is not evidence about this error, and
 	// swallowing it would exit 0 having never bound the listener a quorum
 	// depends on.
-	if got := classifyBindError(stopped, "LISTEN_ADDR", bindFailure); got == nil {
+	if got := classifyBindError(stopped, bindFailure); got == nil {
 		t.Error("classifyBindError(cancelled ctx, genuine bind failure) = nil, want the failure surfaced: a cancelled context is not evidence that THIS error was the shutdown")
 	}
 }

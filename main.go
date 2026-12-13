@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -144,7 +143,7 @@ func run(args []string) error {
 	// before the verdict goes healthy.
 	ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr})
 	if err != nil {
-		return classifyBindError(ctx, "LISTEN_ADDR", err)
+		return classifyBindError(ctx, err)
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
@@ -157,7 +156,7 @@ func run(args []string) error {
 	})
 	if err != nil {
 		_ = ln.Close()
-		return classifyBindError(ctx, "OPS_LISTEN_ADDR", err)
+		return classifyBindError(ctx, err)
 	}
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
@@ -266,30 +265,14 @@ func teardownAfterServeExit(exitCtx context.Context, st *health.Status, closeAdm
 // classifyBindError turns a failed listener bind into run's own contract. A
 // signal that arrives before the bind cancels the Listen itself, so
 // CausedByCancellation distinguishes that from a genuine bind failure (a port
-// conflict coinciding with a SIGTERM is still a port conflict).
-func classifyBindError(ctx context.Context, setting string, err error) error {
+// conflict coinciding with a SIGTERM is still a port conflict). Any other error
+// is Listen's own, which names the setting and a fixed reason, never the value.
+func classifyBindError(ctx context.Context, err error) error {
 	if httpserver.CausedByCancellation(ctx, err) {
 		slog.Info("shutting down before the listener was bound")
 		return nil
 	}
-	return bindError(setting, err)
-}
-
-// bindError names the setting whose bind failed and keeps only net's reason:
-// httpserver's text quotes the address, and a miswired setting can hold a
-// credential. A DNSError's or AddrError's Err is net's fixed text, never its
-// Name or Addr; an errno names no address.
-func bindError(setting string, err error) error {
-	if de, ok := errors.AsType[*net.DNSError](err); ok {
-		return fmt.Errorf("%s: cannot resolve the host: %s", setting, de.Err)
-	}
-	if ae, ok := errors.AsType[*net.AddrError](err); ok {
-		return fmt.Errorf("%s: not an address knell can listen on: %s. Give host:port, where the host may be left empty", setting, ae.Err)
-	}
-	if errno, ok := errors.AsType[syscall.Errno](err); ok {
-		return fmt.Errorf("%s: cannot listen on the address: %w", setting, errno)
-	}
-	return fmt.Errorf("%s: cannot listen on the address, for a reason this build does not classify", setting)
+	return err
 }
 
 // watchBeats translates the config DTOs into the watch package's own input

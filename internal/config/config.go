@@ -199,12 +199,12 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 
 	cfg.ListenAddr = ListenAddr()
 	cfg.OpsListenAddr = OpsListenAddr()
-	// Not httpserver's error, which quotes both values.
-	if httpserver.CheckListenAddrs(
+	err = httpserver.CheckListenAddrs(
 		httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr},
 		httpserver.ListenSetting{Name: "OPS_LISTEN_ADDR", Addr: cfg.OpsListenAddr},
-	) != nil {
-		return cfg, errListenersShareASocket
+	)
+	if err != nil {
+		return cfg, err
 	}
 
 	cfg.AllowedHosts, cfg.OpsAllowedHosts = allowedHosts(hostPolicyOpts)
@@ -297,10 +297,6 @@ func ListenAddr() string {
 func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
 }
-
-// errListenersShareASocket is the refusal for a LISTEN_ADDR and an
-// OPS_LISTEN_ADDR that would bind one socket, named without their values.
-var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would listen on one socket: they name the same port and their hosts can overlap. Give one of them another port. OPS_LISTEN_ADDR defaults to " + defaultOpsListenAddr + ". A host name may resolve to the other's address, so two hosts sharing a port must be IP literals")
 
 // allowedHosts parses ALLOWED_HOSTS, an exact-match Host list, into the ping
 // listener's policy, with opts, and the ops listener's, with none. The Host
