@@ -28,7 +28,7 @@ knell limits failed tokens per client address, and counts an IPv6 address as its
 - The limit stops a guesser from confirming a token, not from keeping a beat alive with a right one it sends blind. Only a token from `openssl rand -hex 16` rules that out.
 - A throttled request writes no `info` access line, so a guessing run cannot flood the log.
 
-`KnellAuthFailures` and `KnellPingsThrottled` report both cases, as [What each alert means](alerts.md) describes.
+`KnellAuthFailures` and `KnellPingsThrottled` report both cases, as [What the alerts mean](alerts.md) describes.
 
 ## Reaching knell from the internet
 
@@ -36,7 +36,7 @@ Expose knell to the internet only through a TLS reverse proxy, and set it up lik
 
 1. Publish only the proxy. The proxy terminates TLS and forwards to knell's port `9190`.
 2. Never publish `9191`. Your scraper and prober reach it on the network they share with knell.
-3. Set `TRUSTED_PROXIES` to the proxy's address. Without it, every client behind the proxy shares one failure limit, and knell logs a warning the first time a ping with a valid token comes through the proxy. Check that the `peer` it names is your proxy before you trust it.
+3. Set `TRUSTED_PROXIES` to the proxy's address. Without it, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 4. Set `ALLOWED_HOSTS` to the public name plus every name your local jobs, prober and scraper use, such as `knell.example.com,knell`. It covers both ports.
 5. Give each beat its own token from `openssl rand -hex 16`, in `BEAT_TOKENS_FILE`.
 

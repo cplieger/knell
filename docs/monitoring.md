@@ -58,7 +58,7 @@ The LogQL rules read two things in the log. One is the `knell exited with error`
 
 knell is the alert path for the things it watches, so rules about knell itself have to come from a second vantage point. That is your metrics stack scraping `/metrics` and your log stack reading its container log.
 
-The eight PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files. They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. The two log rules exist because their conditions leave no series. Either knell exits before it opens its port, or a stop discards notices.
+The eight PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files. They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. The two log rules exist because their conditions leave no series. Either knell exits with an error, most often before it opens its port, or a stop discards notices.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The eight PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pr
 | `KnellExitedWithError` | knell logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
 | `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the queued records a stop discards, which move no counter | warning |
 
-[What each alert means](alerts.md) says what each of the other rules means when it fires, and what to check.
+[What the alerts mean](alerts.md) says what each rule means when it fires and what to check, except `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`, which this page explains below.
 
 `KnellTargetDown` and `KnellTargetAbsent` are the floor under every other rule, because all the others read a knell metric and go quiet together when knell stops being scraped. They are critical because a dead-man switch that is itself dead reports nothing.
 
@@ -101,7 +101,7 @@ Nothing answers before the listeners are up. From the moment knell begins to shu
 
 **What ready means.** `/readyz` answers `200` once both ports are bound and knell records pings. It answers `503` from the moment knell begins to shut down, when it stops recording them, until the ping port has drained. It follows the same verdict as `/healthz` and differs only in its answer, a bare status code. Discord being unreachable never makes knell unready, because knell still records pings and holds the notices until Discord answers.
 
-**Docker health.** The image checks itself every 30 seconds with `knell health`, which asks `/healthz` on port `9191` on the container's loopback, or on the address `OPS_LISTEN_ADDR` names. A check fails when no answer comes within 4 seconds. Docker marks the container unhealthy after 3 failures, and allows 15 seconds after a start. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container.
+**Docker health.** The image checks itself every 30 seconds with `knell health`, which asks `/healthz` on port `9191` on the container's loopback, or on the address `OPS_LISTEN_ADDR` names. A check fails when no answer comes within 4 seconds. Docker marks the container unhealthy after 3 failures, and allows 15 seconds after a start. `docker ps` shows `healthy` while knell is serving. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container.
 
 **Who is told.**
 

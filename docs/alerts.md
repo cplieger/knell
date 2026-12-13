@@ -1,6 +1,6 @@
-# What each alert means
+# What the alerts mean
 
-This page says what each knell alert rule means when it fires, and what to check. It is for anyone who loads the rules in [`alerts/`](../alerts/). [Monitoring and alerts](monitoring.md#alerting) lists every rule and how to load it, and explains `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`.
+This page says what seven of knell's alert rules mean when they fire, and what to check. It is for anyone who loads the rules in [`alerts/`](../alerts/). [Monitoring and alerts](monitoring.md#alerting) lists every rule and how to load it, and explains `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`.
 
 ## `KnellBeatOverdue`
 
@@ -29,7 +29,9 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellExitedWithError`
 
-`KnellExitedWithError` fires before knell binds its ports. Startup fails fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, a webhook that is not https, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here. No metric can carry this, because the process publishes no `/metrics` and a crash-looping container is never scraped. The target rules report the silence 15 minutes later, without a cause. The log line has the cause on its `error` attribute.
+`KnellExitedWithError` fires when knell exits with an error. Most such exits happen at startup, before knell binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, a webhook that is not https, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here.
+
+A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. The target rules report the silence 15 minutes later, without a cause. The log line has the cause on its `error` attribute.
 
 ## `KnellNoticeLostForGood`
 

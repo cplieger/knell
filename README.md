@@ -119,7 +119,7 @@ The image checks itself every 30 seconds with `knell health`, which asks `/healt
 - A `403` with `host_not_allowed` means the sender's name is missing from `ALLOWED_HOSTS`.
 - A `404` means the id is not in `BEATS`, or the URL has an extra path segment.
 - A `405` means the sender did not use `POST`.
-- A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [What each alert means](docs/alerts.md#knellpingsthrottled) lists the causes.
+- A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice every 15 seconds.
 - `knell exited with error` naming `HTTPS_PROXY`, `HTTP_PROXY` or their lowercase forms means that proxy address is malformed. [Outbound proxy](docs/configuration.md#outbound-proxy) has the rules.
@@ -133,7 +133,7 @@ knell publishes Prometheus metrics on `/metrics`, on port `9191`, and writes log
 - [Configuration](docs/configuration.md) lists every setting, its limits, secret files and what stops startup.
 - [How knell works](docs/how-it-works.md) explains deadlines, notices, retries and every answer a ping can get.
 - [Monitoring and alerts](docs/monitoring.md) lists the log lines, the metrics and the alert rules.
-- [What each alert means](docs/alerts.md) gives causes and fixes.
+- [What the alerts mean](docs/alerts.md) explains seven alerts.
 - [The Grafana dashboard](docs/dashboard.md) describes each tab and how to update it.
 - [Watching your alert pipeline](docs/alert-pipeline.md) makes knell tell you when Alertmanager goes quiet.
 - [Security](docs/hardening.md) covers exposure, reverse proxies and the hardened compose profile.
