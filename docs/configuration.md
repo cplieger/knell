@@ -43,16 +43,16 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 
 - `HTTPS_PROXY` is used for the `https` webhook. `HTTP_PROXY` is read and checked too, but knell sends nothing over `http`.
 - Each must be an `http://`, `https://`, `socks5://` or `socks5h://` address with a host and an optional port, such as `http://proxy.example:3128` or `socks5://proxy.example:1080`. Both SOCKS forms let the proxy resolve the webhook's host name. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
-- `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`: an entry it cannot read is skipped, so that host goes through the proxy.
+- `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`. It skips an entry it cannot read, so that host goes through the proxy.
 - The lowercase forms `http_proxy`, `https_proxy` and `no_proxy` win over the uppercase ones when both are set.
-- A malformed `HTTP_PROXY` or `HTTPS_PROXY` stops startup. That covers an address without `http://`, such as `proxy.example:3128`, and a `socks4://` address. It also covers an address with a path, a query or a fragment. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password. Two of the refusals are easy to trip over:
-  - The host must be an IP address or a name made of letters, digits, hyphens and underscores. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal: `127.1` and a name whose last part is a number, such as `proxy.123`, are refused.
+- A malformed `HTTP_PROXY` or `HTTPS_PROXY` stops startup. That covers an address without `http://`, such as `proxy.example:3128`, and a `socks4://` address. It also covers an address with a path other than `/`, a query or a fragment, and a port outside 1 to 65535. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password. Two of the refusals are easy to trip over:
+  - The host must be an IP address or a name made of letters, digits, hyphens and underscores. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal. `127.1` is refused, and so is a name whose last part is a number, such as `proxy.123`.
   - The login must fit the scheme. An `http://` or `https://` user name cannot hold a colon. A `socks5://` or `socks5h://` user name cannot be empty, and neither it nor the password may be over 255 bytes.
 - When the outbound proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason. A SOCKS5 proxy's failures read the same reasons as an `http://` or `https://` proxy's:
   - `proxy_auth_required`: the proxy answered 407, or a SOCKS5 proxy refused the login or accepted none of the methods knell offered. Check the login in `HTTPS_PROXY` and the methods the proxy accepts.
-  - `proxy_refused`: the proxy would not open the tunnel. An `http://` proxy answered with anything but 200, a 407 or a server error. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise, which is what a SOCKS4 proxy behind a `socks5://` address does.
-  - `proxy_unavailable`: the proxy answered with a server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this within the send.
-  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up. knell retries this within the send, as it does a failed direct connection.
+  - `proxy_refused`: the proxy would not open the tunnel. An `http://` proxy answered with anything but 200, a 407 or a server error. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise. A SOCKS4 proxy behind a `socks5://` address answers that way.
+  - `proxy_unavailable`: the proxy answered with a server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this one within the send.
+  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up. knell retries this one within the send, as it does a failed direct connection.
   - `proxy_lookup_failed`: the proxy's host name did not resolve.
   - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
 
@@ -74,13 +74,13 @@ backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 - Blank lines are skipped. At most 128 lines, two per beat.
 - Each token is 16 to 512 bytes. `openssl rand -hex 16` makes a 32-character token.
 - Each token is checked exactly as written. One with leading or trailing spaces, tabs or a carriage return is refused.
-- A token with a control character HTTP forbids in a header is refused, and so is one with an invisible character, such as a zero-width space or a bidi control, or with bytes that are not valid UTF-8.
+- A token with a control character HTTP forbids in a header is refused. So is one with an invisible character, such as a zero-width space or a bidi control, or with bytes that are not valid UTF-8.
 - Save a token file with LF line endings. In a file with CRLF endings every line but the last keeps its carriage return, and knell refuses it.
 - A refusal names the line number, never the token. A line written token first, `<token>:<beat>`, is refused for naming a beat not in `BEATS`.
 
 In compose, write several lines as a YAML block, `BEAT_TOKENS: |`. Prefer `BEAT_TOKENS_FILE` with a Docker secret, so the tokens stay out of `docker inspect` output.
 
-knell refuses whitespace instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all, so a token with them never arrives as configured and every ping would be rejected. A leading space is invisible in the value you read. Rather than quietly change your credential, knell stops and names the problem.
+knell refuses whitespace instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all. A token with them never arrives as configured, and every ping would be rejected. A leading space is invisible in the value you read. Rather than quietly change your credential, knell stops and names the problem.
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 
@@ -93,7 +93,7 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 - A `_FILE` variable that is set but empty, names a missing or unreadable file, or names an empty file stops startup. Only an unset `_FILE` falls back to the plain variable.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. One trailing line ending is removed.
-- When the file supplies the value and the plain variable is also set, even to an empty value, the file wins and knell logs a warning naming the plain variable to unset.
+- When the file supplies the value and the plain variable is also set, even to an empty value, the file wins. knell logs a warning that names the plain variable to unset.
 
 ## Node name
 
@@ -117,36 +117,39 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 - Set, a request with any other `Host` is refused with `403 host_not_allowed` on both ports. This is what blocks DNS rebinding from a browser inside your network.
 - It covers `/healthz`, `/readyz` and `/metrics` on port `9191` too, so list every name your probes and your Prometheus scraper use, such as the compose service name `knell`.
 - knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning that names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped answers only knell's own requests.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped answers only knell's own requests.
 - The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
 
 ## Trusted proxies
 
-`TRUSTED_PROXIES` lists the reverse proxies in front of knell as comma-separated CIDRs or bare IPs, such as `192.0.2.0/24,198.51.100.5`. knell believes their `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
+`TRUSTED_PROXIES` lists the reverse proxies in front of knell as comma-separated CIDRs or bare IPs, such as `192.0.2.0/24,198.51.100.5`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
 
 - Unset, knell honors no forwarded header and `client_ip` is the connecting address.
-- Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. knell logs a warning the first time a ping with a valid token comes through a proxy it does not trust. Check that the `peer` it names is your proxy before you trust it.
+- Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 - List exactly those hops. A range wider than your proxies lets anything inside it choose its own `client_ip`.
 - A malformed entry is logged and dropped, and startup goes on.
 
 ## Log level
 
-`LOG_LEVEL` is `debug`, `info`, `warn` or `error`, and `info` by default. An unknown value falls back to `info` with a warning. Keep `info` if you load the `KnellNoticeLostForGood` alert rule, because the lines it reads sit at `info` and `warn`. [Monitoring and alerts](monitoring.md) describes that rule.
+`LOG_LEVEL` is `debug`, `info`, `warn` or `error`, and `info` by default. An unknown value falls back to `info` with a warning. Keep `info` if you load the `KnellNoticeLostForGood` alert rule, because the lines it reads sit at `info` and `warn`. [What the alerts mean](alerts.md#knellnoticelostforgood) describes that rule.
 
 ## Startup summary
 
-After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, the `beat_token_entries` count, `allowed_hosts` as `any` or `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=any`, so check that field after you set it. While `ALLOWED_HOSTS` is unset, knell also logs a warning at startup.
+After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `any` or `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=any`, so check that field after you set it. While `ALLOWED_HOSTS` is unset, knell also logs a warning at startup.
 
 ## What stops startup
 
-knell refuses to start rather than run with a setting it cannot honor, because a dead man's switch running with the wrong configuration is worse than one that does not start. These stop it:
+knell refuses to start rather than run with a setting it cannot honor. A dead man's switch running with the wrong configuration is worse than one that does not start. These stop it:
 
-- a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`, a duplicate id, or more than 64 beats,
+- a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`,
+- a duplicate `BEATS` id, or more than 64 beats,
 - a webhook URL that is not `https`, has no host or no path, or holds a space or an invisible character,
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - a `NODE_NAME` over 256 bytes,
-- an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address with a valid host and a login the scheme can carry, or that has a path, a query or a fragment,
-- a `BEAT_TOKENS` that is unset or empty, a line with no colon or naming a beat not in `BEATS`, a beat no line names, a token on two lines, or more than 128 lines,
+- an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
+- a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
+- a `BEAT_TOKENS` that is unset or empty, or has more than 128 lines,
+- a `BEAT_TOKENS` line with no colon or naming a beat not in `BEATS`, a beat no line names, or a token on two lines,
 - a token outside 16 to 512 bytes, wrapped in whitespace, or carrying a forbidden control character, an invisible character or invalid UTF-8,
 - a `_FILE` variable that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,

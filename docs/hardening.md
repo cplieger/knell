@@ -23,12 +23,12 @@ knell limits failed tokens per client address, and counts an IPv6 address as its
 
 - An address that sends 10 wrong tokens within 15 minutes is throttled.
 - All addresses together may send 60 wrong tokens within 15 minutes. Past that, every address is throttled except one whose ping was answered `200` recently and that has sent no wrong token in the last 15 minutes.
-- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. knell still checks the token and records a valid ping behind that `429`, so throttling never makes a beat look missing.
+- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. Behind that `429`, knell still checks the token and records a valid ping, so throttling never makes a beat look missing.
 - Only a ping answered `200` makes an address exempt. A sender answered `429` stays throttled until the limit it hit clears.
 - The limit stops a guesser from confirming a token, not from keeping a beat alive with a right one it sends blind. Only a token from `openssl rand -hex 16` rules that out.
 - A throttled request writes no `info` access line, so a guessing run cannot flood the log.
 
-`KnellAuthFailures` and `KnellPingsThrottled` report both cases, as [Monitoring and alerts](monitoring.md#alerting) describes.
+`KnellAuthFailures` and `KnellPingsThrottled` report both cases, as [What the alerts mean](alerts.md) describes.
 
 ## Reaching knell from the internet
 
@@ -36,7 +36,7 @@ Expose knell to the internet only through a TLS reverse proxy, and set it up lik
 
 1. Publish only the proxy. The proxy terminates TLS and forwards to knell's port `9190`.
 2. Never publish `9191`. Your scraper and prober reach it on the network they share with knell.
-3. Set `TRUSTED_PROXIES` to the proxy's address. Without it, every client behind the proxy shares one failure limit, and knell logs a warning the first time a ping with a valid token comes through the proxy. Check that the `peer` it names is your proxy before you trust it.
+3. Set `TRUSTED_PROXIES` to the proxy's address. Without it, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 4. Set `ALLOWED_HOSTS` to the public name plus every name your local jobs, prober and scraper use, such as `knell.example.com,knell`. It covers both ports.
 5. Give each beat its own token from `openssl rand -hex 16`, in `BEAT_TOKENS_FILE`.
 

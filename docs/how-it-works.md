@@ -53,8 +53,8 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | Endpoint | Port | Purpose |
 | --- | --- | --- |
 | `POST /beat/{id}` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `{"ok":true}` |
-| `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving, `503 {"status":"unhealthy","reasons":[...]}` while knell shuts down. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) has the details |
-| `GET /readyz` | `9191` | Readiness: `200` with no body while knell accepts pings, `503` before that and from the start of a shutdown. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) has the details |
+| `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving, `503 {"status":"unhealthy","reasons":[...]}` while knell shuts down. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
+| `GET /readyz` | `9191` | Readiness: `200` with no body while knell accepts pings, `503` before that and from the start of a shutdown. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
 | `GET /metrics` | `9191` | Prometheus metrics |
 
 ### Answers a ping can get
@@ -66,7 +66,7 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is not in `ALLOWED_HOSTS` |
 | `404` | `unknown_beat`: the id is not in `BEATS`, or the URL has an empty, extra or repeated path segment |
 | `405` | `method_not_allowed`: any method other than `POST` |
-| `429` | `too_many_auth_failures`: the sender's address is throttled, after its own wrong tokens or because many addresses sent wrong tokens, with a `Retry-After` hint. A valid ping is still recorded |
+| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded |
 | `431` | The request headers are larger than 8704 bytes |
 | `503` | `shutting_down`: knell is shutting down |
 
