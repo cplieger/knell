@@ -99,7 +99,7 @@ knell reads its settings from environment variables when it starts and never rel
 | Port | Description |
 | --- | --- |
 | `9190` | Pings on `POST /beat/<id>`. `LISTEN_ADDR` moves it |
-| `9191` | The health endpoint `/healthz`, the readiness endpoint `/readyz` and Prometheus metrics on `/metrics`, which need no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
+| `9191` | `/healthz`, `/readyz` and the Prometheus metrics on `/metrics`, with no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
 
 knell needs no volume.
 
@@ -113,18 +113,16 @@ The image runs as the non-root user 65534 on `scratch`, and the webhook URL neve
 
 ## Troubleshooting
 
-The image checks itself every 30 seconds with `knell health`, which asks `/healthz` inside the container. `docker ps` shows `healthy` while knell is serving. Unhealthy means knell is running but not answering, as happens while it shuts down. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody, so to hear that knell stopped, check `/healthz` from another machine as [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) shows.
+The image checks itself every 30 seconds with `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is running but not answering, as happens while it shuts down. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody, and [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) shows how to hear that knell stopped.
 
 - A `401` means the token matches no line of `BEAT_TOKENS`. A `403` with `beat_not_allowed` means the token's line does not name that beat.
 - A `403` with `host_not_allowed` means the sender's name is missing from `ALLOWED_HOSTS`.
 - A `404` means the id is not in `BEATS`, or the URL has an extra path segment.
 - A `405` means the sender did not use `POST`.
-- A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [Monitoring and alerts](docs/monitoring.md#alerting) lists the causes.
+- A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [What each alert means](docs/alerts.md#knellpingsthrottled) lists the causes.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice every 15 seconds.
-- `knell exited with error` naming `HTTPS_PROXY`, `HTTP_PROXY` or their lowercase forms means that proxy address is malformed, such as one without `http://`. [Outbound proxy](docs/configuration.md#outbound-proxy) has the rules.
-
-[How knell works](docs/how-it-works.md) has the retry rules and every answer a ping can get.
+- `knell exited with error` naming `HTTPS_PROXY`, `HTTP_PROXY` or their lowercase forms means that proxy address is malformed. [Outbound proxy](docs/configuration.md#outbound-proxy) has the rules.
 
 ## Monitoring
 
@@ -135,6 +133,7 @@ knell publishes Prometheus metrics on `/metrics`, on port `9191`, and writes log
 - [Configuration](docs/configuration.md) lists every setting, its limits, secret files and what stops startup.
 - [How knell works](docs/how-it-works.md) explains deadlines, notices, retries and every answer a ping can get.
 - [Monitoring and alerts](docs/monitoring.md) lists the log lines, the metrics and the alert rules.
+- [What each alert means](docs/alerts.md) gives causes and fixes.
 - [The Grafana dashboard](docs/dashboard.md) describes each tab and how to update it.
 - [Watching your alert pipeline](docs/alert-pipeline.md) makes knell tell you when Alertmanager goes quiet.
 - [Security](docs/hardening.md) covers exposure, reverse proxies and the hardened compose profile.

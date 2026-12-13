@@ -1,0 +1,38 @@
+# What each alert means
+
+This page says what each knell alert rule means when it fires, and what to check. It is for anyone who loads the rules in [`alerts/`](../alerts/). [Monitoring and alerts](monitoring.md#alerting) lists every rule and how to load it, and explains `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`.
+
+## `KnellBeatOverdue`
+
+In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It exists for a wedged sender or a Discord outage, so route it to a different receiver or drop it.
+
+## `KnellAcceptFailing`
+
+`KnellAcceptFailing` reads `knell_listener_accept_errors_total`. A refused connection produces no request and moves no request series, and the usual cause is an exhausted file-descriptor budget. Every beat then crosses its deadline, and a sender seeing a refused connection has no way to report it. The counter sees what `up` misses. Scrapes reach port `9191`, and the server retries each failed accept, so `up{job="knell"}` may never hold 0 for 15 minutes.
+
+## `KnellNotifyFailing`
+
+`KnellNotifyFailing` has three `or` legs on purpose. The `failed` leg means the notice is late and the 15-second sweep retries it, so you wait. Either `dropped` leg means nothing will arrive, and you rebuild the window from `knell_beat_last_seen_timestamp_seconds`. Drop the third leg and a permanently lost outage record pages nobody.
+
+## `KnellAuthFailures`
+
+`KnellAuthFailures` counts refused tokens. One address that keeps retrying past its limit fires it only past 1,000 throttled answers in 15 minutes, a rate no job retries at, which marks a guessing run. One address is held to 10 refusals per 15 minutes, so a single stale job stays quiet here, and its own missing notice pages. Read the access lines with status `401` or `403`, which name each address. Someone may be guessing, a leaked token may be trying beats its line does not name, or jobs still send an old token. Replace a leaked token in `BEAT_TOKENS`.
+
+## `KnellPingsThrottled`
+
+`KnellPingsThrottled` means a sender saw a failure although knell recorded its ping, so no beat is missed. The causes, commonest first:
+
+1. Another job on the same address sends a token knell does not have. The `401` access lines name the address. Fix that job's token.
+2. A client sharing the address keeps failing. Behind a reverse proxy, set `TRUSTED_PROXIES`, or every client behind it shares one address. Otherwise move the job off the shared address.
+3. A spray of wrong tokens from many addresses filled the global limit while the sender was not exempt, such as its first ping after knell restarted. Only a ping answered `200` makes an address exempt, so a sender answered `429` stays throttled until the spray ends. `KnellAuthFailures` fires too.
+4. Someone guessed a token. A throttled request is still checked, so a guesser replaying a list of candidates keeps a beat fresh once one is right, though it never learns which. `KnellAuthFailures` fires on a fast spray, and a slow one from one address shows only here, once a guess lands. Only tokens from `openssl rand -hex 16` rule this out, so replace a short or memorable token.
+
+## `KnellExitedWithError`
+
+`KnellExitedWithError` fires before knell binds its ports. Startup fails fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, a webhook that is not https, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here. No metric can carry this, because the process publishes no `/metrics` and a crash-looping container is never scraped. The target rules report the silence 15 minutes later, without a cause. The log line has the cause on its `error` attribute.
+
+## `KnellNoticeLostForGood`
+
+`KnellNoticeLostForGood` covers what the counters cannot reach. It keys on the `retryable=false` field every notice-loss line carries, which includes the losses a stop causes. Queued records and pending recovered notices die with the process and move no counter. A send cancelled mid-flight is in no counter either. The rule also matches a recovered notice whose send failed, and a teardown that outlived its grace while still holding notices. It overlaps `KnellNotifyFailing` on purpose, because the log line names the beat and the counters do not.
+
+Keep `LOG_LEVEL` at its `info` default for `KnellNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` the notices abandoned mid-send are hidden. At `LOG_LEVEL=error` the shutdown losses are hidden too, and the rule covers only the one loss a counter already reports. `KnellExitedWithError` keys on `ERROR` and works at every level. Go renders the level in capitals, so the matchers read `level=ERROR`, never `level=error`.
