@@ -11,56 +11,42 @@ import (
 	"testing"
 )
 
-// TestEveryKindConstantIsPreMinted enforces notificationKinds' sync rule: a
-// Kind missing from that slice is invisible to the cold-start test, and a kind
-// whose counters are never pre-minted leaves KnellNotifyFailing silent through
-// its first failure or drop. The source is parsed because constants do not exist at
-// runtime: production files one by one (parser.ParseDir is deprecated),
-// _test.go files excluded, and a scan that finds nothing fails.
-func TestEveryKindConstantIsPreMinted(t *testing.T) {
+// TestEveryLabelConstantIsDeclared enforces each closed vocabulary's sync
+// rule: a constant missing from its list panics on its first record, since
+// measure refuses a value outside a label's declared list. The source is
+// parsed because constants do not exist at runtime: production files one by
+// one (parser.ParseDir is deprecated), _test.go files excluded, and a scan
+// that finds nothing fails.
+func TestEveryLabelConstantIsDeclared(t *testing.T) {
 	t.Parallel()
 
-	declared := declaredLabelConstants(t, parseProductionFiles(t), "Kind")
-
-	if len(declared) == 0 {
-		t.Fatal("found no Kind constants in the package source: the scan is broken, so it would pass for any missing kind")
-	}
-	for name, value := range declared {
-		if !slices.Contains(notificationKinds, Kind(value)) {
-			t.Errorf("Kind constant %s (%q) is not in notificationKinds: its sent/failed/dropped series are never pre-minted at zero, so an increase() alert misses the first event of that kind", name, value)
+	files := parseProductionFiles(t)
+	for _, vocabulary := range []struct {
+		typeName, list string
+		values         []string
+	}{
+		{"Kind", "notificationKinds", labelValues(notificationKinds)},
+		{"Refusal", "refusalReasons", labelValues(refusalReasons)},
+		{"AuthReason", "authReasons", labelValues(authReasons)},
+	} {
+		declared := declaredLabelConstants(t, files, vocabulary.typeName)
+		if len(declared) == 0 {
+			t.Fatalf("found no %s constants in the package source: the scan is broken, so it would pass for any missing value", vocabulary.typeName)
 		}
-	}
-	if len(notificationKinds) != len(declared) {
-		t.Errorf("notificationKinds has %d entries for %d declared Kind constants %v: the pre-minting loop and the advertised HELP kind list must cover exactly the declared set", len(notificationKinds), len(declared), declared)
-	}
-}
-
-// TestEveryRefusalConstantIsPreMinted enforces refusalReasons' sync rule, the
-// refusal half of the one above: a Refusal constant missing from that slice is
-// invisible to the cold-start test, whose guard fires only when the slice grows.
-// A reason never pre-minted has no earlier sample for increase() to diff
-// against, so its first refusal is invisible to a windowed query.
-func TestEveryRefusalConstantIsPreMinted(t *testing.T) {
-	t.Parallel()
-
-	declared := declaredLabelConstants(t, parseProductionFiles(t), "Refusal")
-
-	if len(declared) == 0 {
-		t.Fatal("found no Refusal constants in the package source: the scan is broken, so it would pass for any missing reason")
-	}
-	for name, value := range declared {
-		if !slices.Contains(refusalReasons, Refusal(value)) {
-			t.Errorf("Refusal constant %s (%q) is not in refusalReasons: its series is never pre-minted at zero, so an increase() query misses the first refusal of that reason", name, value)
+		for name, value := range declared {
+			if !slices.Contains(vocabulary.values, value) {
+				t.Errorf("%s constant %s (%q) is not in %s: recording it panics, because measure refuses a value outside the declared list", vocabulary.typeName, name, value, vocabulary.list)
+			}
 		}
-	}
-	if len(refusalReasons) != len(declared) {
-		t.Errorf("refusalReasons has %d entries for %d declared Refusal constants %v: the pre-minting loop and the advertised HELP reason list must cover exactly the declared set", len(refusalReasons), len(declared), declared)
+		if len(vocabulary.values) != len(declared) {
+			t.Errorf("%s has %d entries for %d declared %s constants %v: the declared list and the advertised HELP list must cover exactly the declared set", vocabulary.list, len(vocabulary.values), len(declared), vocabulary.typeName, declared)
+		}
 	}
 }
 
 // parseProductionFiles parses every non-test .go file of the package, which is
-// the scope of the pre-minting contract: a Kind declared only in a _test.go
-// fixture is not an advertised notification kind.
+// the scope of the declared lists: a Kind declared only in a _test.go fixture
+// is not an advertised notification kind.
 func parseProductionFiles(t *testing.T) []*ast.File {
 	t.Helper()
 	entries, err := os.ReadDir(".")
@@ -84,9 +70,9 @@ func parseProductionFiles(t *testing.T) []*ast.File {
 }
 
 // declaredLabelConstants maps every declared constant of the named label type
-// (Kind, Refusal) to its value. The type name is a parameter so the two
-// string-kinded label vocabularies share one scan: a second copy of it would be
-// the weaker of the two, and the shape it missed would be missed silently.
+// (Kind, Refusal, AuthReason) to its value. The type name is a parameter so
+// the string-kinded label vocabularies share one scan: a second copy of it
+// would be the weaker one, and the shape it missed would be missed silently.
 func declaredLabelConstants(t *testing.T, files []*ast.File, typeName string) map[string]string {
 	t.Helper()
 	declared := map[string]string{}
@@ -111,7 +97,7 @@ func collectLabelDecls(t *testing.T, declared map[string]string, decls []ast.Dec
 // label type, in either shape Go allows: an explicitly typed `Name Kind = "x"`,
 // or an untyped `Name = Kind("x")` conversion. Both mint a constant this
 // contract covers, so recognizing only the typed shape would let one declared
-// the other way pass unnoticed with its series never pre-minted.
+// the other way pass unnoticed, out of its declared list.
 func collectLabelSpecs(t *testing.T, declared map[string]string, specs []ast.Spec, typeName string) {
 	t.Helper()
 	for _, spec := range specs {
@@ -133,7 +119,7 @@ func collectLabelValues(t *testing.T, declared map[string]string, value *ast.Val
 	t.Helper()
 	for i, name := range value.Names {
 		if i >= len(value.Values) {
-			t.Errorf("%s constant %s has no explicit value, so this test cannot verify it is pre-minted", typeName, name.Name)
+			t.Errorf("%s constant %s has no explicit value, so this test cannot verify it is declared", typeName, name.Name)
 			continue
 		}
 		if unquoted, ok := labelLiteralValue(t, typeName, name.Name, value.Values[i]); ok {
@@ -148,7 +134,7 @@ func labelLiteralValue(t *testing.T, typeName, name string, expr ast.Expr) (stri
 	t.Helper()
 	lit, ok := expr.(*ast.BasicLit)
 	if !ok || lit.Kind != token.STRING {
-		t.Errorf("%s constant %s is not a string literal, so this test cannot verify it is pre-minted", typeName, name)
+		t.Errorf("%s constant %s is not a string literal, so this test cannot verify it is declared", typeName, name)
 		return "", false
 	}
 	unquoted, err := strconv.Unquote(lit.Value)
@@ -161,8 +147,8 @@ func labelLiteralValue(t *testing.T, typeName, name string, expr ast.Expr) (stri
 
 // collectLabelConversions decodes the other legal shape of a declaration: an
 // untyped const whose value is a Kind("...") / Refusal("...") conversion.
-// Without it such a constant is invisible to this contract, so its series are
-// never pre-minted and the test written to catch exactly that passes anyway.
+// Without it such a constant is invisible to this contract, so it can fall
+// out of its declared list while the test written to catch that passes.
 func collectLabelConversions(t *testing.T, declared map[string]string, value *ast.ValueSpec, typeName string) {
 	t.Helper()
 	for i, name := range value.Names {

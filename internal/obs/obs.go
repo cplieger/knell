@@ -42,8 +42,9 @@ const (
 	KindHistory   Kind = "history"
 )
 
-// notificationKinds drives cold-start pre-minting and the HELP kind list. Add
-// every new Kind constant here so those two views stay aligned.
+// notificationKinds is the declared list of kindLabel and the HELP kind list:
+// measure seeds every counter series at 0 for each kind and panics on a kind
+// outside it, so add every new Kind constant here.
 var notificationKinds = []Kind{KindMissing, KindRecovered, KindHistory}
 
 var notificationKindsText = joinLabelValues(notificationKinds)
@@ -62,8 +63,10 @@ const (
 	RefusalHostNotAllowed Refusal = "host_not_allowed"
 )
 
-// refusalReasons drives cold-start pre-minting and the HELP reason list. Add
-// every new Refusal constant here so those two views stay aligned.
+// refusalReasons is the declared list of reasonLabel on
+// pre_route_refusals_total and its HELP reason list: measure seeds each reason
+// at 0 and panics on a reason outside it, so add every new Refusal constant
+// here.
 var refusalReasons = []Refusal{RefusalNonCanonicalBeatPath, RefusalHostNotAllowed}
 
 var refusalReasonsText = joinLabelValues(refusalReasons)
@@ -83,43 +86,27 @@ const (
 	AuthThrottled AuthReason = "throttled"
 )
 
-// authReasons drives cold-start pre-minting and the HELP reason list.
+// authReasons is the declared list of reasonLabel on auth_failures_total and
+// its HELP reason list: measure seeds each reason at 0 and panics on a reason
+// outside it, so add every new AuthReason constant here.
 var authReasons = []AuthReason{AuthInvalidToken, AuthBeatNotAllowed, AuthThrottled}
 
 var authReasonsText = joinLabelValues(authReasons)
 
-// joinLabelValues renders a closed label vocabulary for a HELP string.
-// Generic over the string-kinded label types so both vocabularies are
-// advertised alike.
-func joinLabelValues[T ~string](values []T) string {
+// labelValues returns a closed label vocabulary as the strings measure
+// declares. Generic over the string-kinded label types so every vocabulary is
+// declared and advertised alike.
+func labelValues[T ~string](values []T) []string {
 	parts := make([]string, len(values))
 	for i, v := range values {
 		parts[i] = string(v)
 	}
-	return strings.Join(parts, ", ")
+	return parts
 }
 
-// mintNotificationKinds pre-mints every notification counter series at zero
-// for every kind, so an increase() alert sees the very first failure or drop.
-// Called from init() so the guarantee cannot be lost by a path that serves
-// /metrics without building a Watcher.
-func mintNotificationKinds() {
-	for _, kind := range notificationKinds {
-		notificationsSent.Add(0, string(kind))
-		notificationsFailed.Add(0, string(kind))
-		notificationsDropped.Add(0, string(kind))
-	}
-}
-
-// mintRefusalReasons pre-mints the pre-route refusal counter at zero for
-// every reason, for the same reason mintNotificationKinds exists.
-func mintRefusalReasons() {
-	for _, reason := range refusalReasons {
-		preRouteRefusals.Add(0, string(reason))
-	}
-	for _, reason := range authReasons {
-		authFailures.Add(0, string(reason))
-	}
+// joinLabelValues renders a closed label vocabulary for a HELP string.
+func joinLabelValues[T ~string](values []T) string {
+	return strings.Join(labelValues(values), ", ")
 }
 
 // registry serves every registered metric plus the Go and process metrics on
@@ -191,17 +178,19 @@ var notificationsSent = measure.NewLabeledCounter(
 	"Webhook notifications delivered, by kind ("+notificationKindsText+"); one per delivered message.",
 	measure.UnitCount,
 	[]string{kindLabel},
+	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
 // notificationsFailed counts delivery attempts that failed after retries and
 // still have a record to retry from (missing and history in practice).
-// failed{kind="recovered"} stays at its pre-minted zero: recovered is
+// failed{kind="recovered"} stays at its seeded zero: recovered is
 // fire-once, so a failed one is counted on notificationsDropped instead.
 var notificationsFailed = measure.NewLabeledCounter(
 	"notifications_failed_total",
 	"Webhook delivery attempts that failed after retries, by kind ("+notificationKindsText+"); one per failed message. kind=recovered never moves here: recovered is fire-once with nothing left to retry, so a failed recovered send is counted on notifications_dropped_total instead.",
 	measure.UnitCount,
 	[]string{kindLabel},
+	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
 // notificationsDropped counts notification messages that will never be
@@ -213,6 +202,7 @@ var notificationsDropped = measure.NewLabeledCounter(
 	"Notification messages that will never be delivered, by kind ("+notificationKindsText+"); a fire-once recovered notice whose send failed with nothing left to retry from; distinct from a delivery that failed and will retry.",
 	measure.UnitCount,
 	[]string{kindLabel},
+	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
 // preRouteRefusals counts requests knell refuses before the mux routes, by
@@ -223,6 +213,7 @@ var preRouteRefusals = measure.NewLabeledCounter(
 	"Requests refused before the mux routes, by reason ("+refusalReasonsText+"); a diagnostic for a missing beat, not an alert source.",
 	measure.UnitCount,
 	[]string{reasonLabel},
+	measure.WithValues(reasonLabel, labelValues(refusalReasons)...),
 )
 
 // authFailures counts pings refused for their credential, and pings without
@@ -232,6 +223,7 @@ var authFailures = measure.NewLabeledCounter(
 	"Pings refused for their credential, and pings without a covering credential answered 429 by the failure limit, by reason ("+authReasonsText+"); a refused credential never counts toward a beat.",
 	measure.UnitCount,
 	[]string{reasonLabel},
+	measure.WithValues(reasonLabel, labelValues(authReasons)...),
 )
 
 // beatsRecordedWhileThrottled counts valid pings recorded behind a 429.
@@ -298,8 +290,6 @@ func init() {
 		listenerAcceptErrors,
 		buildInfo,
 	)
-	mintNotificationKinds()
-	mintRefusalReasons()
 }
 
 // Handler serves the Prometheus exposition: every registered metric plus the

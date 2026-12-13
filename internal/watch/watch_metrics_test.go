@@ -774,7 +774,7 @@ func TestHistoryNoticeCountsOncePerMessageWhileOutagesCountEach(t *testing.T) {
 	// Baseline, not zero: the registry is package-global and survives every
 	// test in this binary, so `go test -count=N` re-enters this test with the
 	// previous invocation's total. The cold-start zero matrix is pinned once
-	// in internal/obs (TestMintNotificationKindsPremintsEveryCounterAndKind);
+	// in internal/obs (TestNotificationCountersSeedEveryKind);
 	// what is unique here is the +3 delta.
 	outagesBefore := beatCounterValue(t, "knell_beat_outages_total", id)
 
