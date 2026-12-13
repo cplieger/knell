@@ -392,7 +392,7 @@ func TestUntrustedForwardingWarnsOnce(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+gateTokenA)
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
-	if got := logs.CountExact("a ping came through a proxy knell does not trust; set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"); got != 1 {
+	if got := logs.CountExact("a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"); got != 1 {
 		t.Errorf("untrusted-proxy warnings = %d, want exactly 1", got)
 	}
 }
@@ -557,7 +557,7 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	logs := capture.Default(t)
 	_, _, h := newGateFixture(t)
-	const warning = "a ping came through a proxy knell does not trust; set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
+	const warning = "a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
 	forwarded := func(token string) {
 		req := httptest.NewRequest(http.MethodPost, "/beat/a", nil)
 		req.RemoteAddr = "192.0.2.9:40000"

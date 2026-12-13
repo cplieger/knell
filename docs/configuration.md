@@ -117,7 +117,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 - Set, a request with any other `Host` is refused with `403 host_not_allowed` on both ports. This is what blocks DNS rebinding from a browser inside your network.
 - It covers `/healthz`, `/readyz` and `/metrics` on port `9191` too, so list every name your probes and your Prometheus scraper use, such as the compose service name `knell`.
 - knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning that names each dropped entry by its position, never its text. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped answers only knell's own requests.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning that names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped answers only knell's own requests.
 - The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
 
 ## Trusted proxies
@@ -135,7 +135,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 ## Startup summary
 
-After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, the `beat_token_entries` count, `allowed_hosts` as `any` or `allowlist(N)`, where `N` counts the entries that are kept, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=any`, so check that field after you set it. While `ALLOWED_HOSTS` is unset, knell also logs a warning at startup.
+After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, the `beat_token_entries` count, `allowed_hosts` as `any` or `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=any`, so check that field after you set it. While `ALLOWED_HOSTS` is unset, knell also logs a warning at startup.
 
 ## What stops startup
 

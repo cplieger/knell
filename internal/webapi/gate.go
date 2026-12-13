@@ -118,7 +118,7 @@ func (g *gate) warnUntrustedProxy(res httpserver.ClientResolution, v verdict) {
 		return
 	}
 	g.untrustedProxy.Do(func() {
-		slog.Warn("a ping came through a proxy knell does not trust; set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit",
+		slog.Warn("a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit",
 			"peer", res.Peer.String())
 	})
 }

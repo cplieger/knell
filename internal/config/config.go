@@ -304,7 +304,7 @@ func OpsListenAddr() string {
 
 // errListenersShareASocket is the refusal for a LISTEN_ADDR and an
 // OPS_LISTEN_ADDR that would bind one socket, named without their values.
-var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would listen on one socket: they name the same port and their hosts can overlap. Give one of them another port; OPS_LISTEN_ADDR defaults to " + defaultOpsListenAddr + ". A host name may resolve to the other's address, so two hosts sharing a port must be IP literals")
+var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would listen on one socket: they name the same port and their hosts can overlap. Give one of them another port. OPS_LISTEN_ADDR defaults to " + defaultOpsListenAddr + ". A host name may resolve to the other's address, so two hosts sharing a port must be IP literals")
 
 // allowedHosts parses the ALLOWED_HOSTS exact-match Host allowlist. Unset
 // yields an inactive policy that accepts every Host. An active allowlist is
@@ -315,7 +315,7 @@ func allowedHosts(opts []httpserver.HostAllowlistOption) *httpserver.HostPolicy 
 	policy, invalid := httpserver.ParseHostList(strings.Split(os.Getenv("ALLOWED_HOSTS"), ","), opts...)
 	if len(invalid) > 0 {
 		// By position, never by text: a miswired entry can hold a credential.
-		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them; use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
+		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them. Use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
 			"ignored", entryPositions(invalid),
 			"ignored_count", len(invalid), "allowed", policy.Size())
 	}
@@ -401,7 +401,7 @@ func warnPlainVarIgnored(key, subject string, src envx.SecretSource, keySet bool
 	if src != envx.SecretSourceFile || !keySet {
 		return
 	}
-	slog.Warn("the _FILE companion supplied the credential while the plain variable is also set, even if empty; the file wins and the plain variable is ignored, so unset it to keep credentials out of the process environment",
+	slog.Warn("the _FILE companion supplied the credential while the plain variable is also set, even if empty. The file wins and the plain variable is ignored, so unset it to keep credentials out of the process environment",
 		"variable", key, "file_variable", key+"_FILE", "credential", subject)
 }
 

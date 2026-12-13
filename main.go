@@ -357,7 +357,7 @@ func logConfig(cfg *config.Config) {
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
 	// A wide posture is acceptable only while it says so at startup.
 	if !cfg.AllowedHosts.Active() {
-		slog.Warn("ALLOWED_HOSTS is unset, so knell answers every Host; set it to the names your jobs, probes and scraper use")
+		slog.Warn("ALLOWED_HOSTS is unset, so knell answers every Host. Set it to the names your jobs, probes and scraper use")
 	}
 }
 

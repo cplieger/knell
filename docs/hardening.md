@@ -58,7 +58,7 @@ A proxy that adds many headers can push a ping past knell's 8704-byte header lim
 
 A trusted network is not enough against a browser. A web page an operator opens can make their browser reach knell under a hostname an attacker controls. `ALLOWED_HOSTS` refuses every `Host` it does not list, which blocks that. List every name your senders, probes and Prometheus scraper use.
 
-Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means two names are set. `allowed_hosts=any` means every `Host` is accepted, which is also what a misspelled variable name looks like.
+Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means knell kept two names. A number below the names you listed means knell dropped an entry, and the `ALLOWED_HOSTS entries ignored` warning gives its position. `allowed_hosts=any` means every `Host` is accepted, which is also what a misspelled variable name looks like.
 
 ## Secrets
 

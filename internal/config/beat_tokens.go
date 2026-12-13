@@ -64,7 +64,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
 		return BeatTokens{}, read, fileSourcedValueError("BEAT_TOKENS", read.src, err)
 	}
 	if removedBeatTokenSet() {
-		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored; unset it to keep the old credential out of the process environment",
+		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored. Unset it to keep the old credential out of the process environment",
 			"variables", strings.Join(removedBeatTokenVars, ","))
 	}
 	return tokens, read, nil

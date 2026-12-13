@@ -414,7 +414,7 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 // at WARN, and a set allowlist draws no warning.
 func TestLogConfigWarnsWhileEveryHostIsServed(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS is unset, so knell answers every Host; set it to the names your jobs, probes and scraper use"
+	const warning = "ALLOWED_HOSTS is unset, so knell answers every Host. Set it to the names your jobs, probes and scraper use"
 	rec := capture.Default(t)
 	logConfig(&config.Config{})
 	if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {

@@ -1094,7 +1094,7 @@ func TestAllowedHostsGate(t *testing.T) {
 			if !rec.AttrContains("ALLOWED_HOSTS", "ignored", tt.wantDropped) {
 				t.Errorf("warning %v never names the dropped entry's %q: it is the only part of the value the operator can act on", rec.Records(), tt.wantDropped)
 			}
-			if rec.Contains("x/y") || rec.Contains(":9190,") {
+			if rec.Contains("x/y") || rec.AttrContains("", "", "x/y") || rec.AttrContains("", "", ":9190") {
 				t.Errorf("records %v quote a dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
 			}
 		})
@@ -1232,7 +1232,7 @@ func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 	if !rec.AttrContains("ALLOWED_HOSTS entries ignored", "ignored", "position 2") {
 		t.Errorf("records %v never name ALLOWED_HOSTS and the dropped entry's position 2, the part of the value the operator can act on", rec.Records())
 	}
-	if rec.Contains("x/y") {
+	if rec.Contains("x/y") || rec.AttrContains("", "", "x/y") {
 		t.Errorf("records %v quote the dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
 	}
 }
