@@ -87,7 +87,7 @@ func New(b Beater, deps *Deps) http.Handler {
 	return httpserver.Chain(mux,
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
-		// WithRecordRouteMetric is the only scrape view of a 404, 405 or 503
+		// WithRecordRouteMetric is the only scrape view of a 400, 404, 405 or 503
 		// ping; refused tokens also move knell_auth_failures_total.
 		httpserver.Logging(
 			httpserver.WithMaxLoggedPath(loggedPathCap),
@@ -104,27 +104,9 @@ func New(b Beater, deps *Deps) http.Handler {
 		httpserver.Recoverer(httpserver.WithRecoverResponder(Errors)),
 		deps.Hosts.Middleware(),
 		// Inside the Host policy, so a refused Host is refused as a Host (403)
-		// and not as an unknown beat.
-		canonicalBeatPath,
+		// and not as a non-canonical path.
+		httpserver.CanonicalPaths(Errors),
 	)
-}
-
-// canonicalBeatPath refuses a /beat request whose path net/http would rewrite
-// before route matching: ServeMux sanitizes repeated slashes and dot segments
-// before pattern selection, so /beat//, /beat/./api and //beat/api would
-// otherwise answer 307 -- a success status to the documented `curl -fsS`
-// sender.
-func canonicalBeatPath(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := r.URL.Path
-		clean, canonical := httpserver.CanonicalRequestPath(raw)
-		if !canonical && (inBeatNamespace(raw) || inBeatNamespace(clean)) {
-			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
-			writeUnknownBeat(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // inBeatNamespace reports whether p is the bare /beat prefix or a path under
@@ -142,8 +124,7 @@ func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeUnknownBeat refuses a ping that names no configured beat. It answers
-// every /beat path the route table matches and every non-canonical one
-// canonicalBeatPath refuses.
+// every /beat path the route table matches but the beat route.
 func writeUnknownBeat(w http.ResponseWriter, r *http.Request) {
 	Errors(w, r, http.StatusNotFound, "unknown_beat", "no beat at this URL")
 }

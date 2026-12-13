@@ -15,11 +15,14 @@ import (
 var codeSpecs = map[errcode.Code]httpwire.Spec{
 	"unauthorized":     {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true},
 	"beat_not_allowed": {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true},
-	"unknown_beat":     {Status: http.StatusNotFound, Remediation: "Check the beat id against BEATS, and remove any extra or repeated slash from the URL.", NoEffect: true},
+	"unknown_beat":     {Status: http.StatusNotFound, Remediation: "Check the beat id against BEATS, and remove any extra path segment from the URL.", NoEffect: true},
 	"shutting_down":    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
 }
 
-const hostNotAllowed errcode.Code = "host_not_allowed"
+const (
+	hostNotAllowed   errcode.Code = "host_not_allowed"
+	nonCanonicalPath errcode.Code = "non_canonical_path"
+)
 
 // catalog is every code both listeners answer, with its status and
 // remediation. Its codes are program data, so a refusal is a bug in this file
@@ -35,11 +38,17 @@ var catalog = func() *httpwire.Catalog {
 var respond = catalog.Responder()
 
 // Errors writes every refusal of both listeners through the catalog, which
-// sets each code's status and remediation. A refused Host is also counted by
+// sets each code's status and remediation. A refused Host, and a non-canonical
+// path in the /beat namespace before or after cleaning, are also counted by
 // reason.
 func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
-	if code == hostNotAllowed {
+	switch code {
+	case hostNotAllowed:
 		obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
+	case nonCanonicalPath:
+		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatNamespace(r.URL.Path) || inBeatNamespace(clean) {
+			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
+		}
 	}
 	respond(w, r, status, code, msg)
 }

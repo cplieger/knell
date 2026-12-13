@@ -274,16 +274,16 @@ func beatSeriesLines(exposition string) []string {
 // pre-route class shares the request counter's "unmatched" path label with
 // scanner traffic, and knell's reason counter is what separates them.
 const (
-	nonCanonicalRouteSeries  = `knell_http_requests_total{method="POST",path="` + unmatchedPathLabel + `",status="404"}`
+	nonCanonicalRouteSeries  = `knell_http_requests_total{method="POST",path="` + unmatchedPathLabel + `",status="400"}`
 	nonCanonicalReasonSeries = `knell_pre_route_refusals_total{reason="non_canonical_beat_path"}`
 )
 
-// TestNonCanonicalBeatPathsAnswerTheCodedNotFound pins the redirect class no
+// TestNonCanonicalBeatPathsAnswerNonCanonicalPath pins the redirect class no
 // route pattern can close: ServeMux cleans repeated slashes and dot segments
-// before matching, so without canonicalBeatPath each spelling answers 307,
-// which `curl -fsS` treats as success with nothing recorded. Each must be the
-// coded 404 with no Location and no beat, and stay countable by its reason.
-func TestNonCanonicalBeatPathsAnswerTheCodedNotFound(t *testing.T) {
+// before matching, so without httpserver.CanonicalPaths each spelling answers
+// 307, which `curl -fsS` treats as success with nothing recorded. Each must be
+// the coded 400 with no Location and no beat, and stay countable by its reason.
+func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 	// "//beat/api" enters the /beat namespace only after cleaning;
 	// "/beat/api/../ghost" leaves one id for another; the rest are the
 	// repeated-slash and dot-segment spellings a URL join produces.
@@ -302,15 +302,15 @@ func TestNonCanonicalBeatPathsAnswerTheCodedNotFound(t *testing.T) {
 
 			rec := beatRequest(t, h, http.MethodPost, target)
 
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("POST %s = %d, want 404: a 3xx is a SUCCESS status to `curl -fsS`, so a malformed sender URL would exit 0 having recorded nothing (body %s)",
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("POST %s = %d, want 400: a 3xx is a SUCCESS status to `curl -fsS`, so a malformed sender URL would exit 0 having recorded nothing (body %s)",
 					target, rec.Code, rec.Body.String())
 			}
 			if got := rec.Header().Get("Location"); got != "" {
 				t.Errorf("POST %s carries Location: %q, want no redirect", target, got)
 			}
-			if !strings.Contains(rec.Body.String(), "unknown_beat") {
-				t.Errorf("POST %s body = %s, want the unknown_beat coded envelope a sender can parse", target, rec.Body.String())
+			if !strings.Contains(rec.Body.String(), `"non_canonical_path"`) {
+				t.Errorf("POST %s body = %s, want the non_canonical_path coded envelope a sender can parse", target, rec.Body.String())
 			}
 			if len(b.seen) != 0 {
 				t.Errorf("POST %s recorded %v, want nothing: a non-canonical path names no beat", target, b.seen)
@@ -347,11 +347,10 @@ func TestNonCanonicalBeatPathsAnswerTheCodedNotFound(t *testing.T) {
 // TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins the one spelling
 // family where the decoded and escaped views of a path disagree about /beat
 // namespace membership: /beat%2Fapi decodes to /beat/api but matches no
-// pattern, since ServeMux matches escaped segments. canonicalBeatPath judges
-// the decoded view and passes it, so the refusal here is net/http's plain
-// 404 rather than the coded envelope (see writeUnknownBeat's doc) — this
-// test pins the properties that make that acceptable: a failure status, no
-// redirect, nothing recorded, and no per-beat series minted.
+// pattern, since ServeMux matches escaped segments. CanonicalPaths finds no
+// empty or dot segment in it and passes it, so the refusal here is net/http's
+// plain 404 rather than the coded envelope; this test pins the properties that
+// make that acceptable: a failure status, no redirect, nothing recorded.
 func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 	for _, target := range []string{"/beat%2Fapi", "/beat%2F"} {
 		t.Run(target, func(t *testing.T) {
@@ -373,16 +372,16 @@ func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 	}
 }
 
-// TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux pins the other edge
-// of canonicalBeatPath: it refuses the /beat spellings net/http would rewrite
-// and claims nothing else. Widened, it would answer unknown_beat for traffic
-// that names no beat and drown the pre-route reason counter, the only series
-// that separates a malformed sender URL from a port scan. Off the namespace the
-// rewrite stays net/http's, Location header included.
-func TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux(t *testing.T) {
+// TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat
+// pins the other edge of the reason counter: CanonicalPaths refuses every
+// non-canonical path, but only a /beat spelling moves non_canonical_beat_path.
+// Counted wider, scanner traffic would drown the only series that separates a
+// malformed sender URL from a port scan. Off the namespace no answer names a
+// beat, and none redirects.
+func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t *testing.T) {
 	// Non-canonical spellings of a real route and of no route at all. Neither
-	// the raw nor the cleaned form sits under /beat, which is what puts each
-	// one outside the guard.
+	// the raw nor the cleaned form sits under /beat, which is what keeps each
+	// one off the beat reason.
 	tests := []struct {
 		name string
 		path string
@@ -403,8 +402,8 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux(t *testing.T) {
 			// The path is assigned rather than passed as a target: "//healthz"
 			// is a protocol-relative URL, so httptest.NewRequest would read
 			// "healthz" as the host and leave the path empty. No credential is
-			// presented, because the bearer gate covers the beat route only —
-			// any refusal here could only be the path guard's.
+			// presented, because the bearer gate covers the beat route only, so
+			// any refusal here could only be CanonicalPaths'.
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
 			req.URL.Path = tt.path
 			rec := httptest.NewRecorder()
@@ -414,9 +413,11 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux(t *testing.T) {
 				t.Errorf("POST %s = %d %s, want no unknown_beat envelope: nothing here addresses a beat, so naming one sends an operator after a sender that does not exist",
 					tt.path, rec.Code, rec.Body.String())
 			}
-			if loc := rec.Header().Get("Location"); loc == "" {
-				t.Errorf("POST %s = %d with no Location, want net/http's own rewrite: the beat guard must not answer for a path outside /beat",
-					tt.path, rec.Code)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"non_canonical_path"`) {
+				t.Errorf("POST %s = %d %s, want 400 non_canonical_path", tt.path, rec.Code, rec.Body.String())
+			}
+			if loc := rec.Header().Get("Location"); loc != "" {
+				t.Errorf("POST %s answered Location %q, want no redirect", tt.path, loc)
 			}
 			after := scrapeExposition(t, h)
 			if got := mustSeriesValue(t, after, nonCanonicalReasonSeries); got != reasonBefore {
@@ -427,7 +428,7 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux(t *testing.T) {
 	}
 }
 
-// FuzzBeatPathNeverRedirectsOrRecordsNonCanonically pins canonicalBeatPath's
+// FuzzBeatPathNeverRedirectsOrRecordsNonCanonically pins CanonicalPaths'
 // class for arbitrary bytes, beyond the five spellings the table names.
 // ServeMux cleans slashes and dot segments before matching, so an unguarded
 // spelling answers 307, which `curl -fsS` treats as success with nothing
@@ -461,19 +462,18 @@ func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		// Outside the beat namespace net/http keeps its own behavior, redirects
-		// included (an empty path is cleaned to "/" with a 307): the guard
-		// deliberately does not reach there. The cleaned spelling comes from the
-		// same library function the guard itself judges with, so this exemption
-		// cannot drift from the guard's own namespace test.
+		// Outside the beat namespace no beat can record and no answer names
+		// one, so the invariants below do not apply there. The cleaned spelling
+		// comes from the library function Errors counts the reason with, so
+		// this exemption cannot drift from the counter's namespace test.
 		clean, _ := httpserver.CanonicalRequestPath(path)
 		if !inBeatNamespace(path) && !inBeatNamespace(clean) {
 			return
 		}
 		switch rec.Code {
-		case http.StatusOK, http.StatusNotFound, http.StatusMethodNotAllowed:
+		case http.StatusOK, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
 		default:
-			t.Fatalf("path %q = %d, want one of 200/404/405: every /beat spelling answers this file's coded envelope (body %s)",
+			t.Fatalf("path %q = %d, want one of 200/400/404/405: every /beat spelling answers a coded envelope (body %s)",
 				path, rec.Code, rec.Body.String())
 		}
 		if loc := rec.Header().Get("Location"); loc != "" {
@@ -1780,8 +1780,8 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		"allowed host case-insensitive": {host: "KNELL.example", path: "/beat/api", wantStatus: http.StatusOK, wantSeen: 1},
 		"foreign host refused on beat":  {host: "attacker.example", path: "/beat/api", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
-		// FIRST, so this is host_not_allowed, not canonicalBeatPath's 404. Pins
-		// that canonicalBeatPath stays INSIDE deps.Hosts.Middleware() in Chain.
+		// FIRST, so this is host_not_allowed, not CanonicalPaths' 400. Pins
+		// that CanonicalPaths stays INSIDE deps.Hosts.Middleware() in Chain.
 		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/beat/api//", wantStatus: http.StatusForbidden},
 		"foreign host refused on metrics":                   {host: "attacker.example", path: "/metrics", wantStatus: http.StatusForbidden},
 		"foreign host refused on healthz":                   {host: "attacker.example", path: "/healthz", wantStatus: http.StatusForbidden},
@@ -1892,7 +1892,7 @@ func scrapeAs(t *testing.T, h http.Handler, host string) string {
 }
 
 // TestHostRefusalKeepsTheStandardEnvelope pins where the Host allowlist sits in
-// the chain: inside the standard wrappers and outside canonicalBeatPath, so the
+// the chain: inside the standard wrappers and outside CanonicalPaths, so the
 // 403 keeps SecurityHeaders and Cache-Control: no-store and passes through
 // httpserver.Logging. Hoisted above Logging, a rebinding attempt would vanish
 // from the access log and the request counter while every other test passed.
