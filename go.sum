@@ -14,8 +14,8 @@ github.com/cplieger/go/health/v2 v2.1.0-dev.6 h1:4AaYQ+y26/2R/yW0x+GXpnjGnWkCpFt
 github.com/cplieger/go/health/v2 v2.1.0-dev.6/go.mod h1:X9I5HLjT+ENlg61hNPZWNDldiW3wXPG3anNmcBRNPPM=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.10 h1:kNViZmYtHv19l6a7BZsWFdp5OJwFhjEQnDTap17/wks=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.10/go.mod h1:u5OU6VgaHyrd1x5oxPoZLglqZ4HzGpg845Vz+Xbaxac=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26 h1:y1yy2AY/4uKrg2vGinGGUYBE0wmGbZxVaAmeVWKxWvQ=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.26/go.mod h1:dmws51Dqqo4KETD4J5DVglgyFe0EI+6n6J/gWVmN0gI=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.31 h1:2Pqz0Lg3x6l51vtDovibXr3Bat4wjH/Gh3pLaPSzUz0=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.31/go.mod h1:KNn/PLGlsQNRsobIaIn183R7Fmp+cz/bNDIM53W8DLY=
 github.com/cplieger/go/httpwire v1.0.0-dev.46 h1:iYWh9QVX5VGt9Jqq1W6k9qbg9P1OZ4yUuX2qsFUJ8XY=
 github.com/cplieger/go/httpwire v1.0.0-dev.46/go.mod h1:SQMSlJQEiPNeu5L920AMpeiLy81jV7/grq2n/RnHcPE=
 github.com/cplieger/go/jsonx v1.2.0-dev.7 h1:1eU+vTggXD03oVqU6LUuZs05UFg85sHqQDbvxi/Dh38=
