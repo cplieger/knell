@@ -19,7 +19,7 @@ import (
 
 // beatLabel names the watched beat on per-beat metrics; kindLabel names the
 // notification kind on the delivery counters; reasonLabel names the cause on
-// the pre-route refusal counter.
+// the pre-route refusal and auth failure counters.
 const (
 	beatLabel   = "beat"
 	kindLabel   = "kind"

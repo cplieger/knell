@@ -37,8 +37,7 @@ func TestNotificationCountersSeedEveryKind(t *testing.T) {
 
 // TestReasonCountersSeedEveryReason is the reason counters' half of the
 // cold-start contract: a reason first served on its first refusal gives
-// increase() no earlier sample, and every other test asserts deltas, so a
-// counter that loses its reason declaration fails only here.
+// increase() no earlier sample.
 func TestReasonCountersSeedEveryReason(t *testing.T) {
 	want := []string{
 		`knell_pre_route_refusals_total{reason="non_canonical_beat_path"} 0`,
