@@ -63,8 +63,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// validBeatToken is a token that satisfies every checkBeatToken rule, including
-// the minTokenLength floor. Tests that are not about the token itself use it so
+// validBeatToken is a token parseBeatTokens keeps, at or above the
+// minTokenLength floor. Tests that are not about the token itself use it so
 // the required credential is present and valid.
 const validBeatToken = "unit-test-beat-token"
 
@@ -97,7 +97,7 @@ func unsetEnv(t *testing.T, key string) {
 
 // authEchoServer starts a throwaway server that echoes the Authorization header
 // it received back in X-Echo, so a test can compare what the wire carried
-// against what checkBeatToken claims about it.
+// against whether parseBeatTokens keeps it.
 func authEchoServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -538,34 +538,33 @@ func TestLoadRefusesWithoutABeatToken(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesAShortBeatTokenWithoutLeakingIt pins the length floor as a
-// startup refusal: the token is the endpoint's only gate and the throttle only
-// slows a guessing run, so a guessable token is refused where the operator is
-// watching. The message names the minimum and nothing about the value, since
-// the startup log reaches a wider audience than the token's file.
-func TestLoadRefusesAShortBeatTokenWithoutLeakingIt(t *testing.T) {
+// TestLoadDropsAShortBeatTokenWithoutLeakingIt pins the length floor: the
+// token is the endpoint's only gate and the throttle only slows a guessing run,
+// so a guessable token is never kept. The warning names the bounds and the line
+// and nothing about the value, since the startup log reaches a wider audience
+// than the token's file.
+func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	setValidLoadEnv(t)
 	t.Setenv("BEAT_TOKENS", "api:"+"shorty")
 	unsetEnv(t, "BEAT_TOKENS_FILE")
+	rec := capture.Default(t)
 
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a 6-byte BEAT_TOKENS succeeded, want a startup refusal: the token is the only gate, so a guessable one is a bypassable one")
+	cfg, err := Load(maxNodeNameBytes)
+	if err != nil {
+		t.Fatalf("Load() with a 6-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", err)
 	}
-	if !strings.Contains(err.Error(), strconv.Itoa(minTokenLength)) {
-		t.Errorf("refusal = %q, want it to name the %d-byte minimum: it is the only actionable number", err, minTokenLength)
+	if hasToken(cfg, "shorty") {
+		t.Fatal("Load() kept a 6-byte token: the token is the only gate, so a guessable one is a bypassable one")
 	}
-	if strings.Contains(err.Error(), "shorty") {
-		t.Errorf("refusal leaks the token value: %q", err)
-	}
-	// Every number in the message must be the minimum: the token's own length is
-	// an attribute of a live credential, and this text ships to the log store.
-	// "1" is the line number, a position in the file and no attribute of the
-	// token.
-	for _, run := range digitRuns(err.Error()) {
-		if run != strconv.Itoa(minTokenLength) && run != "1" {
-			t.Errorf("refusal carries the number %q: %q; only the %d-byte minimum may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
-				run, err, minTokenLength)
+	assertBeatTokenLinesDropped(t, rec, "[1]", "shorty")
+	// Every number in a message must be a bound: the token's own length is an
+	// attribute of a live credential, and this text ships to the log store.
+	for _, msg := range rec.Messages() {
+		for _, run := range digitRuns(msg) {
+			if run != strconv.Itoa(minTokenLength) && run != strconv.Itoa(maxTokenLength) {
+				t.Errorf("a warning carries the number %q: %q; only the %d and %d-byte bounds may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
+					run, msg, minTokenLength, maxTokenLength)
+			}
 		}
 	}
 }
@@ -629,21 +628,20 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 		}
 	})
 
-	t.Run("one byte past the maximum refuses startup", func(t *testing.T) {
+	t.Run("one byte past the maximum is dropped and its line logged", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("BEAT_TOKENS", "api:"+atMax+"a")
 		unsetEnv(t, "BEAT_TOKENS_FILE")
+		rec := capture.Default(t)
 
-		_, err := Load(maxNodeNameBytes)
-		if err == nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = nil, want a startup refusal: the maximum is the token's share of the %d-byte header block knell reads, so anything past it eats the %d-byte reserve held for the request line, Host and the \"Bearer \" prefix", maxTokenLength+1, MaxRequestHeaderBytes, headerOverheadAllowance)
+		cfg, err := Load(maxNodeNameBytes)
+		if err != nil {
+			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", maxTokenLength+1, err)
 		}
-		if !strings.Contains(err.Error(), strconv.Itoa(maxTokenLength)) {
-			t.Errorf("refusal = %q, want it to name the %d-byte maximum: it is the number the operator has to act on", err, maxTokenLength)
+		if hasToken(cfg, atMax+"a") {
+			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block knell reads", maxTokenLength+1, MaxRequestHeaderBytes)
 		}
-		if strings.Contains(err.Error(), atMax) {
-			t.Error("refusal echoes the token value into the startup log")
-		}
+		assertBeatTokenLinesDropped(t, rec, "[1]", atMax)
 	})
 }
 
@@ -859,24 +857,7 @@ func TestLoadNeverAdvisesUnsettingThePlainVarWrongly(t *testing.T) {
 			},
 			wantErr: true,
 		},
-		// The remaining fatal path after the file read succeeds: a file-sourced
-		// token with an interior control byte while plain BEAT_TOKENS is also
-		// set. The file wins, so no advisory may tell the operator to delete the
-		// plain variable before startup fails on the file token. (An edge-padded
-		// file token is pinned by TestLoadRejectsAPaddedFileBorneBeatToken; a
-		// blank file errors earlier, inside envx.)
-		"two-line token file": {
-			setup: func(t *testing.T) {
-				tokenFile := filepath.Join(t.TempDir(), "beat-token")
-				if err := os.WriteFile(tokenFile, []byte("alpha\nbeta\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("BEAT_TOKENS", "api:"+"fallback-beat-token")
-				t.Setenv("BEAT_TOKENS_FILE", tokenFile)
-			},
-			wantErr: true,
-		},
-		// The webhook half of that post-VALIDATION pin. Moving warnPlainVarIgnored
+		// The post-VALIDATION pin. Moving warnPlainVarIgnored
 		// above loadWebhook's shape check reintroduces exactly this with every
 		// other test green: TestLoadRejectsPlainHTTPWebhookFromFile captures no
 		// log, so it cannot see the advisory.
@@ -1027,37 +1008,30 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 }
 
 // TestAllowedHostsGate pins the env-to-policy mapping of ALLOWED_HOSTS; webapi's
-// tests cover request time. Unset stays inactive, since an accidental deny-all
-// 403s every beat in a default deployment; blank entries do not engage the
-// gate; and an entry knell cannot use is dropped with one warning naming its
-// position while the other entries still apply.
+// tests cover request time. Every policy is active, unset included: an empty
+// list admits only what the options admit. Blank entries are skipped, and an
+// entry knell cannot use is dropped with one warning naming its position while
+// the other entries still apply.
 func TestAllowedHostsGate(t *testing.T) {
 	tests := map[string]struct {
 		raw         string
 		set         bool
-		wantActive  bool
 		wantSize    int
 		wantDropped string
 	}{
-		"unset accepts every host":        {wantActive: false},
-		"one hostname engages the gate":   {set: true, raw: "knell.internal", wantActive: true, wantSize: 1},
-		"blank entries are skipped":       {set: true, raw: "knell.internal, ,10.0.0.5", wantActive: true, wantSize: 2},
-		"present but blank never engages": {set: true, raw: "", wantActive: false},
-		"one unusable entry is dropped":   {set: true, raw: "knell.internal,http://x/y", wantActive: true, wantSize: 1, wantDropped: "position 2"},
-		// Still active: a list the operator set never falls back to accepting
-		// every Host because none of its entries could be used.
-		"all entries unusable lists no host": {set: true, raw: ":9190", wantActive: true, wantDropped: "position 1"},
+		"unset lists no host":             {},
+		"one hostname is listed":          {set: true, raw: "knell.internal", wantSize: 1},
+		"blank entries are skipped":       {set: true, raw: "knell.internal, ,10.0.0.5", wantSize: 2},
+		"present but blank lists none":    {set: true, raw: ""},
+		"one unusable entry is dropped":   {set: true, raw: "knell.internal,http://x/y", wantSize: 1, wantDropped: "position 2"},
+		"all entries unusable lists none": {set: true, raw: ":9190", wantDropped: "position 1"},
 		// Blank entries keep their positions, so the count matches the value
 		// the operator reads.
-		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantActive: true, wantSize: 1, wantDropped: "positions 3, 4"},
-		// A PADDED blank is the same compose accident as the empty one above
-		// (ALLOWED_HOSTS="${HOSTS} " with HOSTS undefined), and which of the two
-		// outcomes it lands on is decided inside httpserver, not here: if
-		// ParseHostList ever stopped trimming an entry, "   " would become a
-		// non-blank unusable entry and the gate would engage with no host
-		// listed instead of accepting every Host. Pinned so a httpserver bump
-		// has to fail here rather than in production.
-		"padded blank never engages": {set: true, raw: "   ", wantActive: false},
+		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantSize: 1, wantDropped: "positions 3, 4"},
+		// A PADDED blank is the compose accident ALLOWED_HOSTS="${HOSTS} " with
+		// HOSTS undefined: it must read as no entry, not as an unusable one
+		// that draws a warning.
+		"padded blank lists none": {set: true, raw: "   "},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1070,17 +1044,16 @@ func TestAllowedHostsGate(t *testing.T) {
 			}
 			rec := capture.Default(t)
 
-			// nil options: this table asserts the env-to-policy mapping only
-			// (active, size, the dropped-entry warning), none of which the
-			// serving-side options affect — webapi's tests cover the shipped
-			// envelope and the loopback exemption through
-			// webapi.HostPolicyOptions.
-			policy := allowedHosts(nil)
-			if policy.Active() != tt.wantActive {
-				t.Errorf("Active() = %v, want %v: an inactive policy accepts every Host and an active one rejects every Host it does not list, so this is the difference between the documented default and a deny-all", policy.Active(), tt.wantActive)
-			}
-			if policy.Size() != tt.wantSize {
-				t.Errorf("Size() = %d, want %d: an entry lost here is a hostname senders and browsers can no longer reach knell by", policy.Size(), tt.wantSize)
+			// nil options: this table asserts the env-to-policy mapping only;
+			// webapi's tests cover the serving-side options.
+			ping, ops := allowedHosts(nil)
+			for listener, policy := range map[string]*httpserver.HostPolicy{"ping": ping, "ops": ops} {
+				if !policy.Active() {
+					t.Errorf("%s policy is inactive: an inactive policy accepts every Host, which opens /metrics to DNS rebinding", listener)
+				}
+				if policy.Size() != tt.wantSize {
+					t.Errorf("%s Size() = %d, want %d: an entry lost here is a hostname senders and scrapers can no longer reach knell by", listener, policy.Size(), tt.wantSize)
+				}
 			}
 			if tt.wantDropped == "" {
 				if rec.Contains("ALLOWED_HOSTS") {
@@ -1101,14 +1074,44 @@ func TestAllowedHostsGate(t *testing.T) {
 	}
 }
 
+// TestAllowedHostsGivesTheOpsListenerNoPingOption pins that the ops policy is
+// built without Load's options: a remote peer sending an IP-address Host
+// passes the ping policy, which admits IP literals, and is refused by the ops
+// policy, which admits a scraper only by a listed name.
+func TestAllowedHostsGivesTheOpsListenerNoPingOption(t *testing.T) {
+	// Serial (no t.Parallel): t.Setenv.
+	setValidLoadEnv(t)
+	t.Setenv("ALLOWED_HOSTS", "knell.internal")
+	cfg, err := Load(maxNodeNameBytes, httpserver.WithIPLiteralHosts(true))
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	asHost := func(host string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/metrics", nil)
+		r.RemoteAddr = "192.0.2.7:5000"
+		return r
+	}
+	if !cfg.AllowedHosts.Allows(asHost("192.0.2.10:9190")) {
+		t.Error("the ping policy refuses an IP-address Host: Load did not forward its options")
+	}
+	if cfg.OpsAllowedHosts.Allows(asHost("192.0.2.10:9191")) {
+		t.Error("the ops policy admits an unlisted IP-address Host from a remote peer: it was built with the ping listener's options")
+	}
+	for name, policy := range map[string]*httpserver.HostPolicy{"ping": cfg.AllowedHosts, "ops": cfg.OpsAllowedHosts} {
+		if !policy.Allows(asHost("knell.internal")) {
+			t.Errorf("the %s policy refuses the listed knell.internal", name)
+		}
+	}
+}
+
 // TestLoadTrustedProxiesDegradesRestrictively pins the TRUSTED_PROXIES contract
 // through Load, so a Load that stops assigning the field fails too. Unset, blank
 // and all-entries-invalid each yield an EMPTY set, so httpserver.WithClientIP gets
 // no proxies and client_ip stays on the socket peer. A malformed entry is warned
 // about and DROPPED rather than failing startup, legal only because dropping one
 // NARROWS whose X-Forwarded-For is believed; a fallback that trusted everything
-// would make client_ip spoofable. TestAllowedHostsGate is the contrast: a
-// dropped entry there would refuse a wanted caller, so that list refuses startup.
+// would make client_ip spoofable. Each entry names one proxy's address: a
+// subnet is dropped.
 func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 	tests := map[string]struct {
 		raw         string
@@ -1119,11 +1122,12 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 		"unset honors no forwarded header":    {},
 		"blank honors no forwarded header":    {set: true},
 		"padded blank honors none":            {set: true, raw: "   "},
-		"a CIDR and a bare IP both parse":     {set: true, raw: "10.0.0.0/24,192.168.1.5", wantCount: 2},
-		"spaces around entries are tolerated": {set: true, raw: " 10.0.0.0/24 , 192.168.1.5 ", wantCount: 2},
-		"one malformed entry is dropped":      {set: true, raw: "10.0.0.0/24,not-an-ip", wantCount: 1, wantDropped: "position 2"},
+		"a /32 and a bare IP both parse":      {set: true, raw: "10.0.0.5/32,192.168.1.5", wantCount: 2},
+		"spaces around entries are tolerated": {set: true, raw: " 10.0.0.5 , 192.168.1.5 ", wantCount: 2},
+		"a subnet is dropped":                 {set: true, raw: "10.0.0.0/24,192.168.1.5", wantCount: 1, wantDropped: "position 1"},
+		"one malformed entry is dropped":      {set: true, raw: "10.0.0.5,not-an-ip", wantCount: 1, wantDropped: "position 2"},
 		"all malformed leaves the set empty":  {set: true, raw: "not-an-ip", wantDropped: "position 1"},
-		"a blank entry keeps its position":    {set: true, raw: "10.0.0.0/24,,not-an-ip,also-bad", wantCount: 1, wantDropped: "positions 3, 4"},
+		"a blank entry keeps its position":    {set: true, raw: "10.0.0.5,,not-an-ip,also-bad", wantCount: 1, wantDropped: "positions 3, 4"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1204,10 +1208,9 @@ func TestLoadThreadsTheHostPolicyOptionsThrough(t *testing.T) {
 // TestLoadDropsAnUnusableAllowedHostsEntry pins that Load starts past an
 // ALLOWED_HOSTS entry no Host can match, keeps the gate engaged on the other
 // entries, and logs the dropped one's position. TestAllowedHostsGate calls
-// allowedHosts directly, so only this test sees the policy Load hands both
-// listeners: losing it leaves cfg.AllowedHosts nil, an inactive policy accepts
-// every Host, and /metrics, which the bearer gate does not cover, is open to
-// DNS rebinding while the operator reads their allowlist in the compose file.
+// allowedHosts directly, so only this test sees the policies Load hands the
+// listeners: losing one leaves it nil, and a nil ping policy accepts every
+// Host.
 func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv and capture.Default.
 	setValidLoadEnv(t)
@@ -1223,11 +1226,13 @@ func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 		r.RemoteAddr = "192.0.2.7:54321"
 		return r
 	}
-	if !cfg.AllowedHosts.Allows(asHost("knell.internal")) {
-		t.Error("the listed knell.internal is refused beside a dropped entry: one broken entry must not cost the operator the names that parsed")
-	}
-	if cfg.AllowedHosts.Allows(asHost("attacker.example")) {
-		t.Error("an unlisted Host is admitted: the dropped entry switched the gate off, so the DNS-rebinding guard is gone while the operator believes it is armed")
+	for name, policy := range map[string]*httpserver.HostPolicy{"ping": cfg.AllowedHosts, "ops": cfg.OpsAllowedHosts} {
+		if !policy.Allows(asHost("knell.internal")) {
+			t.Errorf("the %s listener refuses the listed knell.internal beside a dropped entry: one broken entry must not cost the operator the names that parsed", name)
+		}
+		if policy.Allows(asHost("attacker.example")) {
+			t.Errorf("the %s listener admits an unlisted Host: the DNS-rebinding guard is gone while the operator believes it is armed", name)
+		}
 	}
 	if !rec.AttrContains("ALLOWED_HOSTS entries ignored", "ignored", "position 2") {
 		t.Errorf("records %v never name ALLOWED_HOSTS and the dropped entry's position 2, the part of the value the operator can act on", rec.Records())
@@ -1354,12 +1359,11 @@ func TestLoadTrimsPaddedPlainWebhook(t *testing.T) {
 	}
 }
 
-// TestLoadRejectsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
-// ASCII whitespace fails startup rather than being trimmed. webapi verifies
-// "Bearer "+token, so a leading run is interior to the header and arrives
-// intact: trimming " secret" to "secret" would arm the gate for a value no
-// sender presents, and every beat would go falsely missing one deadline later.
-func TestLoadRejectsAPaddedPlainBeatToken(t *testing.T) {
+// TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
+// whitespace is dropped rather than trimmed. webapi verifies "Bearer "+token,
+// so a leading run is interior to the header and arrives intact: trimming
+// " secret" to "secret" would arm the gate for a value no sender presents.
+func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 	tests := map[string]string{
 		"leading space":  " unit-test-beat-token",
 		"trailing space": "unit-test-beat-token ",
@@ -1371,33 +1375,30 @@ func TestLoadRejectsAPaddedPlainBeatToken(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("BEAT_TOKENS", "api:"+token)
 			unsetEnv(t, "BEAT_TOKENS_FILE")
+			rec := capture.Default(t)
 
-			_, err := Load(maxNodeNameBytes)
-			if err == nil {
-				t.Fatalf("Load() with BEAT_TOKENS=%q = nil, want error: rewriting the credential would arm the gate for a value the sender that uses the configured one cannot present", token)
+			cfg, err := Load(maxNodeNameBytes)
+			if err != nil {
+				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
-			if !strings.Contains(err.Error(), "BEAT_TOKENS") {
-				t.Errorf("error = %q, want BEAT_TOKENS named so the operator knows which variable to fix", err)
+			if cfg.BeatTokens.Set.Len() != 0 {
+				t.Errorf("Load() kept %s, want none: neither the padded token nor a trimmed copy may match", tokenSummary(cfg))
 			}
-			// The mirror of the file-borne case: the clause fires only on
-			// envx.SecretSourceFile, so a plain-variable refusal must not send the
-			// operator to a mount they never configured.
-			if strings.Contains(err.Error(), "came from BEAT_TOKENS_FILE") {
-				t.Errorf("error = %q blames BEAT_TOKENS_FILE for a value the plain variable supplied", err)
-			}
-			if strings.Contains(err.Error(), "unit-test-beat-token") {
-				t.Errorf("error = %q embeds the token value; the startup error is shipped to Loki, so it must describe the shape and never echo the credential", err)
+			assertBeatTokenLinesDropped(t, rec, "[1]", "unit-test-beat-token")
+			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceEnv)) {
+				t.Errorf("the drop warning does not name the plain channel: %v", rec.Records())
 			}
 		})
 	}
 }
 
-// TestLoadRejectsAPaddedFileBorneBeatToken pins the _FILE half of the padded
-// token refusal: envx returns a file's content as written apart from one
-// trailing line ending, so padded bytes reach checkBeatToken and both channels
-// refuse the same value. The trailing-newline cases prove that line ending does
-// not rescue a padded value: `printf '%s\n'` passes, `printf '%s \n'` does not.
-func TestLoadRejectsAPaddedFileBorneBeatToken(t *testing.T) {
+// TestLoadDropsAPaddedFileBorneBeatToken pins the _FILE half of the padded
+// token drop: envx returns a file's content as written apart from one trailing
+// line ending, so padded bytes reach NewTokenSet and both channels drop the
+// same value, never a trimmed copy. The trailing-newline cases prove that line
+// ending does not rescue a padded value: `printf '%s\n'` passes, `printf '%s
+// \n'` does not.
+func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 	tests := map[string]string{
 		"leading space":               " unit-test-beat-token",
 		"trailing space":              "unit-test-beat-token ",
@@ -1413,51 +1414,45 @@ func TestLoadRejectsAPaddedFileBorneBeatToken(t *testing.T) {
 			setValidLoadEnv(t)
 			unsetEnv(t, "BEAT_TOKENS")
 			t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+			rec := capture.Default(t)
 
-			_, err := Load(maxNodeNameBytes)
-			if err == nil {
-				t.Fatalf("Load() with a BEAT_TOKENS_FILE holding %q = nil, want error: the padding is part of the configured credential, so arming the gate with a trimmed copy 401s every sender that presents the file's token and turns every configured beat falsely missing one deadline later", content)
+			cfg, err := Load(maxNodeNameBytes)
+			if err != nil {
+				t.Fatalf("Load() with a BEAT_TOKENS_FILE holding %q = %v, want nil: a bad line is dropped, never a start refusal", content, err)
 			}
-			if !strings.Contains(err.Error(), "leading or trailing ASCII whitespace") {
-				t.Errorf("error = %q, want the padding refusal: any other failure would mean the file channel was rejected for the wrong reason, or rewritten before checkBeatToken saw it", err)
+			if cfg.BeatTokens.Set.Len() != 0 {
+				t.Errorf("Load() kept %s, want none: the padding is part of the configured credential, so a trimmed copy would answer a value the operator never set", tokenSummary(cfg))
 			}
-			if !strings.Contains(err.Error(), "BEAT_TOKENS") {
-				t.Errorf("error = %q, want BEAT_TOKENS named so the operator knows which secret to fix", err)
-			}
-			// The CHANNEL, not just the variable: a BEAT_TOKENS_FILE pointing at
-			// the wrong file crash-loops the observer, and a refusal naming only
-			// BEAT_TOKENS describes a variable the operator may never have set.
-			if !strings.Contains(err.Error(), "came from BEAT_TOKENS_FILE") {
-				t.Errorf("error = %q, want it to name the channel the refused value arrived through; the padding refusal itself never mentions the _FILE variable, so only fileSourcedValueError can supply it", err)
-			}
-			if strings.Contains(err.Error(), "unit-test-beat-token") {
-				t.Errorf("error = %q embeds the token value; the startup error is shipped to Loki, so it must describe the shape and never echo the credential", err)
+			assertBeatTokenLinesDropped(t, rec, "[1]", "unit-test-beat-token")
+			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceFile)) {
+				t.Errorf("the drop warning does not name the file channel: %v", rec.Records())
 			}
 		})
 	}
 }
 
-func TestLoadKeepsANonASCIISpaceBeatTokenArmed(t *testing.T) {
-	// The boundary of the refusal above: net/textproto strips only spaces and
-	// tabs, so an NBSP-only token arrives verbatim and authenticates, although
-	// strings.TrimSpace calls it blank. Refusing or trimming it would break a
-	// working configuration. Eight NBSPs make exactly 16 bytes, clearing the
-	// length floor.
+// TestLoadDropsANonASCIISpaceEdgedBeatToken pins NewTokenSet's edge rule,
+// which is strings.TrimSpace's: a token with a Unicode space such as NBSP at an
+// edge is dropped too, though net/textproto would carry it. Eight NBSPs make
+// exactly 16 bytes, clearing knell's own length floor.
+func TestLoadDropsANonASCIISpaceEdgedBeatToken(t *testing.T) {
 	const token = "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0"
-	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+token)
-	unsetEnv(t, "BEAT_TOKENS_FILE")
-
-	cfg, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() with an NBSP-only BEAT_TOKENS = %v, want accepted: textproto keeps a non-ASCII space, so the token is presentable and the gate must stay armed", err)
-	}
 	if len(token) != minTokenLength {
 		t.Fatalf("fixture is %d bytes, want exactly %d: the case only clears the length floor at that size", len(token), minTokenLength)
 	}
-	if !hasToken(cfg, token) {
-		t.Errorf("BeatToken = %q, want %q preserved verbatim: trimming it would leave webapi's gate with a credential no sender presents", tokenSummary(cfg), token)
+	setValidLoadEnv(t)
+	t.Setenv("BEAT_TOKENS", "api:"+token)
+	unsetEnv(t, "BEAT_TOKENS_FILE")
+	rec := capture.Default(t)
+
+	cfg, err := Load(maxNodeNameBytes)
+	if err != nil {
+		t.Fatalf("Load() with an NBSP-only BEAT_TOKENS = %v, want nil", err)
 	}
+	if hasToken(cfg, token) {
+		t.Errorf("Load() kept an NBSP-edged token, want it dropped: %s", tokenSummary(cfg))
+	}
+	assertBeatTokenLinesDropped(t, rec, "[1]", token)
 }
 
 // TestLoadKeepsABeatTokenWithInteriorASCIIWhitespaceArmed pins the SCOPE of the
@@ -1494,79 +1489,130 @@ func TestLoadKeepsABeatTokenWithInteriorASCIIWhitespaceArmed(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
-	// Each value survives an ASCII trim, yet HTTP forbids its byte in a field
-	// value or the operator cannot read the token as configured. Armed with it,
-	// knell reports healthy, records no ping, and one deadline later declares
-	// every beat missing. Each row names the diagnosis it must draw and clears
-	// the length floor, or the length refusal answers for the byte rule and
-	// deleting the field-value check leaves this table green.
-	tests := map[string]struct {
-		token   string
-		wantErr string
-	}{
-		"interior carriage": {token: "unit-test\rbeat-token", wantErr: "control character"},
-		"delete byte":       {token: "unit-test\x7fbeat-token", wantErr: "control character"},
-		// An interior VT is inside asciiWhitespace's cutset, but that cutset is an
-		// EDGE rule, so the byte rule is the only one that can refuse this value.
-		"vertical tab interior": {token: "unit-test\vbeat-token", wantErr: "control character"},
-		// EDGE position, for the bytes asciiWhitespace does NOT cover: DEL and the
-		// C0 controls other than HTAB/CR/LF/VT/FF survive the edge trim, so the
-		// field-value check is the only rule that can refuse them there, and a
-		// check that skipped either end would arm a token no sender can write.
-		"leading control byte": {token: "\x01unit-test-beat-token", wantErr: "control character"},
-		"trailing delete byte": {token: "unit-test-beat-token\x7f", wantErr: "control character"},
-		// The EDGE spelling of CR: a forbidden field-value byte that the padding
-		// cutset refuses first, so this row draws the whitespace diagnosis rather
-		// than the byte one. LF never reaches a token: it separates entries.
-		"trailing carriage return": {token: "unit-test-beat-token\r", wantErr: "leading or trailing ASCII whitespace"},
-		// HTTP carries these bytes, so the wire alone accepts them, but the operator
-		// cannot read them in the token they hold: a pasted zero-width space or bidi
-		// control makes the value the sender types differ from the configured one.
-		"zero-width space":    {token: "unit-test\u200bbeat-token", wantErr: "invisible character"},
-		"bidi override":       {token: "unit-test\u202ebeat-token", wantErr: "invisible character"},
-		"leading byte order":  {token: "\ufeffunit-test-beat-token", wantErr: "invisible character"},
-		"invalid UTF-8 byte":  {token: "unit-test\xffbeat-token", wantErr: "not valid UTF-8"},
-		"C1 control in UTF-8": {token: "unit-test\u0085beat-token", wantErr: "invisible character"},
+// TestLoadDropsABeatTokenNoSenderCanPresentAsRead pins that a token HTTP
+// forbids a byte of in a field value, or one the operator cannot read as
+// configured, is dropped at its line, never kept: armed with it, every ping on
+// that line would 401 and its beats go missing. Every fixture clears the length
+// floor, so the byte rule is what drops it.
+func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
+	tests := map[string]string{
+		"interior carriage":        "unit-test\rbeat-token",
+		"delete byte":              "unit-test\x7fbeat-token",
+		"vertical tab interior":    "unit-test\vbeat-token",
+		"leading control byte":     "\x01unit-test-beat-token",
+		"trailing delete byte":     "unit-test-beat-token\x7f",
+		"trailing carriage return": "unit-test-beat-token\r",
+		"a control byte in spaces": "\u00a0\x01\u00a0unit-test-beat",
+		// HTTP carries these bytes, but the operator cannot read them in the
+		// token they hold.
+		"zero-width space":    "unit-test\u200bbeat-token",
+		"bidi override":       "unit-test\u202ebeat-token",
+		"leading byte order":  "\ufeffunit-test-beat-token",
+		"invalid UTF-8 byte":  "unit-test\xffbeat-token",
+		"C1 control in UTF-8": "unit-test\u0085beat-token",
 	}
-	for name, tt := range tests {
+	for name, token := range tests {
 		t.Run(name, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv("BEAT_TOKENS", "api:"+tt.token)
+			t.Setenv("BEAT_TOKENS", "api:"+token)
 			unsetEnv(t, "BEAT_TOKENS_FILE")
+			rec := capture.Default(t)
 
-			_, err := Load(maxNodeNameBytes)
-			if err == nil {
-				t.Fatalf("Load() with BEAT_TOKENS=%q = nil, want the %q refusal: the gate would arm for a token no sender can present as the operator reads it, so every ping 401s against an endpoint that reports itself gated", tt.token, tt.wantErr)
+			cfg, err := Load(maxNodeNameBytes)
+			if err != nil {
+				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("error = %q, want the %q diagnosis: every fixture here also clears the length floor, so any other refusal means the rule that owns this byte no longer runs", err, tt.wantErr)
+			if hasToken(cfg, token) {
+				t.Errorf("Load() kept %q, a token no sender can present as the operator reads it", token)
 			}
-			if !strings.Contains(err.Error(), "BEAT_TOKENS") {
-				t.Errorf("error = %q, want BEAT_TOKENS named so the operator knows which variable to fix", err)
-			}
-			if strings.Contains(err.Error(), tt.token) {
-				t.Errorf("error = %q embeds the token value; the startup error is shipped to Loki, so it must describe the shape and never echo the credential", err)
-			}
+			assertBeatTokenLinesDropped(t, rec, "[1]", token)
 		})
 	}
 }
 
-// TestCheckBeatTokenAgreesWithTheTransportForEveryASCIIByte sweeps every ASCII
+// TestLoadStartsPastDroppedBeatTokenLines pins the credential-list rule: a bad
+// line is dropped and its line number logged once, never a byte of it, knell
+// starts on the rest, a beat left with no token is named, and a value whose
+// every line is dropped says that knell refuses every ping.
+func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
+	t.Run("some lines dropped", func(t *testing.T) {
+		setValidLoadEnv(t)
+		t.Setenv("BEATS", "api:20m,backup:20m")
+		t.Setenv("BEAT_TOKENS", "api:"+validBeatToken+"\n\nbackup:shorty\nno-colon-line")
+		unsetEnv(t, "BEAT_TOKENS_FILE")
+		rec := capture.Default(t)
+
+		cfg, err := Load(maxNodeNameBytes)
+		if err != nil {
+			t.Fatalf("Load() = %v, want nil: a bad line is dropped, never a start refusal", err)
+		}
+		if !hasToken(cfg, validBeatToken) {
+			t.Error("the valid line was not kept")
+		}
+		assertBeatTokenLinesDropped(t, rec, "[3 4]", "shorty", "no-colon-line", validBeatToken)
+		if !rec.HasAttr("gives these beats no usable token", "beats", "backup") {
+			t.Errorf("no warning names the uncovered beat backup: %v", rec.Records())
+		}
+		if rec.Contains("kept no token") {
+			t.Error("the kept-no-token warning fired while a token was kept")
+		}
+	})
+	t.Run("every line dropped", func(t *testing.T) {
+		setValidLoadEnv(t)
+		t.Setenv("BEAT_TOKENS", "api:shorty\nnope")
+		unsetEnv(t, "BEAT_TOKENS_FILE")
+		rec := capture.Default(t)
+
+		cfg, err := Load(maxNodeNameBytes)
+		if err != nil {
+			t.Fatalf("Load() = %v, want nil", err)
+		}
+		if cfg.BeatTokens.Set.Len() != 0 {
+			t.Errorf("kept %s, want none", tokenSummary(cfg))
+		}
+		assertBeatTokenLinesDropped(t, rec, "[1 2]", "shorty", "nope")
+		if rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping") != 1 {
+			t.Errorf("want one warning that knell refuses every ping: %v", rec.Records())
+		}
+	})
+}
+
+// assertBeatTokenLinesDropped asserts one BEAT_TOKENS lines-dropped warning
+// naming the setting and lines, rendered as slog renders []int, and that no
+// record holds any of secrets.
+func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, secrets ...string) {
+	t.Helper()
+	if n := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS lines dropped"); n != 1 {
+		t.Errorf("BEAT_TOKENS lines dropped warnings = %d, want 1: %v", n, rec.Records())
+	}
+	if !rec.HasAttr("BEAT_TOKENS lines dropped", "lines", lines) || !rec.HasAttr("BEAT_TOKENS lines dropped", "setting", "BEAT_TOKENS") {
+		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s: %v", lines, rec.Records())
+	}
+	for _, secret := range secrets {
+		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
+			t.Errorf("a record holds %q from BEAT_TOKENS: %v", secret, rec.Records())
+		}
+	}
+}
+
+// TestKeptBeatTokenAgreesWithTheTransportForEveryASCIIByte sweeps every ASCII
 // byte in the interior of a token against the transport, the only oracle for
-// it. Both directions of a divergence are silent: a byte wrongly ACCEPTED arms
-// a gate no sender can present (every ping 401s and every beat goes falsely
-// missing one deadline later), and a byte wrongly REFUSED fails startup on a
-// working configuration. A byte from 0x80 up is refused by design whatever the
+// it. Both directions of a divergence are silent: a byte wrongly KEPT arms a
+// gate no sender can present (every ping 401s and every beat goes falsely
+// missing one deadline later), and a byte wrongly DROPPED refuses a working
+// sender. LF is skipped: it ends the line. A byte from 0x80 up is refused by design whatever the
 // wire carries: alone it is invalid UTF-8.
-func TestCheckBeatTokenAgreesWithTheTransportForEveryASCIIByte(t *testing.T) {
+func TestKeptBeatTokenAgreesWithTheTransportForEveryASCIIByte(t *testing.T) {
 	srv := authEchoServer(t)
 	for b := range 0x80 {
+		if b == '\n' {
+			continue
+		}
 		token := "unit-test" + string([]byte{byte(b)}) + "beat-token"
 		echoed, doErr := echoAuthHeader(t, srv, token)
 		carried := doErr == nil && echoed == "Bearer "+token
-		if accepted := checkBeatToken(token, 1) == nil; accepted != carried {
-			t.Errorf("interior byte 0x%02x: checkBeatToken accepts = %v, but the transport carried it verbatim = %v (err=%v echo=%q); the two must agree or startup either arms an unpresentable token or refuses a working one", b, accepted, carried, doErr, echoed)
+		if kept := mustBeatTokens(t, "api:"+token).Set.Len() == 1; kept != carried {
+			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the transport carried it verbatim = %v (err=%v echo=%q); the two must agree or knell either arms an unpresentable token or drops a working one", b, kept, carried, doErr, echoed)
 		}
 	}
 }
@@ -1979,11 +2025,11 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	// Two entries, so allowed_hosts pins the SIZE rather than merely "active":
 	// an allowlist state rendered from the wrong side of the policy (a hardcoded
 	// 1, or Active() read as the count) still reads plausible in a log line.
-	policy, invalid := httpserver.ParseHostList([]string{"knell.internal", "10.0.0.5"})
-	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList rejected the entries at indexes %v; the fixture must be a valid allowlist", invalid)
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"knell.internal", "10.0.0.5"})
+	if len(refused.Setting) > 0 {
+		t.Fatalf("ParseHostSetting refused the entries at indexes %v; the fixture must be a valid allowlist", refused.Setting)
 	}
-	proxies, invalidCIDRs := httpserver.ParseCIDRs([]string{"10.0.0.0/24", "192.168.1.5"})
+	proxies, invalidCIDRs := httpserver.ParseCIDRs([]string{"10.0.0.5", "192.168.1.5"})
 	if len(invalidCIDRs) > 0 {
 		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalidCIDRs)
 	}
@@ -2049,21 +2095,22 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	}
 }
 
-// TestConfigLogValueReportsTheHostAllowlistState pins the two inactive
-// allowed_hosts states. A nil policy covers a zero Config built without Load;
-// a blank policy is the runtime shape of a present-but-blank ALLOWED_HOSTS.
-// Both must render as "any" rather than panic or claim the gate is active.
+// TestConfigLogValueReportsTheHostAllowlistState pins the two empty
+// allowed_hosts states. A nil policy covers a zero Config built without Load; a
+// blank policy is the runtime shape of an unset or blank ALLOWED_HOSTS. Both
+// must render as allowlist(0) rather than panic, since an empty list is the
+// state the startup line has to show.
 func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 	t.Parallel()
 
-	blank, invalid := httpserver.ParseHostList([]string{""})
-	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList rejected blank input at indexes %v", invalid)
+	blank, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{""})
+	if len(refused.Setting) > 0 {
+		t.Fatalf("ParseHostSetting refused blank input at indexes %v", refused.Setting)
 	}
 
 	for name, policy := range map[string]*httpserver.HostPolicy{
-		"unset leaves every Host accepted":   nil,
-		"blank value never engages the gate": blank,
+		"a zero Config": nil,
+		"a blank value": blank,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2075,8 +2122,8 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 					got = attr.Value.String()
 				}
 			}
-			if got != "any" {
-				t.Errorf("allowed_hosts = %q, want %q: an inactive policy accepts every Host", got, "any")
+			if got != "allowlist(0)" {
+				t.Errorf("allowed_hosts = %q, want allowlist(0)", got)
 			}
 		})
 	}
@@ -2239,27 +2286,6 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesAHeaderIllegalTokenBeforeTheLengthFloor pins the ORDER of
-// checkBeatToken's header-legality and minimum-length refusals. A plain
-// BEAT_TOKENS of Unicode spaces around a control byte passes the ASCII-edge
-// refusal and is BOTH header-illegal and under the 16-byte floor, so it is the
-// one fixture whose diagnosis reveals which check ran first: the operator has
-// to be told the token carries a byte HTTP forbids, not that it is too short,
-// because lengthening it would not make it presentable.
-func TestLoadRefusesAHeaderIllegalTokenBeforeTheLengthFloor(t *testing.T) {
-	// Serial (t.Setenv forbids t.Parallel).
-	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"\u00a0\x01\u00a0")
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a BEAT_TOKENS carrying an interior control byte = nil, want error: no sender can present a control byte in a header value")
-	}
-	if !strings.Contains(err.Error(), "control character") {
-		t.Errorf("error = %q, want the control-character refusal", err)
-	}
-}
-
 // TestLoadWarnsOnlyWhenLogLevelIsUnparseable pins the only signal that a
 // mistyped LOG_LEVEL was ignored: slogx.ParseLevel reports !ok only for a
 // non-empty unparseable value, and this WARN separates "asked for debug, got
@@ -2339,7 +2365,7 @@ func tokenLine(cfg Config, token string) string {
 // error.
 func mustBeatTokens(t *testing.T, raw string) BeatTokens {
 	t.Helper()
-	tokens, err := parseBeatTokens(raw, []Beat{{ID: "api", Deadline: time.Hour}})
+	tokens, _, err := parseBeatTokens(raw, []Beat{{ID: "api", Deadline: time.Hour}})
 	if err != nil {
 		t.Fatalf("parseBeatTokens: %v", err)
 	}

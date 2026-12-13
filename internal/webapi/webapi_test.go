@@ -61,9 +61,9 @@ func (f *fakeBeater) ids() []string {
 func depsFor(token string, beats ...string) *Deps {
 	d := &Deps{Covers: [][]string{beats}, Beats: beats, Limiter: mustLimiter(time.Hour)}
 	if token != "" {
-		set, err := httpserver.NewTokenSet([]string{token})
-		if err != nil {
-			panic(err)
+		set, refused := httpserver.NewTokenSet([]string{token})
+		if len(refused.Positions) > 0 {
+			panic("NewTokenSet dropped the fixture token; it must be usable")
 		}
 		d.Tokens = set
 	}
@@ -129,14 +129,24 @@ func newBeatRequest(method, target string, body io.Reader) *http.Request {
 }
 
 // testOps stands in for the operations listener httpserver.ListenOps serves
-// in production: GET /healthz and /metrics behind the Host policy. The
-// listener's own behaviour is httpserver's to test; main_test.go wires the
-// real one.
+// in production: GET /healthz and /metrics behind the ops Host policy, which
+// ListenOps admits a LoopbackRequest beside and refuses through Errors. A nil
+// hosts checks no Host. The listener's own behaviour is httpserver's to test;
+// main_test.go wires the real one.
 func testOps(healthz http.Handler, hosts *httpserver.HostPolicy) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", healthz)
 	mux.Handle("GET /metrics", MetricsHandler())
-	return hosts.Middleware()(mux)
+	if hosts == nil {
+		return mux
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hosts.Allows(r) || httpserver.LoopbackRequest(r) {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		Errors(w, r, http.StatusForbidden, hostNotAllowed, "host not allowed")
+	})
 }
 
 // staticHealthz stands in for health.Handler with a fixed verdict.
@@ -1664,15 +1674,14 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 	// resolves slog.Default() when the chain is built.
 	logs := capture.Default(t)
 
-	trusted, invalid := httpserver.ParseCIDRs([]string{"192.0.2.0/24"})
+	trusted, invalid := httpserver.ParseCIDRs([]string{"192.0.2.1"})
 	if len(invalid) > 0 {
 		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalid)
 	}
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := New(b, withProxies(depsFor(testBeatToken, b.ids()...), trusted))
 
-	// httptest.NewRequest's RemoteAddr is 192.0.2.1:1234, inside the set above,
-	// so the forwarded header is a trusted proxy's own report of the sender.
+	// httptest.NewRequest's RemoteAddr is 192.0.2.1:1234, the proxy above, so the forwarded header is a trusted proxy's own report of the sender.
 	req := newBeatRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
 	req.Header.Set("X-Forwarded-For", "203.0.113.7")
 	proxied := httptest.NewRecorder()
@@ -1720,13 +1729,25 @@ const (
 
 // hostPolicy builds the allowlist by calling the SHIPPED builder
 // (HostPolicyOptions), so this file exercises the policy shape knell
-// actually serves (loopback exempt, the ALLOWED_HOSTS-naming 403) rather than a
-// hand-copied twin that cannot fail when production's option set changes.
+// actually serves (loopback exempt, IP literals admitted, the
+// ALLOWED_HOSTS-naming 403) rather than a hand-copied twin that cannot fail
+// when production's option set changes.
 func hostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
 	t.Helper()
-	policy, invalid := httpserver.ParseHostList(strings.Split(entries, ","), HostPolicyOptions()...)
-	if len(invalid) > 0 {
-		t.Fatalf("ParseHostList(%q) rejected the entries at indexes %v; the fixture must be usable", entries, invalid)
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(entries), HostPolicyOptions()...)
+	if len(refused.Setting) > 0 {
+		t.Fatalf("ParseHostSetting(%q) refused the entries at indexes %v; the fixture must be usable", entries, refused.Setting)
+	}
+	return policy
+}
+
+// opsHostPolicy builds the ops listener's policy as config.Load does: the same
+// entries with no option.
+func opsHostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
+	t.Helper()
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(entries))
+	if len(refused.Setting) > 0 {
+		t.Fatalf("ParseHostSetting(%q) refused the entries at indexes %v; the fixture must be usable", entries, refused.Setting)
 	}
 	return policy
 }
@@ -1743,7 +1764,7 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	hosts := hostPolicy(t, "knell.example")
 	h := surface(New(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
-		testOps(staticHealthz(http.StatusOK), hosts))
+		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
 	tests := map[string]struct {
 		host       string
@@ -1785,9 +1806,16 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		// A host-name OPS_LISTEN_ADDR makes the probe send that name as Host, and
 		// only an IP-literal Host is exempt, so the name must be listed.
 		"host-name probe refused when unlisted": {host: "knell.lan:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "192.0.2.10:54321", localAddr: "192.0.2.10:9191", wantStatus: http.StatusForbidden},
-		"forged loopback host refused":          {host: "127.0.0.1:9190", path: "/beat/api", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
-		"malformed host cannot match":           {host: "knell.example:notaport", path: "/beat/api", wantStatus: http.StatusForbidden},
-		"bracketed hostname is refused":         {host: "[knell.example]", path: "/beat/api", wantStatus: http.StatusForbidden},
+		// The ops port admits a remote scraper only by a listed name, so a
+		// loopback or other IP-literal Host from a remote peer is refused there.
+		"forged loopback host refused on healthz": {host: "127.0.0.1:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
+		"unlisted address refused on metrics":     {host: "192.0.2.10:9191", path: "/metrics", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
+		// The ping port admits an IP-literal Host (WithIPLiteralHosts), so a job
+		// that pings by address needs no entry; a name stays under the list.
+		"address host records a beat":   {host: "192.0.2.10:9190", path: "/beat/api", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusOK, wantSeen: 1},
+		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/beat/api", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusOK, wantSeen: 1},
+		"malformed host cannot match":   {host: "knell.example:notaport", path: "/beat/api", wantStatus: http.StatusForbidden},
+		"bracketed hostname is refused": {host: "[knell.example]", path: "/beat/api", wantStatus: http.StatusForbidden},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1824,6 +1852,30 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	}
 }
 
+// TestUnsetAllowedHostsAnswersOnlyAddressHosts pins the ping port with
+// ALLOWED_HOSTS unset: a remote job pinging by IP address is recorded, and one
+// pinging by name gets 403 host_not_allowed until the name is listed.
+func TestUnsetAllowedHostsAnswersOnlyAddressHosts(t *testing.T) {
+	b := &fakeBeater{known: map[string]bool{"api": true}}
+	h := New(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
+	for host, want := range map[string]int{"192.0.2.10:9190": http.StatusOK, "[2001:db8::1]:9190": http.StatusOK, "knell:9190": http.StatusForbidden} {
+		req := newBeatRequest(http.MethodPost, "/beat/api", nil)
+		req.Host = host
+		req.RemoteAddr = "203.0.113.7:44444"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("ping as %q = %d, want %d (body %s)", host, rec.Code, want, rec.Body.String())
+		}
+		if want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "host_not_allowed") {
+			t.Errorf("ping as %q body = %s, want host_not_allowed", host, rec.Body.String())
+		}
+	}
+	if len(b.seen) != 2 {
+		t.Errorf("recorded beats = %d, want 2, one per address Host", len(b.seen))
+	}
+}
+
 // scrapeAs is scrapeExposition with an explicit Host, so a handler under an
 // ACTIVE allowlist can still be scraped by the test: scrapeExposition sends
 // httptest's default Host, which the allowlist refuses.
@@ -1848,7 +1900,7 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	hosts := hostPolicy(t, "knell.example")
 	h := surface(New(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
-		testOps(staticHealthz(http.StatusOK), hosts))
+		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
 	// The refusal happens before the mux routes, so the path label is the
 	// "unmatched" marker rather than a /beat template — which is why the cause

@@ -153,7 +153,7 @@ func run(args []string) error {
 		Errors:     webapi.Errors,
 		Setting:    "OPS_LISTEN_ADDR",
 		Addr:       cfg.OpsListenAddr,
-		HostPolicy: opsHostPolicy(cfg.AllowedHosts),
+		HostPolicy: func() *httpserver.HostPolicy { return cfg.OpsAllowedHosts },
 	})
 	if err != nil {
 		_ = ln.Close()
@@ -355,21 +355,9 @@ func logConfig(cfg *config.Config) {
 		slog.Info("watching beat", "beat", b.ID, "deadline", b.Deadline.String())
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
-	// A wide posture is acceptable only while it says so at startup.
-	if !cfg.AllowedHosts.Active() {
-		slog.Warn("ALLOWED_HOSTS is unset, so knell answers every Host. Set it to the names your jobs, probes and scraper use")
+	if cfg.AllowedHosts.Size() == 0 {
+		slog.Warn("ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address and the ops port only knell's own. Set it to the names your jobs, probes and scraper use")
 	}
-}
-
-// opsHostPolicy is the operations listener's OpsConfig.HostPolicy: hosts, the
-// policy the ping listener applies, once ALLOWED_HOSTS has engaged it. Unset
-// returns nil, so the listener keeps answering every Host as the ping listener
-// does: OpsConfig.HostPolicy checks even an inactive policy it returns.
-func opsHostPolicy(hosts *httpserver.HostPolicy) func() *httpserver.HostPolicy {
-	if !hosts.Active() {
-		return nil
-	}
-	return func() *httpserver.HostPolicy { return hosts }
 }
 
 // trustWindow is how long a sender stays exempt from the global failure

@@ -41,8 +41,8 @@ type Beater interface {
 
 // Deps carries what the composition root supplies to the ping listener.
 type Deps struct {
-	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS). An inactive
-	// policy accepts every Host; an active one is what breaks DNS rebinding.
+	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS), what breaks DNS
+	// rebinding. A nil policy accepts every Host.
 	Hosts *httpserver.HostPolicy
 	// Tokens are the configured beat tokens, and Covers[i] the beat ids token
 	// i may ping. The zero TokenSet matches nothing, so every ping is refused.
@@ -54,7 +54,7 @@ type Deps struct {
 	// Limiter bounds failed tokens per client and across clients
 	// (NewLimiter). Required.
 	Limiter *httpserver.FailureLimiter
-	// TrustedProxies is the reverse-proxy CIDR set client_ip is resolved
+	// TrustedProxies holds the reverse-proxy addresses client_ip is resolved
 	// against. Empty honors no X-Forwarded-For, the spoof-proof default.
 	TrustedProxies []netip.Prefix
 }
@@ -180,11 +180,14 @@ func MetricsHandler() http.Handler {
 	)
 }
 
-// HostPolicyOptions is the ALLOWED_HOSTS policy shape knell ships: exempt for
-// knell's own probe (httpserver.WithLoopbackExempt), refusing through Errors.
+// HostPolicyOptions is the ping listener's ALLOWED_HOSTS policy shape: exempt
+// for knell's own probe (httpserver.WithLoopbackExempt), admitting a Host that
+// is an IP address so a job that pings by address needs no entry, and refusing
+// through Errors.
 func HostPolicyOptions() []httpserver.HostAllowlistOption {
 	return []httpserver.HostAllowlistOption{
 		httpserver.WithLoopbackExempt(true),
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(Errors),
 	}
 }

@@ -40,18 +40,15 @@ const minDeadline = 30 * time.Second
 // one outage faster than anyone acts on it, burying other beats' notices.
 const minRepeat = 10 * time.Minute
 
-// minTokenLength is the shortest beat token knell will start with: a token is
-// the only thing standing between a stranger who can reach the port and a
-// forged ping on its beats, so a guessable value is refused rather than
-// warned about.
+// minTokenLength is the shortest beat token knell keeps: a token is the only
+// thing standing between a stranger who can reach the port and a forged ping
+// on its beats, so a shorter line is dropped rather than kept with a warning.
 const minTokenLength = 16
 
-// maxTokenLength exists because the token has to travel in a header, and
-// MaxRequestHeaderBytes caps the block knell will read: without a maximum, a
-// token big enough to fill that block (a BEAT_TOKENS_FILE pointing at the
-// wrong file, since envx reads up to 1 MiB) passes startup and then makes
-// every ping fail 431. 512 bytes is 16x an `openssl rand -hex 16` token.
-const maxTokenLength = 512
+// maxTokenLength is the largest token the beat token set holds, which
+// NewTokenSet bounds: the token travels in a header, so MaxRequestHeaderBytes
+// must leave it room or every ping on that token fails 431.
+const maxTokenLength = httpserver.MaxTokenBytes
 
 // headerOverheadAllowance is the room MaxRequestHeaderBytes reserves for
 // everything that is not the beat token (request line, Host, "Bearer "
@@ -64,11 +61,8 @@ const headerOverheadAllowance = 8 << 10
 // drift. net/http's own default is 1 MiB.
 const MaxRequestHeaderBytes = maxTokenLength + headerOverheadAllowance
 
-// asciiWhitespace is the cutset of edge characters checkBeatToken refuses in
-// a beat token: SP/HTAB are legal field-value bytes the wire normalizes (a
-// trailing run is stripped, desyncing the verifier from the sender), and
-// CR/LF/VT/FF are illegal in a field value outright. Non-ASCII spaces are not
-// in the set: textproto keeps them, so such a token still authenticates.
+// asciiWhitespace is the cutset that makes a BEAT_TOKENS line blank and that
+// is trimmed from each beat id. A token is never trimmed.
 const asciiWhitespace = " \t\r\n\v\f"
 
 // defaultListenAddr is used when LISTEN_ADDR is unset or blank.
@@ -97,11 +91,16 @@ type Beat struct {
 
 // Config is the fully parsed runtime configuration.
 type Config struct {
-	// AllowedHosts is the exact-match Host allowlist both listeners apply. A
-	// nil or inactive policy accepts every Host (the documented default).
+	// AllowedHosts is the ping listener's Host policy, built from ALLOWED_HOSTS
+	// with Load's options. It is always active: unset lists no host, and the
+	// policy then admits only what those options admit.
 	AllowedHosts *httpserver.HostPolicy
-	// TrustedProxies is the reverse-proxy CIDR set X-Forwarded-For is honored
-	// for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
+	// OpsAllowedHosts is the ops listener's policy over the same entries, built
+	// with no option: ListenOps admits loopback beside it, and a scraper is
+	// admitted only by a name the list holds.
+	OpsAllowedHosts *httpserver.HostPolicy
+	// TrustedProxies holds the reverse-proxy addresses X-Forwarded-For is
+	// honored for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
 	// access line's client_ip is the socket peer.
 	TrustedProxies []netip.Prefix
 	WebhookURL     masked.Secret
@@ -139,13 +138,10 @@ type Config struct {
 //
 //nolint:gocritic // hugeParam: slog.LogValuer must sit on the value receiver so a bare Config redacts too; the copy happens at most once per config log line.
 func (c Config) LogValue() slog.Value {
-	// Absence of the Host allowlist is the state that needs publishing: a
-	// misspelled variable name is indistinguishable from unset. Active and
-	// Size are nil-safe, so a zero Config renders "any".
-	allowedHosts := "any"
-	if c.AllowedHosts.Active() {
-		allowedHosts = fmt.Sprintf("allowlist(%d)", c.AllowedHosts.Size())
-	}
+	// An empty list is the state that needs publishing: a misspelled variable
+	// name is indistinguishable from unset. Size is nil-safe, so a zero Config
+	// renders allowlist(0).
+	allowedHosts := fmt.Sprintf("allowlist(%d)", c.AllowedHosts.Size())
 	return slog.GroupValue(
 		slog.Int("beats", len(c.Beats)),
 		slog.String("node", c.Node),
@@ -211,7 +207,7 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 		return cfg, errListenersShareASocket
 	}
 
-	cfg.AllowedHosts = allowedHosts(hostPolicyOpts)
+	cfg.AllowedHosts, cfg.OpsAllowedHosts = allowedHosts(hostPolicyOpts)
 	cfg.TrustedProxies = trustedProxies()
 
 	beatTokens, beatTokensRead, err := loadBeatTokens(cfg.Beats)
@@ -306,24 +302,26 @@ func OpsListenAddr() string {
 // OPS_LISTEN_ADDR that would bind one socket, named without their values.
 var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would listen on one socket: they name the same port and their hosts can overlap. Give one of them another port. OPS_LISTEN_ADDR defaults to " + defaultOpsListenAddr + ". A host name may resolve to the other's address, so two hosts sharing a port must be IP literals")
 
-// allowedHosts parses the ALLOWED_HOSTS exact-match Host allowlist. Unset
-// yields an inactive policy that accepts every Host. An active allowlist is
-// what breaks DNS rebinding on /metrics, which BEAT_TOKENS does not cover. An
-// entry no Host can match is warned about and dropped while the others still
-// apply, so a list of only such entries stays active and lists no Host.
-func allowedHosts(opts []httpserver.HostAllowlistOption) *httpserver.HostPolicy {
-	policy, invalid := httpserver.ParseHostList(strings.Split(os.Getenv("ALLOWED_HOSTS"), ","), opts...)
-	if len(invalid) > 0 {
+// allowedHosts parses ALLOWED_HOSTS, an exact-match Host list, into the ping
+// listener's policy, with opts, and the ops listener's, with none. The Host
+// check is what breaks DNS rebinding on /metrics, which BEAT_TOKENS does not
+// cover. An entry no Host can match is dropped from both, and logged once by
+// position, while the others still apply.
+func allowedHosts(opts []httpserver.HostAllowlistOption) (ping, ops *httpserver.HostPolicy) {
+	entries := httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
+	ping, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries, opts...)
+	ops, _ = httpserver.ParseHostSetting("ALLOWED_HOSTS", entries)
+	if len(refused.Setting) > 0 {
 		// By position, never by text: a miswired entry can hold a credential.
 		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them. Use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
-			"ignored", entryPositions(invalid),
-			"ignored_count", len(invalid), "allowed", policy.Size())
+			"ignored", entryPositions(refused.Setting),
+			"ignored_count", len(refused.Setting), "allowed", ping.Size())
 	}
-	return policy
+	return ping, ops
 }
 
-// trustedProxies parses TRUSTED_PROXIES into the CIDR set the access line
-// resolves client_ip against. A malformed entry is warned about and dropped
+// trustedProxies parses TRUSTED_PROXIES into the proxy addresses the access
+// line resolves client_ip against, one address per entry. A malformed entry is warned about and dropped
 // (narrowing trust is safe; widening it is not).
 // Unset or blank returns nil, meaning client_ip is the socket peer.
 func trustedProxies() []netip.Prefix {

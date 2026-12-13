@@ -20,8 +20,6 @@ func TestCodeSpecs_matchSource(t *testing.T) {
 	for code, s := range codeSpecs {
 		written[code] = errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}
 	}
-	// httpserver's host policy writes host_not_allowed; codeSpecs only words it.
-	delete(written, hostNotAllowed)
 	for _, code := range []errcode.Code{"method_not_allowed", "too_many_auth_failures"} {
 		written[code] = lib[code]
 	}

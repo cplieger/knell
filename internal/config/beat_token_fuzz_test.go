@@ -5,15 +5,17 @@ import (
 	"bytes"
 	"net/http"
 	"net/textproto"
+	"strings"
 	"testing"
+	"time"
 )
 
-// FuzzCheckBeatToken pins the invariant the BEAT_TOKENS gate rests on: every
-// token knell ACCEPTS reaches webapi's verifier as the operator configured it,
+// FuzzKeptBeatTokenReachesTheVerifier pins the invariant the BEAT_TOKENS gate
+// rests on: every token parseBeatTokens KEEPS reaches webapi's verifier as the operator configured it,
 // or every ping 401s and one deadline later every beat posts a false MISSING
 // notice. The oracle is a header round trip, not this package's own rules, so
 // it covers the mixed and multi-byte edges no table enumerates.
-func FuzzCheckBeatToken(f *testing.F) {
+func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 	for _, seed := range []string{
 		"unit-test-beat-token",
 		"",
@@ -40,14 +42,18 @@ func FuzzCheckBeatToken(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, token string) {
-		if err := checkBeatToken(token, 1); err != nil {
+		if strings.Contains(token, "\n") {
+			return // a line break ends the entry
+		}
+		tokens, _, err := parseBeatTokens("api:"+token, []Beat{{ID: "api", Deadline: time.Hour}})
+		if err != nil || tokens.Set.Len() == 0 {
 			return
 		}
 		if token == "" {
 			t.Fatal("accepted an empty token: BEAT_TOKENS is required and an empty value is no credential at all, so accepting it would leave webapi's gate with nothing to verify against")
 		}
 		if len(token) < minTokenLength {
-			t.Fatalf("accepted a %d-byte token: the gate is /beat/{id}'s only defense, so a value under the %d-byte floor is guessable and must fail startup", len(token), minTokenLength)
+			t.Fatalf("accepted a %d-byte token: the gate is /beat/{id}'s only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
 		}
 		if len(token) > maxTokenLength {
 			t.Fatalf("accepted a %d-byte token: the %d-byte maximum is the token's share of the %d-byte header block knell reads, so a longer value eats the reserve held for the request line, Host and the \"Bearer \" prefix until the whole block crosses that cap and every ping is answered 431 by an endpoint reporting itself gated", len(token), maxTokenLength, MaxRequestHeaderBytes)
@@ -64,10 +70,10 @@ func FuzzCheckBeatToken(f *testing.F) {
 
 // wireAuthorizationValue reports the Authorization value a verifier reads after
 // "Bearer "+token has made the round trip through net/http's header writer and
-// net/textproto's header reader — the two normalizations that decide whether a
-// configured credential reaches webapi unchanged. It deliberately restates
-// neither asciiWhitespace nor httpserver.CheckFieldValue: it asks the transport, so
-// narrowing either one cannot relax the assertion along with the code.
+// net/textproto's header reader, the two normalizations that decide whether a
+// configured credential reaches webapi unchanged. It restates none of
+// NewTokenSet's rules: it asks the transport, so relaxing them cannot relax the
+// assertion along with the code.
 func wireAuthorizationValue(t *testing.T, token string) (string, error) {
 	t.Helper()
 

@@ -1,9 +1,9 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +20,7 @@ var tokenBeats = []Beat{
 	{ID: "watchdog", Deadline: time.Hour},
 }
 
-// Two distinct tokens that clear every checkBeatToken rule.
+// Two distinct tokens parseBeatTokens keeps.
 const (
 	tokenA = "aaaaaaaaaaaaaaaa-token-a"
 	tokenB = "bbbbbbbbbbbbbbbb-token-b"
@@ -42,9 +42,12 @@ func covering(tokens BeatTokens, token string) []string {
 func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 	t.Parallel()
 	raw := "\n  backup + offsite :" + tokenA + "\n\n watchdog:" + tokenB + ",with:comma\n"
-	tokens, err := parseBeatTokens(raw, tokenBeats)
+	tokens, drops, err := parseBeatTokens(raw, tokenBeats)
 	if err != nil {
 		t.Fatalf("parseBeatTokens: %v", err)
+	}
+	if len(drops.lines) > 0 || len(drops.uncovered) > 0 {
+		t.Errorf("drops = %+v, want none", drops)
 	}
 	if got := covering(tokens, tokenA); !slices.Equal(got, []string{"backup", "offsite"}) {
 		t.Errorf("token A covers %v, want [backup offsite]", got)
@@ -60,101 +63,70 @@ func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 	}
 }
 
-// TestParseBeatTokensRefusals pins every refusal, and that none quotes an
-// entry: an entry written token-first puts the secret where the ids belong,
-// and a hex token matches the beat-id grammar.
-func TestParseBeatTokensRefusals(t *testing.T) {
+// TestParseBeatTokensDropsBadLines pins that every malformed line is left
+// out by its line number while the rest load: an entry written token-first
+// puts the secret where the ids belong, so a line is reported by number only.
+// Blank lines sit between entries so a position-to-line mapping bug moves the
+// reported number.
+func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	t.Parallel()
+	all := "backup+offsite+watchdog:"
 	many := strings.Builder{}
 	for i := range maxBeatTokenEntries + 1 {
-		many.WriteString("backup+offsite+watchdog:" + tokenA + strconv.Itoa(i) + "\n")
+		many.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
 	}
 	cases := map[string]struct {
-		raw  string
-		want string
+		raw       string
+		lines     []int
+		kept      []string
+		uncovered []string
 	}{
-		"no colon":              {raw: "backup:" + tokenA + "\n" + tokenB, want: "line 2 has no colon"},
-		"token first":           {raw: "swapped-token-placed-first:backup\noffsite+watchdog:" + tokenB, want: "line 1 names a beat that is not in BEATS"},
-		"an all-beats wildcard": {raw: "*:" + tokenA, want: "line 1 names a beat that is not in BEATS"},
-		"an empty beat set":     {raw: " :" + tokenA, want: "line 1 names a beat that is not in BEATS"},
-		"an empty id in a set":  {raw: "backup++offsite+watchdog:" + tokenA, want: "line 1 names a beat that is not in BEATS"},
-		"a beat left uncovered": {raw: "backup+offsite:" + tokenA, want: "gives no token to watchdog"},
-		"a repeated token":      {raw: "backup:" + tokenA + "\n\noffsite+watchdog:" + tokenA, want: "line 3 repeats the token of line 1"},
-		"a short token":         {raw: "backup+offsite+watchdog:shorty", want: "line 1 has a token shorter than the 16-byte minimum"},
-		"a CRLF file":           {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", want: "line 1 has a token with leading or trailing ASCII whitespace"},
-		"too many entries":      {raw: many.String(), want: "more than 128 entries"},
-		"nothing but blanks":    {raw: "\n \n\t\n", want: "BEAT_TOKENS is set but empty"},
+		"no colon":              {raw: all + tokenA + "\n" + tokenB, lines: []int{2}, kept: []string{tokenA}},
+		"token first":           {raw: "swapped-token-placed-first:backup\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an all-beats wildcard": {raw: "*:" + tokenA + "\n\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an empty beat set":     {raw: " :" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an empty id in a set":  {raw: "backup++offsite+watchdog:" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a short token":         {raw: all + "shorty\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a padded token":        {raw: all + tokenB + "\n\n" + all + " " + tokenA, lines: []int{3}, kept: []string{tokenB}},
+		"a control byte":        {raw: all + "aaaaaaaa\x01bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a lone carriage":       {raw: all + tokenB + "\n" + all + "aaaaaaaa\rbbbbbbbb", lines: []int{2}, kept: []string{tokenB}},
+		"an invisible":          {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"invalid UTF-8":         {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"too long":              {raw: all + strings.Repeat("a", maxTokenLength+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a CRLF file":           {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
+		"a repeated token":      {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
+		"a beat left uncovered": {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
+		"too many entries":      {raw: many.String(), lines: []int{maxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(maxBeatTokenEntries-1)}},
 	}
-	secrets := []string{tokenA, tokenB, "swapped-token-placed-first", "shorty"}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, err := parseBeatTokens(tc.raw, tokenBeats)
-			if err == nil {
-				t.Fatal("parseBeatTokens accepted it, want a startup refusal")
+			tokens, drops, err := parseBeatTokens(tc.raw, tokenBeats)
+			if err != nil {
+				t.Fatalf("parseBeatTokens: %v, want the bad lines dropped and the rest loaded", err)
 			}
-			msg := err.Error()
-			if !strings.Contains(msg, tc.want) {
-				t.Errorf("error = %q, want it to say %q", msg, tc.want)
+			if !slices.Equal(drops.lines, tc.lines) {
+				t.Errorf("dropped lines %v, want %v", drops.lines, tc.lines)
 			}
-			for _, secret := range secrets {
-				if strings.Contains(msg, secret) {
-					t.Errorf("error = %q quotes %q from the entries: the startup log ships wider than the token file", msg, secret)
+			if !slices.Equal(drops.uncovered, tc.uncovered) {
+				t.Errorf("uncovered %v, want %v", drops.uncovered, tc.uncovered)
+			}
+			for _, token := range tc.kept {
+				if _, ok := tokens.Set.Match(token); !ok {
+					t.Errorf("token %q was dropped, want it kept", token)
 				}
 			}
-			assertTokenMessageShape(t, msg)
 		})
 	}
 }
 
-// removedTokenName matches BEAT_TOKEN anywhere but as the prefix of
-// BEAT_TOKENS.
-var removedTokenName = regexp.MustCompile(`BEAT_TOKEN(?:[^S]|$)`)
-
-// assertTokenMessageShape pins the v4 wording of a token refusal: it names
-// BEAT_TOKENS and never the removed shared token, and never v3's claim that
-// one token guards every beat.
-func assertTokenMessageShape(t *testing.T, msg string) {
-	t.Helper()
-	if !strings.HasPrefix(msg, "BEAT_TOKENS") {
-		t.Errorf("error = %q, want it to start with BEAT_TOKENS", msg)
-	}
-	if removedTokenName.MatchString(msg) {
-		t.Errorf("error = %q names the removed BEAT_TOKEN", msg)
-	}
-	if strings.Contains(msg, "every beat") {
-		t.Errorf("error = %q describes v3's single token: a v4 token exposes only the beats its entry names", msg)
-	}
-}
-
-// TestCheckBeatTokenMessagesNameTheirLine pins each token rule's message to
-// its BEAT_TOKENS line, with the short-token one stating what a v4 token
-// exposes.
-func TestCheckBeatTokenMessagesNameTheirLine(t *testing.T) {
+// TestParseBeatTokensRefusesOnlyAValueWithNoEntry pins the one parse error
+// left: a value of blank lines holds no entry at all.
+func TestParseBeatTokensRefusesOnlyAValueWithNoEntry(t *testing.T) {
 	t.Parallel()
-	for name, token := range map[string]string{
-		"padded":          " " + tokenA,
-		"a control byte":  "aaaaaaaa\x01bbbbbbbb",
-		"too short":       "shorty",
-		"too long":        strings.Repeat("a", maxTokenLength+1),
-		"a lone carriage": tokenA + "\r",
-		"an invisible":    "aaaaaaaa\u200bbbbbbbbb",
-		"invalid UTF-8":   "aaaaaaaa\xffbbbbbbbb",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			err := checkBeatToken(token, 7)
-			if err == nil {
-				t.Fatal("checkBeatToken accepted it")
-			}
-			if !strings.HasPrefix(err.Error(), "BEAT_TOKENS line 7 ") {
-				t.Errorf("error = %q, want it to start with \"BEAT_TOKENS line 7 \"", err)
-			}
-			assertTokenMessageShape(t, err.Error())
-		})
-	}
-	if err := checkBeatToken("shorty", 1); !strings.Contains(err.Error(), "the beats on that line") {
-		t.Errorf("short-token error = %q, want it to say the token exposes the beats on its line", err)
+	_, _, err := parseBeatTokens("\n \n\t\n", tokenBeats)
+	if !errors.Is(err, errBeatTokensSetButEmpty) {
+		t.Errorf("parseBeatTokens(blanks) = %v, want errBeatTokensSetButEmpty", err)
 	}
 }
 
@@ -217,9 +189,9 @@ func TestLoadReadsAOneEntryCRLFTokenFile(t *testing.T) {
 	}
 }
 
-// FuzzParseBeatTokens pins two properties over arbitrary BEAT_TOKENS: an
-// accepted parse matches every entry's token for exactly its beats, and a
-// refusal never quotes a token-sized run of either side of any entry.
+// FuzzParseBeatTokens pins, over arbitrary BEAT_TOKENS with an entry, that
+// the parse never fails, the dropped lines are ascending and unique, and every
+// non-blank line it kept matches its token for exactly its beats.
 func FuzzParseBeatTokens(f *testing.F) {
 	for _, seed := range []string{
 		"backup+offsite+watchdog:" + tokenA,
@@ -233,27 +205,28 @@ func FuzzParseBeatTokens(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
-		tokens, err := parseBeatTokens(raw, tokenBeats)
+		tokens, drops, err := parseBeatTokens(raw, tokenBeats)
 		if err != nil {
-			for line := range strings.SplitSeq(raw, "\n") {
-				left, right, _ := strings.Cut(line, ":")
-				for _, side := range []string{left, right} {
-					if len(side) >= minTokenLength && strings.Contains(err.Error(), side) {
-						t.Fatalf("refusal %q quotes %q from the entries", err, side)
-					}
-				}
+			if !errors.Is(err, errBeatTokensSetButEmpty) {
+				t.Fatalf("parseBeatTokens = %v, want only errBeatTokensSetButEmpty", err)
 			}
 			return
 		}
-		for line := range strings.SplitSeq(raw, "\n") {
+		if !slices.IsSorted(drops.lines) || len(slices.Compact(slices.Clone(drops.lines))) != len(drops.lines) {
+			t.Fatalf("dropped lines %v are not ascending and unique", drops.lines)
+		}
+		for i, line := range strings.Split(raw, "\n") {
+			if strings.Trim(line, asciiWhitespace) == "" || slices.Contains(drops.lines, i+1) {
+				continue
+			}
 			left, token, found := strings.Cut(line, ":")
 			if !found {
-				continue
+				t.Fatalf("line %d %q has no colon and was kept", i+1, line)
 			}
 			got := covering(tokens, token)
 			for id := range strings.SplitSeq(left, beatSetSeparator) {
 				if id = strings.Trim(id, asciiWhitespace); !slices.Contains(got, id) {
-					t.Fatalf("token of line %q covers %v, missing %q", line, got, id)
+					t.Fatalf("kept line %d %q covers %v, missing %q", i+1, line, got, id)
 				}
 			}
 		}
