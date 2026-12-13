@@ -78,7 +78,7 @@ When a beat goes quiet past its deadline, the channel gets a message naming the 
 
 ## Configuration reference
 
-knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The two exceptions are `LOG_LEVEL`, which falls back to `info`, and `TRUSTED_PROXIES`, which logs and drops a malformed entry. [Configuration](docs/configuration.md) has the full rules for each setting.
+knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The exceptions are `LOG_LEVEL`, which falls back to `info`, and `TRUSTED_PROXIES` and `ALLOWED_HOSTS`, which log and drop a malformed entry. [Configuration](docs/configuration.md) has the full rules for each setting.
 
 | Variable | Description | Default |
 | --- | --- | --- |

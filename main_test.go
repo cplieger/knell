@@ -414,7 +414,7 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 // at WARN, and a set allowlist draws no warning.
 func TestLogConfigWarnsWhileEveryHostIsServed(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS is unset, so knell answers every Host; set it to the names your jobs, probes and scraper use"
+	const warning = "ALLOWED_HOSTS is unset, so knell answers every Host. Set it to the names your jobs, probes and scraper use"
 	rec := capture.Default(t)
 	logConfig(&config.Config{})
 	if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
@@ -428,6 +428,30 @@ func TestLogConfigWarnsWhileEveryHostIsServed(t *testing.T) {
 	logConfig(&config.Config{AllowedHosts: policy})
 	if got := rec.CountExact(warning); got != 0 {
 		t.Errorf("warnings with ALLOWED_HOSTS set = %d, want 0", got)
+	}
+}
+
+// TestOpsHostPolicyLeavesAnUnsetListOff pins that the operations listener
+// gets no HostPolicy while ALLOWED_HOSTS is unset: ListenOps checks even an
+// inactive policy a HostPolicy returns, so passing one would refuse every
+// remote scraper the ping listener's documented default still answers. A set
+// list hands the listener the ping listener's own policy.
+func TestOpsHostPolicyLeavesAnUnsetListOff(t *testing.T) {
+	t.Parallel()
+
+	blank, _ := httpserver.ParseHostList([]string{""})
+	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "blank": blank} {
+		if opsHostPolicy(policy) != nil {
+			t.Errorf("opsHostPolicy(%s policy) != nil: the ops listener would answer only loopback while ALLOWED_HOSTS is unset", name)
+		}
+	}
+	set, invalid := httpserver.ParseHostList([]string{"knell.example", "http://x/y"})
+	if len(invalid) != 1 {
+		t.Fatalf("ParseHostList invalid = %v, want one index", invalid)
+	}
+	got := opsHostPolicy(set)
+	if got == nil || got() != set {
+		t.Error("opsHostPolicy(an engaged policy) does not return it: the ops listener would check another list than the ping listener")
 	}
 }
 
