@@ -363,7 +363,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 	t.Parallel()
 
-	serveFailure := errors.New("accept tcp [::]:9190: use of closed network connection")
+	serveFailure := errors.New("httpserver: the listener could not accept a connection: use of closed network connection")
 	// The shape httpserver.Run returns for a grace expiry: the origin sentinel
 	// wrapping the deadline that produced it.
 	graceExpired := fmt.Errorf("%w: %w", httpserver.ErrShutdownGraceExpired, context.DeadlineExceeded)

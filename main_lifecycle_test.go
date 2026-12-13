@@ -1042,7 +1042,7 @@ func TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog(t *tes
 		t.Fatal("ErrorLog is nil, so net/http's connection-level errors go to the standard logger: an accept failure -- a whole-service outage here -- arrives as an unstructured, level-less line")
 	}
 
-	srv.ErrorLog.Print("http: Accept error: accept tcp [::]:9190: too many open files; retrying in 5ms")
+	srv.ErrorLog.Print("http: Accept error: httpserver: the listener could not accept a connection: too many open files; retrying in 5ms")
 
 	if n := rec.CountLevel(slog.LevelError, "Accept error"); n != 1 {
 		t.Errorf("accept-error lines at ERROR = %d, want 1: knell's only job is answering pings, so an accept failure is an outage rather than a degradation; records = %v", n, rec.Records())
