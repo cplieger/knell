@@ -10,12 +10,12 @@ import (
 	"time"
 )
 
-// TestMintNotificationKindsPremintsEveryCounterAndKind pins the whole
-// cold-start matrix: three notification counters times three kinds, each born
-// at zero. Without a zero sample an increase() alert misses the very first
-// failure, drop or delivery, so a counter or kind missing from the minting
-// loop is an alert that stays silent through the first event it exists for.
-func TestMintNotificationKindsPremintsEveryCounterAndKind(t *testing.T) {
+// TestNotificationCountersSeedEveryKind pins the whole cold-start matrix:
+// three notification counters times three kinds, each born at zero. Without a
+// zero sample an increase() alert misses the very first failure, drop or
+// delivery, so a counter that loses its kind declaration is an alert that
+// stays silent through the first event it exists for.
+func TestNotificationCountersSeedEveryKind(t *testing.T) {
 	want := []string{
 		`knell_notifications_sent_total{kind="missing"} 0`,
 		`knell_notifications_sent_total{kind="recovered"} 0`,
@@ -27,35 +27,18 @@ func TestMintNotificationKindsPremintsEveryCounterAndKind(t *testing.T) {
 		`knell_notifications_dropped_total{kind="recovered"} 0`,
 		`knell_notifications_dropped_total{kind="history"} 0`,
 	}
-
-	// Asserted BEFORE anything in this test touches the counters: this is the
-	// real cold start, so it pins the init() call itself. Deleting
-	// mintNotificationKinds() from init() leaves every series absent here,
-	// while the explicit re-mint below would still pass.
-	assertExpositionLines(t, want, "at cold start")
-
-	// Three counters x every legal kind: keyed off notificationKinds so a new
-	// kind fails the guard below until its want lines are added, rather than
-	// silently dropping out of this test.
+	// Keyed off notificationKinds so a new kind fails here until its want
+	// lines are added, rather than silently dropping out of this test.
 	if len(want) != 3*len(notificationKinds) {
 		t.Fatalf("want has %d lines for %d kinds x 3 counters: add the new kind's cold-start lines", len(want), len(notificationKinds))
 	}
-	for _, kind := range notificationKinds {
-		notificationsSent.Delete(string(kind))
-		notificationsFailed.Delete(string(kind))
-		notificationsDropped.Delete(string(kind))
-	}
-
-	mintNotificationKinds()
-
-	assertExpositionLines(t, want, "after an explicit re-mint")
+	assertExpositionLines(t, want, "at cold start")
 }
 
-// TestMintRefusalReasonsPremintsEveryReason is the pre-route refusal counter's
-// half of the cold-start contract: a reason first minted on its first refusal
-// gives increase() no earlier sample, and every other test asserts deltas, so a
-// reason missing from the minting loop fails only here.
-func TestMintRefusalReasonsPremintsEveryReason(t *testing.T) {
+// TestReasonCountersSeedEveryReason is the reason counters' half of the
+// cold-start contract: a reason first served on its first refusal gives
+// increase() no earlier sample.
+func TestReasonCountersSeedEveryReason(t *testing.T) {
 	want := []string{
 		`knell_pre_route_refusals_total{reason="non_canonical_beat_path"} 0`,
 		`knell_pre_route_refusals_total{reason="host_not_allowed"} 0`,
@@ -63,26 +46,12 @@ func TestMintRefusalReasonsPremintsEveryReason(t *testing.T) {
 		`knell_auth_failures_total{reason="beat_not_allowed"} 0`,
 		`knell_auth_failures_total{reason="throttled"} 0`,
 	}
-
-	// Before this test touches the counter: the real cold start, so it pins
-	// init()'s own mintRefusalReasons() call and not just the function.
-	assertExpositionLines(t, want, "at cold start")
-
-	// Keyed off refusalReasons so a new reason fails here until its cold-start
+	// Keyed off both lists so a new reason fails here until its cold-start
 	// line is added, rather than silently dropping out of the contract.
 	if len(want) != len(refusalReasons)+len(authReasons) {
 		t.Fatalf("want has %d lines for %d refusal and %d auth reasons: add the new reason's cold-start line", len(want), len(refusalReasons), len(authReasons))
 	}
-	for _, reason := range refusalReasons {
-		preRouteRefusals.Delete(string(reason))
-	}
-	for _, reason := range authReasons {
-		authFailures.Delete(string(reason))
-	}
-
-	mintRefusalReasons()
-
-	assertExpositionLines(t, want, "after an explicit re-mint")
+	assertExpositionLines(t, want, "at cold start")
 }
 
 // TestRecordPreRouteRefusalMovesOnlyItsOwnReason pins the label wiring: each
@@ -94,13 +63,13 @@ func TestMintRefusalReasonsPremintsEveryReason(t *testing.T) {
 func TestRecordPreRouteRefusalMovesOnlyItsOwnReason(t *testing.T) {
 	// The registry is a package-level singleton that outlives one iteration, so
 	// restore the cold-start zeros: without this, `go test -count=2` fails in
-	// TestMintRefusalReasonsPremintsEveryReason above instead of pinning
-	// production behavior.
+	// TestReasonCountersSeedEveryReason above instead of pinning production
+	// behavior.
 	t.Cleanup(func() {
 		for _, reason := range refusalReasons {
 			preRouteRefusals.Delete(string(reason))
+			preRouteRefusals.Add(0, string(reason))
 		}
-		mintRefusalReasons()
 	})
 	for _, recorded := range refusalReasons {
 		before := refusalReasonValues(t)
@@ -165,7 +134,7 @@ func refusalReasonValues(t *testing.T) map[Refusal]float64 {
 	for _, reason := range refusalReasons {
 		rendered, ok := rawSeriesValue(t, `knell_pre_route_refusals_total{reason="`+string(reason)+`"} `)
 		if !ok {
-			t.Fatalf("knell_pre_route_refusals_total{reason=%q} is absent: the pre-minting contract is broken, so increase() misses the first refusal of that reason", reason)
+			t.Fatalf("knell_pre_route_refusals_total{reason=%q} is absent: its declared seed is gone, so increase() misses the first refusal of that reason", reason)
 		}
 		value, err := strconv.ParseFloat(rendered, 64)
 		if err != nil {

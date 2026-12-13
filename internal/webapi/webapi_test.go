@@ -284,7 +284,7 @@ func TestNonCanonicalBeatPathsAnswerTheCodedNotFound(t *testing.T) {
 			// Deltas, not absolutes: the metrics registry is a package-level
 			// singleton shared by the whole test binary (and by a -count=2
 			// rerun). The reason series has to be present ALREADY, before any
-			// refusal in this subtest - that is the pre-minting contract, and
+			// refusal in this subtest - that is the seeding contract, and
 			// mustSeriesValue is what fails if it is ever lost.
 			before := scrapeExposition(t, h)
 			unmatchedBefore, _ := seriesValue(t, before, nonCanonicalRouteSeries)
@@ -386,7 +386,7 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsLeftToTheMux(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
 			// Deltas against the shared registry, as above; the reason series
-			// is pre-minted, so mustSeriesValue reads it before any refusal.
+			// is seeded at 0, so mustSeriesValue reads it before any refusal.
 			before := scrapeExposition(t, h)
 			reasonBefore := mustSeriesValue(t, before, nonCanonicalReasonSeries)
 
@@ -481,7 +481,7 @@ func TestMetricsExposition(t *testing.T) {
 	// Declare a beat so the per-beat series exist even when this package's
 	// tests run in isolation (labeled metrics emit no output until a first
 	// series is recorded). The notification counters need no touch: the
-	// obs package pre-mints every kind at init.
+	// obs package declares every kind, which seeds it at 0.
 	obs.InitBeat("webapi-test", 20*time.Minute, time.Unix(0, 0))
 	// The freshness verdict is published by the watch state machine, not by
 	// InitBeat, so this test mints the gauge series itself.
