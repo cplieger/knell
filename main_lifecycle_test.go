@@ -539,6 +539,72 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
+// TestRunStartsPastAnUnusableAllowedHostsEntry pins what run() does with an
+// ALLOWED_HOSTS entry no Host can match: it starts, logs the entry's position
+// and never its text, and both listeners keep the gate engaged on what is left.
+// A list of only such entries lists no Host, so only knell's own loopback
+// requests are answered.
+func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
+	for name, tt := range map[string]struct {
+		raw          string
+		wantPosition string
+		listed       string
+	}{
+		"the other entries still apply":   {raw: "knell.internal,http://x/y", wantPosition: `ignored="position 2"`, listed: "knell.internal"},
+		"an all-unusable list lists none": {raw: "http://x/y", wantPosition: `ignored="position 1"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Serial (no t.Parallel): t.Setenv, a process-global slog default,
+			// a process-wide signal.
+			addr, opsAddr := prepareLifecycleRun(t, "host-gate")
+			t.Setenv("ALLOWED_HOSTS", tt.raw)
+			// Installed before the boot: slogx.Setup resolves its output
+			// writer when run() calls it.
+			logs := captureRunLog(t)
+
+			r := startLifecycleRun(t)
+			// The probe is a loopback peer sending a loopback Host, which the
+			// gate admits unlisted.
+			waitForHealthyWithin(t, opsAddr, 10*time.Second)
+
+			if tt.listed != "" {
+				if status, body := getHealthzAsHost(t, opsAddr, tt.listed); status != http.StatusOK {
+					t.Errorf("request with the listed Host %q = %d, want 200: an entry that parsed must keep applying beside a dropped one (body %s)", tt.listed, status, body)
+				}
+			}
+			for _, host := range []string{"attacker.example", "x"} {
+				if status, _ := getHealthzAsHost(t, opsAddr, host); status != http.StatusForbidden {
+					t.Errorf("ops request with the unlisted Host %q = %d, want 403: a dropped entry must not switch the gate off", host, status)
+				}
+			}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/beat/host-gate", nil)
+			if err != nil {
+				t.Fatalf("building the beat request: %v", err)
+			}
+			req.Host = "attacker.example"
+			req.Header.Set("Authorization", "Bearer "+testBeatToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST /beat/host-gate: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("ping with an unlisted Host = %d, want 403: the ping listener applies the same policy", resp.StatusCode)
+			}
+
+			waitForLogWithin(t, logs, "ALLOWED_HOSTS entries ignored", 3*time.Second)
+			if got := logs.String(); !strings.Contains(got, tt.wantPosition) || strings.Contains(got, "x/y") {
+				t.Errorf("run log = %q, want the dropped entry named by %s and never by its text, which can hold a credential", got, tt.wantPosition)
+			}
+
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Fatalf("signalling self: %v", err)
+			}
+			r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
+		})
+	}
+}
+
 // TestRunResolvesClientIPThroughConfiguredTrustedProxies pins the last Deps
 // field main wires. Dropped, TRUSTED_PROXIES is still parsed and reported at
 // startup while every access line names the proxy instead of an address an

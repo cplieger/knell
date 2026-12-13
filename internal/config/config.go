@@ -97,12 +97,9 @@ type Beat struct {
 
 // Config is the fully parsed runtime configuration.
 type Config struct {
-	// AllowedHosts is the exact-match Host allowlist webapi applies. A nil or
-	// inactive policy accepts every Host (the documented default).
+	// AllowedHosts is the exact-match Host allowlist both listeners apply. A
+	// nil or inactive policy accepts every Host (the documented default).
 	AllowedHosts *httpserver.HostPolicy
-	// AllowedHostNames are ALLOWED_HOSTS' entries, for the operations
-	// listener, which parses its own policy. Empty checks no Host.
-	AllowedHostNames []string
 	// TrustedProxies is the reverse-proxy CIDR set X-Forwarded-For is honored
 	// for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
 	// access line's client_ip is the socket peer.
@@ -214,12 +211,7 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 		return cfg, errListenersShareASocket
 	}
 
-	hosts, names, err := allowedHosts(hostPolicyOpts)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.AllowedHosts, cfg.AllowedHostNames = hosts, names
-
+	cfg.AllowedHosts = allowedHosts(hostPolicyOpts)
 	cfg.TrustedProxies = trustedProxies()
 
 	beatTokens, beatTokensRead, err := loadBeatTokens(cfg.Beats)
@@ -316,23 +308,23 @@ var errListenersShareASocket = errors.New("LISTEN_ADDR and OPS_LISTEN_ADDR would
 
 // allowedHosts parses the ALLOWED_HOSTS exact-match Host allowlist. Unset
 // yields an inactive policy that accepts every Host. An active allowlist is
-// what breaks DNS rebinding on /metrics, which BEAT_TOKENS does not cover. Any
-// malformed entry fails startup, since dropping it would leave a partial
-// allowlist whose unlisted pings surface as false missing-beat alerts.
-func allowedHosts(opts []httpserver.HostAllowlistOption) (*httpserver.HostPolicy, []string, error) {
-	const key = "ALLOWED_HOSTS"
-	names := strings.Split(os.Getenv(key), ",")
-	policy, invalid := httpserver.ParseHostList(names, opts...)
+// what breaks DNS rebinding on /metrics, which BEAT_TOKENS does not cover. An
+// entry no Host can match is warned about and dropped while the others still
+// apply, so a list of only such entries stays active and lists no Host.
+func allowedHosts(opts []httpserver.HostAllowlistOption) *httpserver.HostPolicy {
+	policy, invalid := httpserver.ParseHostList(strings.Split(os.Getenv("ALLOWED_HOSTS"), ","), opts...)
 	if len(invalid) > 0 {
 		// By position, never by text: a miswired entry can hold a credential.
-		return nil, nil, fmt.Errorf("%s has %d entries no Host can ever match, so the allowlist knell would serve is not the one configured: %s. Use bare hostnames or IPs only, with no scheme, path or CIDR, for example localhost,10.0.0.5,knell.example.com. A lone port like :9190 belongs in LISTEN_ADDR", key, len(invalid), entryPositions(invalid))
+		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them; use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
+			"ignored", entryPositions(invalid),
+			"ignored_count", len(invalid), "allowed", policy.Size())
 	}
-	return policy, names, nil
+	return policy
 }
 
 // trustedProxies parses TRUSTED_PROXIES into the CIDR set the access line
 // resolves client_ip against. A malformed entry is warned about and dropped
-// (narrowing trust is safe; widening it is not — contrast ALLOWED_HOSTS).
+// (narrowing trust is safe; widening it is not).
 // Unset or blank returns nil, meaning client_ip is the socket peer.
 func trustedProxies() []netip.Prefix {
 	raw := os.Getenv("TRUSTED_PROXIES")

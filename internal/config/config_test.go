@@ -1029,73 +1029,73 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 // TestAllowedHostsGate pins the env-to-policy mapping of ALLOWED_HOSTS; webapi's
 // tests cover request time. Unset stays inactive, since an accidental deny-all
 // 403s every beat in a default deployment; blank entries do not engage the
-// gate; and an entry knell cannot use refuses startup, since dropping it would
-// 403 the pings sent under that name and page them as missing beats.
+// gate; and an entry knell cannot use is dropped with one warning naming its
+// position while the other entries still apply.
 func TestAllowedHostsGate(t *testing.T) {
 	tests := map[string]struct {
-		raw        string
-		set        bool
-		wantActive bool
-		wantSize   int
-		wantErr    string
+		raw         string
+		set         bool
+		wantActive  bool
+		wantSize    int
+		wantDropped string
 	}{
 		"unset accepts every host":        {wantActive: false},
 		"one hostname engages the gate":   {set: true, raw: "knell.internal", wantActive: true, wantSize: 1},
 		"blank entries are skipped":       {set: true, raw: "knell.internal, ,10.0.0.5", wantActive: true, wantSize: 2},
 		"present but blank never engages": {set: true, raw: "", wantActive: false},
-		"one unusable entry refuses":      {set: true, raw: "knell.internal,http://x/y", wantErr: ": position 2."},
-		// Formerly pinned as active-size-zero, warned about and STARTED: the
-		// oracle is unchanged (this configuration rejects every non-loopback
-		// sender, so no beat can be recorded), and the verdict is now the
-		// refusal that makes it impossible to reach production.
-		"all entries unusable refuses": {set: true, raw: ":9190", wantErr: ": position 1."},
+		"one unusable entry is dropped":   {set: true, raw: "knell.internal,http://x/y", wantActive: true, wantSize: 1, wantDropped: "position 2"},
+		// Still active: a list the operator set never falls back to accepting
+		// every Host because none of its entries could be used.
+		"all entries unusable lists no host": {set: true, raw: ":9190", wantActive: true, wantDropped: "position 1"},
 		// Blank entries keep their positions, so the count matches the value
 		// the operator reads.
-		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantErr: ": positions 3, 4."},
+		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantActive: true, wantSize: 1, wantDropped: "positions 3, 4"},
 		// A PADDED blank is the same compose accident as the empty one above
 		// (ALLOWED_HOSTS="${HOSTS} " with HOSTS undefined), and which of the two
 		// outcomes it lands on is decided inside httpserver, not here: if
 		// ParseHostList ever stopped trimming an entry, "   " would become a
-		// non-blank unusable entry and startup would refuse instead of accepting
-		// every Host. Pinned so a httpserver bump has to fail here rather than in
-		// production.
+		// non-blank unusable entry and the gate would engage with no host
+		// listed instead of accepting every Host. Pinned so a httpserver bump
+		// has to fail here rather than in production.
 		"padded blank never engages": {set: true, raw: "   ", wantActive: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			// Serial (no t.Parallel): t.Setenv forbids parallel tests.
+			// Serial (no t.Parallel): capture.Default swaps the process-global
+			// slog default, and t.Setenv forbids parallel tests anyway.
 			if tt.set {
 				t.Setenv("ALLOWED_HOSTS", tt.raw)
 			} else {
 				unsetEnv(t, "ALLOWED_HOSTS")
 			}
+			rec := capture.Default(t)
 
 			// nil options: this table asserts the env-to-policy mapping only
-			// (active, size, the startup refusal), none of
-			// which the serving-side options affect — webapi's tests cover the
-			// shipped envelope and the loopback exemption through
+			// (active, size, the dropped-entry warning), none of which the
+			// serving-side options affect — webapi's tests cover the shipped
+			// envelope and the loopback exemption through
 			// webapi.HostPolicyOptions.
-			policy, _, err := allowedHosts(nil)
-			if tt.wantErr != "" {
-				if err == nil {
-					t.Fatalf("allowedHosts() with %q = nil error, want a startup refusal: knell would serve an allowlist the operator never configured, and every non-loopback ping it should have admitted 403s until one deadline later every beat posts a false MISSING notice", tt.raw)
-				}
-				if !strings.Contains(err.Error(), tt.wantErr) {
-					t.Errorf("refusal = %q, want it to name the unusable entry by its one-based position %q: it is the only part of the value the operator can act on", err, tt.wantErr)
-				}
-				if strings.Contains(err.Error(), "x/y") || strings.Contains(err.Error(), ":9190.") {
-					t.Errorf("refusal = %q quotes an unusable entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the refusal names its position only", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("allowedHosts() with %q error = %v, want nil: a usable configuration must start", tt.raw, err)
-			}
+			policy := allowedHosts(nil)
 			if policy.Active() != tt.wantActive {
 				t.Errorf("Active() = %v, want %v: an inactive policy accepts every Host and an active one rejects every Host it does not list, so this is the difference between the documented default and a deny-all", policy.Active(), tt.wantActive)
 			}
 			if policy.Size() != tt.wantSize {
-				t.Errorf("Size() = %d, want %d: every entry silently dropped is a hostname senders and browsers can no longer reach knell by", policy.Size(), tt.wantSize)
+				t.Errorf("Size() = %d, want %d: an entry lost here is a hostname senders and browsers can no longer reach knell by", policy.Size(), tt.wantSize)
+			}
+			if tt.wantDropped == "" {
+				if rec.Contains("ALLOWED_HOSTS") {
+					t.Errorf("log output %v warns about ALLOWED_HOSTS for a usable configuration; a warning on a working list trains operators to ignore the ones that matter", rec.Messages())
+				}
+				return
+			}
+			if got := rec.CountLevel(slog.LevelWarn, "ALLOWED_HOSTS entries ignored"); got != 1 {
+				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); it is the only sign that pings sent under that name will be refused", got, rec.Records())
+			}
+			if !rec.AttrContains("ALLOWED_HOSTS", "ignored", tt.wantDropped) {
+				t.Errorf("warning %v never names the dropped entry's %q: it is the only part of the value the operator can act on", rec.Records(), tt.wantDropped)
+			}
+			if rec.Contains("x/y") || rec.Contains(":9190,") {
+				t.Errorf("records %v quote a dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
 			}
 		})
 	}
@@ -1201,30 +1201,39 @@ func TestLoadThreadsTheHostPolicyOptionsThrough(t *testing.T) {
 	}
 }
 
-// TestLoadRejectsAnUnusableAllowedHostsEntry pins that allowedHosts' refusal
-// reaches STARTUP. TestAllowedHostsGate calls allowedHosts directly, so
-// nothing asserts that Load propagates its error: dropping that check leaves
-// cfg.AllowedHosts nil, an inactive policy accepts every Host, and knell
-// starts happily with the DNS-rebinding guard OFF while the operator reads
-// their allowlist in the compose file. /metrics enumerates every beat and its
-// freshness, and the bearer gate does not cover it, so that is the one
-// endpoint the allowlist exists to protect.
-func TestLoadRejectsAnUnusableAllowedHostsEntry(t *testing.T) {
+// TestLoadDropsAnUnusableAllowedHostsEntry pins that Load starts past an
+// ALLOWED_HOSTS entry no Host can match, keeps the gate engaged on the other
+// entries, and logs the dropped one's position. TestAllowedHostsGate calls
+// allowedHosts directly, so only this test sees the policy Load hands both
+// listeners: losing it leaves cfg.AllowedHosts nil, an inactive policy accepts
+// every Host, and /metrics, which the bearer gate does not cover, is open to
+// DNS rebinding while the operator reads their allowlist in the compose file.
+func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
+	// Serial (no t.Parallel): t.Setenv and capture.Default.
 	setValidLoadEnv(t)
 	t.Setenv("ALLOWED_HOSTS", "knell.internal,http://x/y")
+	rec := capture.Default(t)
 
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with an unusable ALLOWED_HOSTS entry = nil, want the refusal propagated: an unpropagated error leaves the policy nil, so every Host is accepted and the rebinding guard is off while the operator believes the allowlist is armed")
+	cfg, err := Load(maxNodeNameBytes)
+	if err != nil {
+		t.Fatalf("Load() with an unusable ALLOWED_HOSTS entry = %v, want nil: a broken entry is dropped, it does not stop the start", err)
 	}
-	if !strings.Contains(err.Error(), "ALLOWED_HOSTS") {
-		t.Errorf("Load() error = %q, want ALLOWED_HOSTS named so the operator knows which variable to fix", err)
+	asHost := func(host string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/metrics", nil)
+		r.RemoteAddr = "192.0.2.7:54321"
+		return r
 	}
-	if !strings.Contains(err.Error(), ": position 2.") {
-		t.Errorf("Load() error = %q, want the unusable entry named by its one-based position, the part of the value the operator can act on", err)
+	if !cfg.AllowedHosts.Allows(asHost("knell.internal")) {
+		t.Error("the listed knell.internal is refused beside a dropped entry: one broken entry must not cost the operator the names that parsed")
 	}
-	if strings.Contains(err.Error(), "x/y") {
-		t.Errorf("Load() error = %q quotes the unusable entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the refusal names its position only", err)
+	if cfg.AllowedHosts.Allows(asHost("attacker.example")) {
+		t.Error("an unlisted Host is admitted: the dropped entry switched the gate off, so the DNS-rebinding guard is gone while the operator believes it is armed")
+	}
+	if !rec.AttrContains("ALLOWED_HOSTS entries ignored", "ignored", "position 2") {
+		t.Errorf("records %v never name ALLOWED_HOSTS and the dropped entry's position 2, the part of the value the operator can act on", rec.Records())
+	}
+	if rec.Contains("x/y") {
+		t.Errorf("records %v quote the dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
 	}
 }
 

@@ -13,7 +13,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 
 ## Metrics
 
-`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings only, and a scrape that reaches it gets `404`. When `ALLOWED_HOSTS` is set, add the name your scraper uses, or knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
+`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings only, and a scrape that reaches it gets `404`. When `ALLOWED_HOSTS` is set, add the name your scraper uses, such as the compose service name `knell`, or knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
 
 | Metric | Type | Notes |
 | --- | --- | --- |

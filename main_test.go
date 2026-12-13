@@ -431,6 +431,30 @@ func TestLogConfigWarnsWhileEveryHostIsServed(t *testing.T) {
 	}
 }
 
+// TestOpsHostPolicyLeavesAnUnsetListOff pins that the operations listener
+// gets no HostPolicy while ALLOWED_HOSTS is unset: ListenOps checks even an
+// inactive policy a HostPolicy returns, so passing one would refuse every
+// remote scraper the ping listener's documented default still answers. A set
+// list hands the listener the ping listener's own policy.
+func TestOpsHostPolicyLeavesAnUnsetListOff(t *testing.T) {
+	t.Parallel()
+
+	blank, _ := httpserver.ParseHostList([]string{""})
+	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "blank": blank} {
+		if opsHostPolicy(policy) != nil {
+			t.Errorf("opsHostPolicy(%s policy) != nil: the ops listener would answer only loopback while ALLOWED_HOSTS is unset", name)
+		}
+	}
+	set, invalid := httpserver.ParseHostList([]string{"knell.example", "http://x/y"})
+	if len(invalid) != 1 {
+		t.Fatalf("ParseHostList invalid = %v, want one index", invalid)
+	}
+	got := opsHostPolicy(set)
+	if got == nil || got() != set {
+		t.Error("opsHostPolicy(an engaged policy) does not return it: the ops listener would check another list than the ping listener")
+	}
+}
+
 // TestTrustWindowIsTwoOfTheLongestDeadlines pins how long a sender stays
 // exempt from the global failure window: twice the longest deadline, so a
 // beat's own sender stays trusted between its pings.
