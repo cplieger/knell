@@ -47,7 +47,7 @@ services:
     environment:
       BEATS: "cron-backup:26h,pipeline-watchdog:20m"  # one id:deadline pair per job you watch
       DISCORD_WEBHOOK_URL: "https://discord.com/"  # replace with your full Discord webhook URL, or knell refuses to start
-      BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; knell refuses to start until every beat has one
+      BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; knell drops a line it cannot use, such as a placeholder, and logs its number
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO
       NODE_NAME: "server-1"  # names this instance in every notice
@@ -70,7 +70,7 @@ services:
 curl -fsS -X POST -H "Authorization: Bearer $KNELL_TOKEN" http://192.0.2.10:9190/beat/cron-backup
 ```
 
-Replace `192.0.2.10` with the address of the host that runs knell, as other devices on your network reach it. A job that runs directly on that host, outside a container, can use `localhost:9190`.
+Replace `192.0.2.10` with the address of the host that runs knell, as other devices on your network reach it. A job that runs directly on that host, outside a container, can use `127.0.0.1:9190`.
 
 Run `docker logs knell`. You should see a `configuration loaded` line and then `listening`. If it shows `knell exited with error` instead, its `error` field names the setting to fix, usually a placeholder you have not replaced yet.
 
@@ -78,7 +78,7 @@ When a beat goes quiet past its deadline, the channel gets a message naming the 
 
 ## Configuration reference
 
-knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The exceptions are `LOG_LEVEL`, which falls back to `info`, and `TRUSTED_PROXIES` and `ALLOWED_HOSTS`, which log and drop a malformed entry. [Configuration](docs/configuration.md) has the full rules for each setting.
+knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The exceptions are `LOG_LEVEL`, which falls back to `info`, and `BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS`, which log and drop a malformed line or entry. [Configuration](docs/configuration.md) has the full rules for each setting.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -88,8 +88,8 @@ knell reads its settings from environment variables when it starts and never rel
 | `NODE_NAME` | Names this instance in every notice, at most 256 bytes | container hostname |
 | `LISTEN_ADDR` | TCP listen address of the pings, `host:port` | `:9190` |
 | `OPS_LISTEN_ADDR` | TCP listen address of `/healthz`, `/readyz` and `/metrics`, `host:port`. It must use another port than `LISTEN_ADDR` | `:9191` |
-| `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset accepts every `Host` | _(unset)_ |
-| `TRUSTED_PROXIES` | Comma-separated CIDRs or IPs of the reverse proxies whose `X-Forwarded-For` names the real sender | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset, port `9190` answers only an IP address `Host` and port `9191` only knell itself | _(unset)_ |
+| `TRUSTED_PROXIES` | Comma-separated IP addresses, one per reverse proxy, whose `X-Forwarded-For` names the real sender | _(unset)_ |
 | `MISSING_REPEAT` | Repeats a beat's missing notice at this interval while it stays missing, such as `6h`. At least `10m`. `0` sends one notice per outage | `0` |
 | `LOG_LEVEL` | `debug`, `info`, `warn` or `error`. An unknown value falls back to `info` | `info` |
 | `HTTP_PROXY` | Checked at start like `HTTPS_PROXY`. knell sends nothing over `http`, so it routes nothing. `http_proxy` wins when both are set | _(unset)_ |
@@ -113,16 +113,16 @@ The image runs as the non-root user 65534 on `scratch`, and the webhook URL neve
 
 ## Troubleshooting
 
-The image checks itself every 30 seconds with `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is running but not answering, as happens while it shuts down. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody, and [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) shows how to hear that knell stopped.
+Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is running but not answering, as happens while it shuts down. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody, and [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) shows how to hear that knell stopped.
 
-- A `401` means the token matches no line of `BEAT_TOKENS`. A `403` with `beat_not_allowed` means the token's line does not name that beat.
-- A `403` with `host_not_allowed` means the sender's name is missing from `ALLOWED_HOSTS`.
-- A `404` means the id is not in `BEATS`, or the URL has an extra path segment.
+- A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
+- A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.
+- A `400` means a repeated slash or a `.` or `..` segment in the URL. A `404` means an id not in `BEATS` or an extra path segment.
 - A `405` means the sender did not use `POST`.
-- A `429` means knell is throttling the sender's address, for its own failed tokens or because many addresses failed. A valid ping is still recorded, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
+- A `429` means knell is throttling the sender's address. A valid ping is still recorded, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice every 15 seconds.
-- `knell exited with error` naming `HTTPS_PROXY`, `HTTP_PROXY` or their lowercase forms means that proxy address is malformed. [Outbound proxy](docs/configuration.md#outbound-proxy) has the rules.
+- `knell exited with error` naming a proxy variable means a malformed address, as [Outbound proxy](docs/configuration.md#outbound-proxy) explains.
 
 ## Monitoring
 

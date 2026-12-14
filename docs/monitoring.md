@@ -13,7 +13,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 
 ## Metrics
 
-`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings only, and a scrape that reaches it gets `404`. When `ALLOWED_HOSTS` is set, add the name your scraper uses, such as the compose service name `knell`, or knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
+`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings only, and a scrape that reaches it gets `404`. List the name your scraper uses, such as the compose service name `knell`, in `ALLOWED_HOSTS`. Otherwise knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
 
 | Metric | Type | Notes |
 | --- | --- | --- |
@@ -115,4 +115,4 @@ One wedge reaches the down alerts instead. At `LOG_LEVEL=debug`, a log destinati
 
 **Probing from outside.** Check `GET http://<host>:9191/healthz` and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 15 seconds after a first start. Address knell by a name in `ALLOWED_HOSTS`, or knell refuses the request with `403`. Run the prober somewhere other than the host knell runs on, so it can report that host going down. Publish `9191` to the address the prober reaches, such as `"192.0.2.10:9191:9191"`, and never to the internet.
 
-In Kubernetes, point the readiness probe at `GET /readyz` on port `9191`. With `ALLOWED_HOSTS` set, give the probe an `httpHeaders` entry whose `Host` value is a name `ALLOWED_HOSTS` lists. A liveness probe that must ignore readiness uses a `tcpSocket` probe on port `9191`.
+In Kubernetes, point the readiness probe at `GET /readyz` on port `9191`. Give the probe an `httpHeaders` entry whose `Host` value is a name `ALLOWED_HOSTS` lists, or knell refuses it with `403`. A liveness probe that must ignore readiness uses a `tcpSocket` probe on port `9191`.
