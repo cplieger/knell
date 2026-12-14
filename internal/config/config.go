@@ -317,14 +317,15 @@ func allowedHosts(opts []httpserver.HostAllowlistOption) (ping, ops *httpserver.
 }
 
 // trustedProxies parses TRUSTED_PROXIES into the proxy addresses the access
-// line resolves client_ip against, one address per entry. A malformed entry is warned about and dropped
-// (narrowing trust is safe; widening it is not).
+// line resolves client_ip against, one address per entry. A malformed entry,
+// a subnet included, is warned about and dropped (narrowing trust is safe;
+// widening it is not).
 // Unset or blank returns nil, meaning client_ip is the socket peer.
 func trustedProxies() []netip.Prefix {
 	raw := os.Getenv("TRUSTED_PROXIES")
 	nets, invalid := httpserver.ParseCIDRs(strings.Split(raw, ","))
 	if len(invalid) > 0 {
-		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them",
+		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them. List each proxy by its own IP address, with no subnet",
 			"ignored", entryPositions(invalid),
 			"ignored_count", len(invalid), "trusted", len(nets))
 	}

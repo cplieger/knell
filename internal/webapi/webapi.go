@@ -109,9 +109,7 @@ func New(b Beater, deps *Deps) http.Handler {
 	)
 }
 
-// inBeatNamespace reports whether p is the bare /beat prefix or a path under
-// it, checked against both the raw and cleaned spelling because a request can
-// enter the namespace only after cleaning (//beat/api).
+// inBeatNamespace reports whether p is /beat or a path under it.
 func inBeatNamespace(p string) bool {
 	return p == "/beat" || strings.HasPrefix(p, "/beat/")
 }

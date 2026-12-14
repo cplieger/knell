@@ -88,7 +88,7 @@ knell reads its settings from environment variables when it starts and never rel
 | `NODE_NAME` | Names this instance in every notice, at most 256 bytes | container hostname |
 | `LISTEN_ADDR` | TCP listen address of the pings, `host:port` | `:9190` |
 | `OPS_LISTEN_ADDR` | TCP listen address of `/healthz`, `/readyz` and `/metrics`, `host:port`. It must use another port than `LISTEN_ADDR` | `:9191` |
-| `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset, port `9190` answers only an IP address `Host` and port `9191` only knell itself | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset, port `9190` answers only IP-address pings and knell's own, and port `9191` only knell's own | _(unset)_ |
 | `TRUSTED_PROXIES` | Comma-separated IP addresses, one per reverse proxy, whose `X-Forwarded-For` names the real sender | _(unset)_ |
 | `MISSING_REPEAT` | Repeats a beat's missing notice at this interval while it stays missing, such as `6h`. At least `10m`. `0` sends one notice per outage | `0` |
 | `LOG_LEVEL` | `debug`, `info`, `warn` or `error`. An unknown value falls back to `info` | `info` |

@@ -1852,27 +1852,39 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	}
 }
 
-// TestUnsetAllowedHostsAnswersOnlyAddressHosts pins the ping port with
-// ALLOWED_HOSTS unset: a remote job pinging by IP address is recorded, and one
-// pinging by name gets 403 host_not_allowed until the name is listed.
-func TestUnsetAllowedHostsAnswersOnlyAddressHosts(t *testing.T) {
+// TestUnsetAllowedHostsAnswersAddressesAndKnellsOwn pins the ping port with
+// ALLOWED_HOSTS unset: a remote job pinging by IP address is recorded, a
+// loopback peer pinging localhost is knell's own request and recorded, and a
+// remote job pinging by name, localhost included, gets 403 host_not_allowed
+// until the name is listed.
+func TestUnsetAllowedHostsAnswersAddressesAndKnellsOwn(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := New(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
-	for host, want := range map[string]int{"192.0.2.10:9190": http.StatusOK, "[2001:db8::1]:9190": http.StatusOK, "knell:9190": http.StatusForbidden} {
+	tests := []struct {
+		host, peer string
+		want       int
+	}{
+		{"192.0.2.10:9190", "203.0.113.7:44444", http.StatusOK},
+		{"[2001:db8::1]:9190", "203.0.113.7:44444", http.StatusOK},
+		{"localhost:9190", "127.0.0.1:44444", http.StatusOK},
+		{"localhost:9190", "203.0.113.7:44444", http.StatusForbidden},
+		{"knell:9190", "203.0.113.7:44444", http.StatusForbidden},
+	}
+	for _, tt := range tests {
 		req := newBeatRequest(http.MethodPost, "/beat/api", nil)
-		req.Host = host
-		req.RemoteAddr = "203.0.113.7:44444"
+		req.Host = tt.host
+		req.RemoteAddr = tt.peer
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != want {
-			t.Errorf("ping as %q = %d, want %d (body %s)", host, rec.Code, want, rec.Body.String())
+		if rec.Code != tt.want {
+			t.Errorf("ping as %q from %s = %d, want %d (body %s)", tt.host, tt.peer, rec.Code, tt.want, rec.Body.String())
 		}
-		if want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "host_not_allowed") {
-			t.Errorf("ping as %q body = %s, want host_not_allowed", host, rec.Body.String())
+		if tt.want == http.StatusForbidden && !strings.Contains(rec.Body.String(), "host_not_allowed") {
+			t.Errorf("ping as %q from %s body = %s, want host_not_allowed", tt.host, tt.peer, rec.Body.String())
 		}
 	}
-	if len(b.seen) != 2 {
-		t.Errorf("recorded beats = %d, want 2, one per address Host", len(b.seen))
+	if len(b.seen) != 3 {
+		t.Errorf("recorded beats = %d, want 3, one per admitted ping", len(b.seen))
 	}
 }
 

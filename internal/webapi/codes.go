@@ -46,6 +46,8 @@ func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Cod
 	case hostNotAllowed:
 		obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
 	case nonCanonicalPath:
+		// A request can enter /beat only after cleaning (//beat/api), so both
+		// the raw and the cleaned path are checked.
 		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatNamespace(r.URL.Path) || inBeatNamespace(clean) {
 			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
 		}

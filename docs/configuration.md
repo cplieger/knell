@@ -78,11 +78,11 @@ backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 - Save a token file with LF line endings. In a file with CRLF endings every line but the last keeps its carriage return, and knell drops it.
 - A line written token first, `<token>:<beat>`, is dropped for naming a beat not in `BEATS`.
 
-knell drops a line that breaks one of these rules and starts with the rest. It logs one `BEAT_TOKENS lines dropped` warning whose `lines` field lists the line numbers, never a token. A sender whose line was dropped gets `401`. When knell keeps no line at all, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
+knell drops a line that breaks one of these rules and starts with the rest. It logs one `BEAT_TOKENS lines dropped` warning, whose `lines` field holds the first four dropped line numbers, never a token, and `dropped_count` the total. A sender whose line was dropped gets `401`, or, if its token repeats a kept line, is held to that line's beats. When knell keeps no line, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
 
 In compose, write several lines as a YAML block, `BEAT_TOKENS: |`. Prefer `BEAT_TOKENS_FILE` with a Docker secret, so the tokens stay out of `docker inspect` output.
 
-knell drops a token with whitespace at an edge instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all. A token with them never arrives as configured, and every ping would be rejected. A leading space is invisible in the value you read. Rather than quietly change your credential, knell drops the line and logs its number.
+knell drops a token with whitespace at an edge instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all. A token with them never arrives as configured, and every ping would be rejected. A leading space is invisible in the value you read.
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 

@@ -80,12 +80,14 @@ func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
 	return tokens, read, nil
 }
 
-// warnBeatTokenDrops logs, once at start, the lines parseBeatTokens dropped by
-// number, never a byte of them, and what the senders lose.
+// warnBeatTokenDrops logs, once at start, the numbers of the first four lines
+// parseBeatTokens dropped and how many it dropped, never a byte of them, and
+// what the senders lose.
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
-		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes with no whitespace at either edge, no control or invisible character, and used on no other line",
-			"setting", "BEAT_TOKENS", "lines", drops.lines, "source", string(src))
+		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes with no whitespace at either edge, no control or invisible character, valid UTF-8, and used on no other line",
+			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
+			"dropped_count", len(drops.lines), "source", string(src))
 	}
 	switch {
 	case tokens.Set.Len() == 0:

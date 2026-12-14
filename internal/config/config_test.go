@@ -556,11 +556,12 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	if hasToken(cfg, "shorty") {
 		t.Fatal("Load() kept a 6-byte token: the token is the only gate, so a guessable one is a bypassable one")
 	}
-	assertBeatTokenLinesDropped(t, rec, "[1]", "shorty")
+	assertBeatTokenLinesDropped(t, rec, "[1]", 1, "shorty")
 	// Every number in a message must be a bound: the token's own length is an
 	// attribute of a live credential, and this text ships to the log store.
+	// The 8 of UTF-8 names an encoding, not a count.
 	for _, msg := range rec.Messages() {
-		for _, run := range digitRuns(msg) {
+		for _, run := range digitRuns(strings.ReplaceAll(msg, "UTF-8", "")) {
 			if run != strconv.Itoa(minTokenLength) && run != strconv.Itoa(maxTokenLength) {
 				t.Errorf("a warning carries the number %q: %q; only the %d and %d-byte bounds may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
 					run, msg, minTokenLength, maxTokenLength)
@@ -641,7 +642,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 		if hasToken(cfg, atMax+"a") {
 			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block knell reads", maxTokenLength+1, MaxRequestHeaderBytes)
 		}
-		assertBeatTokenLinesDropped(t, rec, "[1]", atMax)
+		assertBeatTokenLinesDropped(t, rec, "[1]", 1, atMax)
 	})
 }
 
@@ -1158,6 +1159,9 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 			if got := rec.CountLevel(slog.LevelWarn, "TRUSTED_PROXIES entries ignored"); got != 1 {
 				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at knell's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
 			}
+			if got := rec.CountLevel(slog.LevelWarn, "List each proxy by its own IP address, with no subnet"); got != 1 {
+				t.Errorf("the dropped-entry warning names no remedy (records %v): a subnet entry valid before the single-address rule reaches here, and the start log is where its operator looks", rec.Records())
+			}
 			if !rec.AttrContains("TRUSTED_PROXIES", "ignored", tt.wantDropped) {
 				t.Errorf("warning %v never names the dropped entry's %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
 			}
@@ -1384,7 +1388,7 @@ func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 			if cfg.BeatTokens.Set.Len() != 0 {
 				t.Errorf("Load() kept %s, want none: neither the padded token nor a trimmed copy may match", tokenSummary(cfg))
 			}
-			assertBeatTokenLinesDropped(t, rec, "[1]", "unit-test-beat-token")
+			assertBeatTokenLinesDropped(t, rec, "[1]", 1, "unit-test-beat-token")
 			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceEnv)) {
 				t.Errorf("the drop warning does not name the plain channel: %v", rec.Records())
 			}
@@ -1423,7 +1427,7 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 			if cfg.BeatTokens.Set.Len() != 0 {
 				t.Errorf("Load() kept %s, want none: the padding is part of the configured credential, so a trimmed copy would answer a value the operator never set", tokenSummary(cfg))
 			}
-			assertBeatTokenLinesDropped(t, rec, "[1]", "unit-test-beat-token")
+			assertBeatTokenLinesDropped(t, rec, "[1]", 1, "unit-test-beat-token")
 			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceFile)) {
 				t.Errorf("the drop warning does not name the file channel: %v", rec.Records())
 			}
@@ -1452,7 +1456,7 @@ func TestLoadDropsANonASCIISpaceEdgedBeatToken(t *testing.T) {
 	if hasToken(cfg, token) {
 		t.Errorf("Load() kept an NBSP-edged token, want it dropped: %s", tokenSummary(cfg))
 	}
-	assertBeatTokenLinesDropped(t, rec, "[1]", token)
+	assertBeatTokenLinesDropped(t, rec, "[1]", 1, token)
 }
 
 // TestLoadKeepsABeatTokenWithInteriorASCIIWhitespaceArmed pins the SCOPE of the
@@ -1525,15 +1529,16 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 			if hasToken(cfg, token) {
 				t.Errorf("Load() kept %q, a token no sender can present as the operator reads it", token)
 			}
-			assertBeatTokenLinesDropped(t, rec, "[1]", token)
+			assertBeatTokenLinesDropped(t, rec, "[1]", 1, token)
 		})
 	}
 }
 
 // TestLoadStartsPastDroppedBeatTokenLines pins the credential-list rule: a bad
 // line is dropped and its line number logged once, never a byte of it, knell
-// starts on the rest, a beat left with no token is named, and a value whose
-// every line is dropped says that knell refuses every ping.
+// starts on the rest, a beat left with no token is named, a value whose every
+// line is dropped says that knell refuses every ping, and a value of many junk
+// lines logs the first four numbers and the full count in one record.
 func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 	t.Run("some lines dropped", func(t *testing.T) {
 		setValidLoadEnv(t)
@@ -1549,7 +1554,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		if !hasToken(cfg, validBeatToken) {
 			t.Error("the valid line was not kept")
 		}
-		assertBeatTokenLinesDropped(t, rec, "[3 4]", "shorty", "no-colon-line", validBeatToken)
+		assertBeatTokenLinesDropped(t, rec, "[3 4]", 2, "shorty", "no-colon-line", validBeatToken)
 		if !rec.HasAttr("gives these beats no usable token", "beats", "backup") {
 			t.Errorf("no warning names the uncovered beat backup: %v", rec.Records())
 		}
@@ -1570,23 +1575,44 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		if cfg.BeatTokens.Set.Len() != 0 {
 			t.Errorf("kept %s, want none", tokenSummary(cfg))
 		}
-		assertBeatTokenLinesDropped(t, rec, "[1 2]", "shorty", "nope")
+		assertBeatTokenLinesDropped(t, rec, "[1 2]", 2, "shorty", "nope")
 		if rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping") != 1 {
 			t.Errorf("want one warning that knell refuses every ping: %v", rec.Records())
 		}
 	})
+	t.Run("many lines dropped", func(t *testing.T) {
+		setValidLoadEnv(t)
+		var raw strings.Builder
+		raw.WriteString("api:" + validBeatToken)
+		for range 1000 {
+			raw.WriteString("\njunk-line")
+		}
+		t.Setenv("BEAT_TOKENS", raw.String())
+		unsetEnv(t, "BEAT_TOKENS_FILE")
+		rec := capture.Default(t)
+
+		if _, err := Load(maxNodeNameBytes); err != nil {
+			t.Fatalf("Load() = %v, want nil", err)
+		}
+		assertBeatTokenLinesDropped(t, rec, "[2 3 4 5]", 1000, "junk-line", validBeatToken)
+	})
 }
 
 // assertBeatTokenLinesDropped asserts one BEAT_TOKENS lines-dropped warning
-// naming the setting and lines, rendered as slog renders []int, and that no
+// naming the setting, lines, rendered as slog renders []int, count as
+// dropped_count, the repeated-token outcome and the UTF-8 rule, and that no
 // record holds any of secrets.
-func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, secrets ...string) {
+func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, count int, secrets ...string) {
 	t.Helper()
 	if n := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS lines dropped"); n != 1 {
 		t.Errorf("BEAT_TOKENS lines dropped warnings = %d, want 1: %v", n, rec.Records())
 	}
-	if !rec.HasAttr("BEAT_TOKENS lines dropped", "lines", lines) || !rec.HasAttr("BEAT_TOKENS lines dropped", "setting", "BEAT_TOKENS") {
-		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s: %v", lines, rec.Records())
+	if !rec.HasAttr("BEAT_TOKENS lines dropped", "lines", lines) || !rec.HasAttr("BEAT_TOKENS lines dropped", "setting", "BEAT_TOKENS") ||
+		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
+		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
+	}
+	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "valid UTF-8, and used on no other line") != 1 {
+		t.Errorf("the drop warning omits the repeated-token outcome or a token rule NewTokenSet enforces: %v", rec.Messages())
 	}
 	for _, secret := range secrets {
 		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
