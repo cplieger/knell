@@ -47,9 +47,9 @@ func (c *gateClock) advance(d time.Duration) {
 // for beat b, on a limiter driven by clock.
 func newGateHandler(t *testing.T, b *fakeBeater, clock *gateClock) http.Handler {
 	t.Helper()
-	set, err := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
-	if err != nil {
-		t.Fatal(err)
+	set, refused := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
+	if len(refused.Positions) > 0 {
+		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
 	limiter, err := newLimiter(time.Hour, clock.Now)
 	if err != nil {
@@ -419,9 +419,9 @@ func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	b := &blockingBeater{entered: make(chan struct{}), release: make(chan struct{})}
 	b.known = map[string]bool{"a": true, "b": true}
 	clock := &gateClock{now: time.Unix(1_700_000_000, 0)}
-	set, err := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
-	if err != nil {
-		t.Fatal(err)
+	set, refused := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
+	if len(refused.Positions) > 0 {
+		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
 	limiter, err := newLimiter(time.Hour, clock.Now)
 	if err != nil {

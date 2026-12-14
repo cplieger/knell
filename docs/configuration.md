@@ -69,18 +69,20 @@ backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 
 - Each line is `<beats>:<token>`, where `<beats>` is one id from `BEATS`, or several joined with `+` for a sender that pings each of them. The line splits at its first colon, so a token may hold a colon or a comma.
 - A token pings only the beats its line names. A valid token on another beat is answered `403 beat_not_allowed`.
-- Every beat in `BEATS` needs a line. A beat with none could never be pinged, so it stops startup.
-- One token may not appear on two lines, because it would ping the beats of both. Two lines may name one beat, which lets you move a job to a new token without a gap.
-- Blank lines are skipped. At most 128 lines, two per beat.
+- Every beat in `BEATS` needs a line. knell logs a warning naming each beat that no kept line covers, and reports that beat missing at its deadline.
+- One token may not appear on two lines, because it would ping the beats of both. knell keeps the first of those lines and drops the others. Two lines may name one beat, which lets you move a job to a new token without a gap.
+- Blank lines are skipped. knell keeps at most 128 lines, two per beat, and drops any later line.
 - Each token is 16 to 512 bytes. `openssl rand -hex 16` makes a 32-character token.
-- Each token is checked exactly as written. One with leading or trailing spaces, tabs or a carriage return is refused.
-- A token with a control character HTTP forbids in a header is refused. So is one with an invisible character, such as a zero-width space or a bidi control, or with bytes that are not valid UTF-8.
-- Save a token file with LF line endings. In a file with CRLF endings every line but the last keeps its carriage return, and knell refuses it.
-- A refusal names the line number, never the token. A line written token first, `<token>:<beat>`, is refused for naming a beat not in `BEATS`.
+- Each token is checked exactly as written. One with whitespace at either edge, such as a space, a tab, a carriage return or a Unicode space, is dropped.
+- A token with a control character HTTP forbids in a header is dropped. So is one with an invisible character, such as a zero-width space or a bidi control, or with bytes that are not valid UTF-8.
+- Save a token file with LF line endings. In a file with CRLF endings every line but the last keeps its carriage return, and knell drops it.
+- A line written token first, `<token>:<beat>`, is dropped for naming a beat not in `BEATS`.
+
+knell drops a line that breaks one of these rules and starts with the rest. It logs one `BEAT_TOKENS lines dropped` warning, whose `lines` field holds the first four dropped line numbers, never a token, and `dropped_count` the total. A sender whose line was dropped gets `401`, or, if its token repeats a kept line, is held to that line's beats. When knell keeps no line, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
 
 In compose, write several lines as a YAML block, `BEAT_TOKENS: |`. Prefer `BEAT_TOKENS_FILE` with a Docker secret, so the tokens stay out of `docker inspect` output.
 
-knell refuses whitespace instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all. A token with them never arrives as configured, and every ping would be rejected. A leading space is invisible in the value you read. Rather than quietly change your credential, knell stops and names the problem.
+knell drops a token with whitespace at an edge instead of trimming it. HTTP strips a trailing space or tab from a header and cannot carry a line break at all. A token with them never arrives as configured, and every ping would be rejected. A leading space is invisible in the value you read.
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 
@@ -113,21 +115,22 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 `ALLOWED_HOSTS` is a comma-separated list of exact `Host` names to serve, such as `knell.internal,192.0.2.10`. Each entry is a bare hostname or IP with an optional port, with no scheme, path or CIDR.
 
-- Unset, knell answers every `Host`.
-- Set, a request with any other `Host` is refused with `403 host_not_allowed` on both ports. This is what blocks DNS rebinding from a browser inside your network.
-- It covers `/healthz`, `/readyz` and `/metrics` on port `9191` too, so list every name your probes and your Prometheus scraper use, such as the compose service name `knell`.
+- Unset, port `9190` answers a ping whose `Host` is an IP address, such as `192.0.2.10:9190`, and port `9191` answers only knell's own requests.
+- Set, port `9190` also answers the names it lists, and port `9191` answers the names and addresses it lists. Any other `Host` is refused with `403 host_not_allowed`. This is what blocks DNS rebinding from a browser inside your network.
+- Port `9191` serves `/healthz`, `/readyz` and `/metrics`, and answers an IP address only when the list holds it. List every name and address your probes and your Prometheus scraper use, such as the compose service name `knell`.
+- A job on the Docker host that pings `localhost:9190` sends a name. List `localhost`, or have the job ping `127.0.0.1:9190` instead.
 - knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped answers only knell's own requests.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped acts as an unset one.
 - The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
 
 ## Trusted proxies
 
-`TRUSTED_PROXIES` lists the reverse proxies in front of knell as comma-separated CIDRs or bare IPs, such as `192.0.2.0/24,198.51.100.5`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
+`TRUSTED_PROXIES` lists the reverse proxies in front of knell as comma-separated IP addresses, one per proxy, such as `192.0.2.7,198.51.100.5`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
 
 - Unset, knell honors no forwarded header and `client_ip` is the connecting address.
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
-- List exactly those hops. A range wider than your proxies lets anything inside it choose its own `client_ip`.
-- A malformed entry is logged and dropped, and startup goes on.
+- List exactly those hops, each by its own address.
+- A malformed entry, or one naming a subnet such as `192.0.2.0/24`, is logged and dropped, and startup goes on.
 
 ## Log level
 
@@ -135,7 +138,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 ## Startup summary
 
-After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `any` or `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=any`, so check that field after you set it. While `ALLOWED_HOSTS` is unset, knell also logs a warning at startup.
+After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it. While `ALLOWED_HOSTS` lists no host, knell also logs a warning at startup.
 
 ## What stops startup
 
@@ -148,9 +151,7 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a `NODE_NAME` over 256 bytes,
 - an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
 - a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
-- a `BEAT_TOKENS` that is unset or empty, or has more than 128 lines,
-- a `BEAT_TOKENS` line with no colon or naming a beat not in `BEATS`, a beat no line names, or a token on two lines,
-- a token outside 16 to 512 bytes, wrapped in whitespace, or carrying a forbidden control character, an invisible character or invalid UTF-8,
+- a `BEAT_TOKENS` that is unset or empty,
 - a `_FILE` variable that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
 - a listen address it cannot bind.

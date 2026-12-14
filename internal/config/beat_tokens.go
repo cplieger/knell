@@ -21,11 +21,20 @@ const maxBeatTokenEntries = 2 * maxBeats
 const beatSetSeparator = "+"
 
 // BeatTokens is the parsed BEAT_TOKENS: the token set every ping is matched
-// against, and for each entry, in the set's order, the beat ids its token may
-// ping. It keeps no token after Load: TokenSet holds digests only.
+// against, and for each token NewTokenSet was given, in that order, the beat
+// ids it may ping. Covers stays aligned with those tokens, dropped ones
+// included, because Match answers an index into them and never a dropped one.
+// It keeps no token after Load: TokenSet holds digests only.
 type BeatTokens struct {
 	Set    httpserver.TokenSet
 	Covers [][]string
+}
+
+// tokenDrops is what parseBeatTokens left out: the BEAT_TOKENS line numbers it
+// dropped, ascending, and the beats from BEATS no kept line covers.
+type tokenDrops struct {
+	lines     []int
+	uncovered []string
 }
 
 // errBeatTokensSetButEmpty and errBeatTokensRequired are the two diagnoses an
@@ -59,10 +68,11 @@ func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
 		}
 		return BeatTokens{}, read, err
 	}
-	tokens, err := parseBeatTokens(raw, beats)
+	tokens, drops, err := parseBeatTokens(raw, beats)
 	if err != nil {
 		return BeatTokens{}, read, fileSourcedValueError("BEAT_TOKENS", read.src, err)
 	}
+	warnBeatTokenDrops(tokens, drops, read.src)
 	if removedBeatTokenSet() {
 		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored. Unset it to keep the old credential out of the process environment",
 			"variables", strings.Join(removedBeatTokenVars, ","))
@@ -70,71 +80,95 @@ func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
 	return tokens, read, nil
 }
 
+// warnBeatTokenDrops logs, once at start, the numbers of the first four lines
+// parseBeatTokens dropped and how many it dropped, never a byte of them, and
+// what the senders lose.
+func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
+	if len(drops.lines) > 0 {
+		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes with no whitespace at either edge, no control or invisible character, valid UTF-8, and used on no other line",
+			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
+			"dropped_count", len(drops.lines), "source", string(src))
+	}
+	switch {
+	case tokens.Set.Len() == 0:
+		slog.Warn("BEAT_TOKENS kept no token, so knell refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names",
+			"setting", "BEAT_TOKENS")
+	case len(drops.uncovered) > 0:
+		slog.Warn("BEAT_TOKENS gives these beats no usable token, so no job can ping them and each is reported missing at its deadline. Add a line for each",
+			"setting", "BEAT_TOKENS", "beats", strings.Join(drops.uncovered, ","))
+	}
+}
+
 // parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
 // split at the first colon, where <beats> is one beat id or several joined
 // with "+". Blank lines are skipped. A line break is the only separator,
-// because checkBeatToken refuses CR and LF inside a token. No error quotes a
-// byte of an entry, since an entry written token-first puts the secret where
-// the beat ids belong: errors name the line number and ids from BEATS only.
-func parseBeatTokens(raw string, beats []Beat) (BeatTokens, error) {
+// because NewTokenSet drops a token holding CR or LF. A line with no colon, a
+// beat not in BEATS, a token under minTokenLength, a line past
+// maxBeatTokenEntries and every token NewTokenSet drops are left out by line
+// number, never a byte, since a line written token-first puts the secret where
+// the beat ids belong. Only a value with no entry at all is an error.
+func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
 	configured := make(map[string]bool, len(beats))
 	for _, b := range beats {
 		configured[b.ID] = true
 	}
 	var (
-		tokens []string
-		lines  []int
-		out    BeatTokens
+		tokens  []string
+		lines   []int
+		out     BeatTokens
+		drops   tokenDrops
+		entries bool
 	)
-	covered := make(map[string]bool, len(beats))
 	for i, line := range strings.Split(raw, "\n") {
 		n := i + 1
 		if strings.Trim(line, asciiWhitespace) == "" {
 			continue
 		}
-		ids, token, err := parseBeatTokenEntry(line, configured, n)
-		if err != nil {
-			return BeatTokens{}, err
-		}
-		if len(tokens) == maxBeatTokenEntries {
-			return BeatTokens{}, fmt.Errorf("BEAT_TOKENS has more than %d entries, two per beat at the %d-beat maximum", maxBeatTokenEntries, maxBeats)
-		}
-		for _, id := range ids {
-			covered[id] = true
+		entries = true
+		ids, token, ok := parseBeatTokenEntry(line, configured)
+		if !ok || len(tokens) == maxBeatTokenEntries {
+			drops.lines = append(drops.lines, n)
+			continue
 		}
 		tokens = append(tokens, token)
 		lines = append(lines, n)
 		out.Covers = append(out.Covers, ids)
 	}
-	if len(tokens) == 0 {
-		return BeatTokens{}, errBeatTokensSetButEmpty
+	if !entries {
+		return BeatTokens{}, tokenDrops{}, errBeatTokensSetButEmpty
 	}
-	if uncovered := uncoveredBeats(beats, covered); len(uncovered) > 0 {
-		return BeatTokens{}, fmt.Errorf("BEAT_TOKENS gives no token to %s, so no job could ever ping it and it would be reported missing at every deadline. Add an entry for each", strings.Join(uncovered, ", "))
+	set, refused := httpserver.NewTokenSet(tokens)
+	covered := make(map[string]bool, len(beats))
+	for i, ids := range out.Covers {
+		if slices.Contains(refused.Positions, i) {
+			continue
+		}
+		for _, id := range ids {
+			covered[id] = true
+		}
 	}
-	set, err := httpserver.NewTokenSet(tokens)
-	if err != nil {
-		return BeatTokens{}, tokenSetError(err, lines)
+	for _, p := range refused.Positions {
+		drops.lines = append(drops.lines, lines[p])
 	}
+	slices.Sort(drops.lines)
+	drops.uncovered = uncoveredBeats(beats, covered)
 	out.Set = set
-	return out, nil
+	return out, drops, nil
 }
 
-// parseBeatTokenEntry parses line n, one <beats>:<token> entry, into its
-// beat ids and its token.
-func parseBeatTokenEntry(line string, configured map[string]bool, n int) (ids []string, token string, err error) {
+// parseBeatTokenEntry parses one <beats>:<token> line into its beat ids and its
+// token, or reports false for a line with no colon, a beat not in BEATS or a
+// token shorter than minTokenLength.
+func parseBeatTokenEntry(line string, configured map[string]bool) (ids []string, token string, ok bool) {
 	left, token, found := strings.Cut(line, ":")
-	if !found {
-		return nil, "", fmt.Errorf("BEAT_TOKENS line %d has no colon. Each line is <beats>:<token>, such as backup:<token> or backup+offsite:<token>", n)
+	if !found || len(token) < minTokenLength {
+		return nil, "", false
 	}
-	ids, err = parseBeatSet(left, configured, n)
-	if err != nil {
-		return nil, "", err
+	ids, ok = parseBeatSet(left, configured)
+	if !ok {
+		return nil, "", false
 	}
-	if tokenErr := checkBeatToken(token, n); tokenErr != nil {
-		return nil, "", tokenErr
-	}
-	return ids, token, nil
+	return ids, token, true
 }
 
 // uncoveredBeats lists, in BEATS order, the beats no entry covers.
@@ -149,60 +183,18 @@ func uncoveredBeats(beats []Beat, covered map[string]bool) []string {
 }
 
 // parseBeatSet parses an entry's <beats>: one or more beat ids joined with
-// "+", each in BEATS. An id given twice is inert and kept once.
-func parseBeatSet(left string, configured map[string]bool, line int) ([]string, error) {
+// "+", each in BEATS, or reports false. An id given twice is inert and kept
+// once.
+func parseBeatSet(left string, configured map[string]bool) ([]string, bool) {
 	var ids []string
 	for id := range strings.SplitSeq(left, beatSetSeparator) {
 		id = strings.Trim(id, asciiWhitespace)
 		if !beatIDPattern.MatchString(id) || !configured[id] {
-			return nil, fmt.Errorf("BEAT_TOKENS line %d names a beat that is not in BEATS. Each line is <beats>:<token>, the beat ids first, joined with +", line)
+			return nil, false
 		}
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
-	return ids, nil
-}
-
-// tokenSetError maps NewTokenSet's refusal of a repeated token, the one its
-// earlier checks leave, to BEAT_TOKENS line numbers.
-func tokenSetError(err error, lines []int) error {
-	var tse *httpserver.TokenSetError
-	if errors.As(err, &tse) && errors.Is(err, httpserver.ErrTokenRepeated) {
-		return fmt.Errorf("BEAT_TOKENS line %d repeats the token of line %d, so one token would ping the beats of both. Give each its own token, or join the beats on one line with +", lines[tse.Index], lines[tse.First])
-	}
-	return fmt.Errorf("BEAT_TOKENS could not be loaded: %w", err)
-}
-
-// beatTokenFieldError words httpserver.CheckFieldValue's refusal of line's token.
-func beatTokenFieldError(err error, line int) error {
-	switch {
-	case errors.Is(err, httpserver.ErrFieldInvisible):
-		return fmt.Errorf("BEAT_TOKENS line %d has a token with an invisible character, such as a zero-width space or a bidi control, so the token you read is not the one a sender must present. Retype it, or use `openssl rand -hex 16`", line)
-	case errors.Is(err, httpserver.ErrFieldInvalidUTF8):
-		return fmt.Errorf("BEAT_TOKENS line %d has a token that is not valid UTF-8, so it cannot be read or retyped as written. Use `openssl rand -hex 16`", line)
-	default:
-		return fmt.Errorf("BEAT_TOKENS line %d has a token with a control character that HTTP forbids in a header value, so no sender can present it. Use a token of at least %d printable characters", line, minTokenLength)
-	}
-}
-
-// checkBeatToken validates one entry's token as the exact credential senders
-// present, or refuses it naming its line. It never rewrites the value: edge
-// ASCII whitespace and interior forbidden bytes are refused rather than
-// trimmed, since such a token is unsendable as written or unreadable in the
-// value the operator holds.
-func checkBeatToken(token string, line int) error {
-	if strings.Trim(token, asciiWhitespace) != token {
-		return fmt.Errorf("BEAT_TOKENS line %d has a token with leading or trailing ASCII whitespace. A trailing space or tab is stripped from the header on the wire, CR, LF, VT and FF cannot be sent in one, and a leading one is invisible in the value you read, so the token would never match. Remove the whitespace, and save the file with LF line endings", line)
-	}
-	if err := httpserver.CheckFieldValue(token); err != nil {
-		return beatTokenFieldError(err, line)
-	}
-	if len(token) < minTokenLength {
-		return fmt.Errorf("BEAT_TOKENS line %d has a token shorter than the %d-byte minimum. A token short enough to guess lets a stranger who can reach this port keep the beats on that line reading fresh while their jobs are dead. Use `openssl rand -hex 16`", line, minTokenLength)
-	}
-	if len(token) > maxTokenLength {
-		return fmt.Errorf("BEAT_TOKENS line %d has a token longer than the %d-byte maximum, the token's share of the %d-byte header block knell reads. A real token is far shorter, so check that BEAT_TOKENS_FILE names the token file and not a bundle the mount picked up", line, maxTokenLength, MaxRequestHeaderBytes)
-	}
-	return nil
+	return ids, true
 }

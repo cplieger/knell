@@ -6,11 +6,13 @@
 # Evaluate them from a second vantage point. Keep LOG_LEVEL at its info default.
 # The level renders UPPERCASE, so matchers read `level=ERROR`. Thresholds,
 # windows and severity labels are starting points. Set the `container` selector
-# to the label your collector sets. docs/monitoring.md explains each rule.
+# to the label your collector sets. docs/monitoring.md lists each rule and
+# docs/alerts.md explains it.
 groups:
   - name: knell
     rules:
-      # Startup fails before the listener binds, so no metric can carry this.
+      # Most exits happen before the listener binds, so no metric can carry
+      # this.
       - alert: KnellExitedWithError
         expr: |
           sum by (container) (count_over_time(

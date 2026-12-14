@@ -7,7 +7,7 @@
 # Every series they read is registered at startup and every counter starts at
 # zero, so no rule needs an option set first. Thresholds, windows and severity
 # labels are starting points. Match the `job` selector to your scrape config.
-# docs/monitoring.md explains each rule.
+# docs/monitoring.md lists each rule and docs/alerts.md explains it.
 groups:
   - name: knell
     rules:

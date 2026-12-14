@@ -56,8 +56,8 @@ type Refusal string
 // The refusal reasons are the legal values of reasonLabel, naming the CAUSE
 // rather than the status code (already visible on http_requests_total).
 const (
-	// RefusalNonCanonicalBeatPath is a /beat spelling net/http would rewrite
-	// before routing, refused 404 by internal/webapi.
+	// RefusalNonCanonicalBeatPath is a /beat spelling httpserver.CanonicalPaths
+	// refuses 400 non_canonical_path.
 	RefusalNonCanonicalBeatPath Refusal = "non_canonical_beat_path"
 	// RefusalHostNotAllowed is a request whose Host is not in ALLOWED_HOSTS.
 	RefusalHostNotAllowed Refusal = "host_not_allowed"
@@ -235,7 +235,7 @@ var beatsRecordedWhileThrottled = measure.NewLabeledCounter(
 )
 
 // httpRequests counts every served HTTP request by matched route template,
-// method and status. It is the only view of a 404, 405 or 503 ping; refused
+// method and status. It is the only view of a 400, 404, 405 or 503 ping; refused
 // tokens also move authFailures.
 var httpRequests = measure.NewLabeledCounter(
 	"http_requests_total",

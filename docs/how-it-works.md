@@ -62,9 +62,10 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | Status | Meaning |
 | --- | --- |
 | `200` | The ping was recorded |
-| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` |
-| `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is not in `ALLOWED_HOSTS` |
-| `404` | `unknown_beat`: the id is not in `BEATS`, or the URL has an empty, extra or repeated path segment |
+| `400` | `non_canonical_path`: the URL has a repeated slash, or a `.` or `..` segment, written plain or percent-encoded |
+| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept |
+| `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
+| `404` | `unknown_beat`: the id is not in `BEATS`, or the URL has an empty or extra path segment |
 | `405` | `method_not_allowed`: any method other than `POST` |
 | `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded |
 | `431` | The request headers are larger than 8704 bytes |

@@ -498,8 +498,9 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv, a process-global slog default, a
 	// process-wide signal.
 	addr, opsAddr := prepareLifecycleRun(t, "host-gate")
-	// Every other lifecycle boot leaves ALLOWED_HOSTS unset (the policy is
-	// then inactive and admits any Host), so this is the variable under test.
+	// Every other lifecycle boot leaves ALLOWED_HOSTS unset (the policy then
+	// lists no host and admits only loopback and IP-address Hosts), so this is
+	// the variable under test.
 	t.Setenv("ALLOWED_HOSTS", "knell.internal")
 
 	r := startLifecycleRun(t)
@@ -516,8 +517,14 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	if allowedStatus, allowedBody := getHealthzAsHost(t, opsAddr, "knell.internal"); allowedStatus != http.StatusOK {
 		t.Errorf("request with the configured Host = %d, want 200: the allowlist must admit the hostname the operator configured (body %s)", allowedStatus, allowedBody)
 	}
+	// An unlisted address that names no local host: the ping policy admits it
+	// (IP literals), the ops policy must not, so run() wires the ops listener
+	// to cfg.OpsAllowedHosts.
+	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:9191"); status != http.StatusForbidden {
+		t.Errorf("ops request with an unlisted address Host = %d, want 403: the ops listener got the ping listener's policy (body %s)", status, body)
+	}
 
-	// The ping listener applies the same policy: run() must wire it into both.
+	// ALLOWED_HOSTS covers the ping listener too.
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/beat/host-gate", nil)
 	if err != nil {
 		t.Fatalf("building the beat request: %v", err)
@@ -622,7 +629,7 @@ func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
 	// Loopback, because that is what the socket peer of the request below is:
 	// the trusted set has to contain the PEER for a forwarded header to be
 	// consulted at all. Every other lifecycle boot leaves the variable unset.
-	t.Setenv("TRUSTED_PROXIES", "127.0.0.0/8")
+	t.Setenv("TRUSTED_PROXIES", "127.0.0.1")
 	// Installed before the boot: slogx.Setup resolves its output writer when
 	// run() calls it, so a later swap would not be seen.
 	logs := captureRunLog(t)
@@ -1035,7 +1042,7 @@ func TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog(t *tes
 		t.Fatal("ErrorLog is nil, so net/http's connection-level errors go to the standard logger: an accept failure -- a whole-service outage here -- arrives as an unstructured, level-less line")
 	}
 
-	srv.ErrorLog.Print("http: Accept error: accept tcp [::]:9190: too many open files; retrying in 5ms")
+	srv.ErrorLog.Print("http: Accept error: httpserver: the listener could not accept a connection: too many open files; retrying in 5ms")
 
 	if n := rec.CountLevel(slog.LevelError, "Accept error"); n != 1 {
 		t.Errorf("accept-error lines at ERROR = %d, want 1: knell's only job is answering pings, so an accept failure is an outage rather than a degradation; records = %v", n, rec.Records())

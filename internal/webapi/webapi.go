@@ -41,8 +41,8 @@ type Beater interface {
 
 // Deps carries what the composition root supplies to the ping listener.
 type Deps struct {
-	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS). An inactive
-	// policy accepts every Host; an active one is what breaks DNS rebinding.
+	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS), what breaks DNS
+	// rebinding. A nil policy accepts every Host.
 	Hosts *httpserver.HostPolicy
 	// Tokens are the configured beat tokens, and Covers[i] the beat ids token
 	// i may ping. The zero TokenSet matches nothing, so every ping is refused.
@@ -54,7 +54,7 @@ type Deps struct {
 	// Limiter bounds failed tokens per client and across clients
 	// (NewLimiter). Required.
 	Limiter *httpserver.FailureLimiter
-	// TrustedProxies is the reverse-proxy CIDR set client_ip is resolved
+	// TrustedProxies holds the reverse-proxy addresses client_ip is resolved
 	// against. Empty honors no X-Forwarded-For, the spoof-proof default.
 	TrustedProxies []netip.Prefix
 }
@@ -87,7 +87,7 @@ func New(b Beater, deps *Deps) http.Handler {
 	return httpserver.Chain(mux,
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
-		// WithRecordRouteMetric is the only scrape view of a 404, 405 or 503
+		// WithRecordRouteMetric is the only scrape view of a 400, 404, 405 or 503
 		// ping; refused tokens also move knell_auth_failures_total.
 		httpserver.Logging(
 			httpserver.WithMaxLoggedPath(loggedPathCap),
@@ -104,32 +104,12 @@ func New(b Beater, deps *Deps) http.Handler {
 		httpserver.Recoverer(httpserver.WithRecoverResponder(Errors)),
 		deps.Hosts.Middleware(),
 		// Inside the Host policy, so a refused Host is refused as a Host (403)
-		// and not as an unknown beat.
-		canonicalBeatPath,
+		// and not as a non-canonical path.
+		httpserver.CanonicalPaths(Errors),
 	)
 }
 
-// canonicalBeatPath refuses a /beat request whose path net/http would rewrite
-// before route matching: ServeMux sanitizes repeated slashes and dot segments
-// before pattern selection, so /beat//, /beat/./api and //beat/api would
-// otherwise answer 307 -- a success status to the documented `curl -fsS`
-// sender.
-func canonicalBeatPath(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := r.URL.Path
-		clean, canonical := httpserver.CanonicalRequestPath(raw)
-		if !canonical && (inBeatNamespace(raw) || inBeatNamespace(clean)) {
-			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
-			writeUnknownBeat(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// inBeatNamespace reports whether p is the bare /beat prefix or a path under
-// it, checked against both the raw and cleaned spelling because a request can
-// enter the namespace only after cleaning (//beat/api).
+// inBeatNamespace reports whether p is /beat or a path under it.
 func inBeatNamespace(p string) bool {
 	return p == "/beat" || strings.HasPrefix(p, "/beat/")
 }
@@ -142,8 +122,7 @@ func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeUnknownBeat refuses a ping that names no configured beat. It answers
-// every /beat path the route table matches and every non-canonical one
-// canonicalBeatPath refuses.
+// every /beat path the route table matches but the beat route.
 func writeUnknownBeat(w http.ResponseWriter, r *http.Request) {
 	Errors(w, r, http.StatusNotFound, "unknown_beat", "no beat at this URL")
 }
@@ -180,11 +159,14 @@ func MetricsHandler() http.Handler {
 	)
 }
 
-// HostPolicyOptions is the ALLOWED_HOSTS policy shape knell ships: exempt for
-// knell's own probe (httpserver.WithLoopbackExempt), refusing through Errors.
+// HostPolicyOptions is the ping listener's ALLOWED_HOSTS policy shape: exempt
+// for knell's own probe (httpserver.WithLoopbackExempt), admitting a Host that
+// is an IP address so a job that pings by address needs no entry, and refusing
+// through Errors.
 func HostPolicyOptions() []httpserver.HostAllowlistOption {
 	return []httpserver.HostAllowlistOption{
 		httpserver.WithLoopbackExempt(true),
+		httpserver.WithIPLiteralHosts(true),
 		httpserver.WithHostResponder(Errors),
 	}
 }

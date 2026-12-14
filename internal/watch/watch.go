@@ -731,7 +731,7 @@ func logPendingLoss(p pendingLoss) {
 	if p.lost == 0 {
 		// Named rather than silent: a beat that returns inside the
 		// post-restart grace window ends the outage with no notice ever
-		// sent (README "Alerting", KnellRestartChurn).
+		// sent (docs/monitoring.md "Alerting", KnellRestartChurn).
 		slog.Info("shutting down with an ongoing outage, its notice arrives only if the outage outlives the post-restart deadline",
 			"beat", p.id, "still_ongoing", p.ongoing)
 		return

@@ -161,13 +161,12 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 	if !rec.HasAttr("configuration loaded", "beats", "1") {
 		t.Errorf("startup summary omits the beat count: %v", rec.Messages())
 	}
-	// The Host allowlist's OFF state has to reach the shipped line, because it
-	// is the one knell is otherwise silent about: a misspelled ALLOWED_HOSTS
-	// reads as unset, draws no parse warning, and leaves the DNS-rebinding guard
-	// off while the operator believes it is armed. cfg carries no policy here,
-	// which is also the nil-safety check for the attr.
-	if !rec.HasAttr("configuration loaded", "allowed_hosts", "any") {
-		t.Errorf("allowed_hosts should report any when no allowlist is configured: %v", rec.Messages())
+	// The empty list has to reach the shipped line: a misspelled ALLOWED_HOSTS
+	// reads as unset and draws no parse warning, while every named Host is
+	// refused. cfg carries no policy here, which is also the nil-safety check
+	// for the attr.
+	if !rec.HasAttr("configuration loaded", "allowed_hosts", "allowlist(0)") {
+		t.Errorf("allowed_hosts should report allowlist(0) when no host is listed: %v", rec.Messages())
 	}
 	if !rec.Contains("watching beat") || !rec.AttrContains("watching beat", "beat", "api") {
 		t.Errorf("per-beat startup line missing: %v", rec.Messages())
@@ -188,9 +187,9 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 		ListenAddr: ":9190",
 		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
-	tokens, err := httpserver.NewTokenSet([]string{testBeatToken})
-	if err != nil {
-		t.Fatal(err)
+	tokens, refused := httpserver.NewTokenSet([]string{testBeatToken})
+	if len(refused.Positions) > 0 {
+		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
 	cfg.BeatTokens = config.BeatTokens{Set: tokens, Covers: [][]string{{"api"}}}
 
@@ -274,7 +273,7 @@ func TestRunFailsFastWhenTheListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error; an address already in use must fail the boot instead of leaving the watcher alerting behind a listener nothing can reach")
 	}
-	if !strings.HasPrefix(err.Error(), "LISTEN_ADDR: ") {
+	if !strings.Contains(err.Error(), "cannot listen on LISTEN_ADDR") {
 		t.Fatalf("run() = %v, want the bind failure surfaced to the caller, naming LISTEN_ADDR", err)
 	}
 	if !errors.Is(err, syscall.EADDRINUSE) {
@@ -304,7 +303,7 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error for the operations port")
 	}
-	if !strings.HasPrefix(err.Error(), "OPS_LISTEN_ADDR: ") {
+	if !strings.Contains(err.Error(), "cannot listen on OPS_LISTEN_ADDR") {
 		t.Fatalf("run() = %v, want the bind failure naming OPS_LISTEN_ADDR", err)
 	}
 }
@@ -322,7 +321,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 
 	bindFailure := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
 
-	got := classifyBindError(t.Context(), "LISTEN_ADDR", bindFailure)
+	got := classifyBindError(t.Context(), bindFailure)
 	if got == nil {
 		t.Fatal("classifyBindError(live ctx) = nil, want the bind failure surfaced so the boot fails instead of running as a switch nothing can reach")
 	}
@@ -339,7 +338,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// A bind the signal itself cancelled: the error carries the cancellation, so
 	// this is the clean stop.
 	cancelledListen := fmt.Errorf("listen tcp :9190: %w", context.Canceled)
-	if got := classifyBindError(stopped, "LISTEN_ADDR", cancelledListen); got != nil {
+	if got := classifyBindError(stopped, cancelledListen); got != nil {
 		t.Errorf("classifyBindError(cancelled listen) = %v, want nil: a signal arriving before the bind is a clean stop, not a boot failure", got)
 	}
 	if !rec.Contains("shutting down before the listener was bound") {
@@ -350,7 +349,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 	// conflict: the cancelled context is not evidence about this error, and
 	// swallowing it would exit 0 having never bound the listener a quorum
 	// depends on.
-	if got := classifyBindError(stopped, "LISTEN_ADDR", bindFailure); got == nil {
+	if got := classifyBindError(stopped, bindFailure); got == nil {
 		t.Error("classifyBindError(cancelled ctx, genuine bind failure) = nil, want the failure surfaced: a cancelled context is not evidence that THIS error was the shutdown")
 	}
 }
@@ -364,7 +363,7 @@ func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
 func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 	t.Parallel()
 
-	serveFailure := errors.New("accept tcp [::]:9190: use of closed network connection")
+	serveFailure := errors.New("httpserver: the listener could not accept a connection: use of closed network connection")
 	// The shape httpserver.Run returns for a grace expiry: the origin sentinel
 	// wrapping the deadline that produced it.
 	graceExpired := fmt.Errorf("%w: %w", httpserver.ErrShutdownGraceExpired, context.DeadlineExceeded)
@@ -409,49 +408,29 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 	}
 }
 
-// TestLogConfigWarnsWhileEveryHostIsServed pins the startup WARN a wide
-// posture owes: ALLOWED_HOSTS unset answers every Host, so the summary says so
-// at WARN, and a set allowlist draws no warning.
-func TestLogConfigWarnsWhileEveryHostIsServed(t *testing.T) {
+// TestLogConfigWarnsWhileNoHostIsListed pins the startup WARN an empty
+// ALLOWED_HOSTS owes: the ping port then answers only IP-address Hosts and
+// knell's own requests, and the ops port only knell's own, so the summary says
+// so at WARN, and a list naming a host draws no warning.
+func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS is unset, so knell answers every Host. Set it to the names your jobs, probes and scraper use"
+	const warning = "ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use"
+	blank, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", nil)
+	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "empty": blank} {
+		rec := capture.Default(t)
+		logConfig(&config.Config{AllowedHosts: policy})
+		if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
+			t.Errorf("warnings with a %s policy = %d, want 1", name, got)
+		}
+	}
+	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"knell.example"})
+	if len(refused.Setting) > 0 {
+		t.Fatal(refused.Setting)
+	}
 	rec := capture.Default(t)
-	logConfig(&config.Config{})
-	if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
-		t.Errorf("warnings with ALLOWED_HOSTS unset = %d, want 1", got)
-	}
-	policy, invalid := httpserver.ParseHostList([]string{"knell.example"})
-	if len(invalid) > 0 {
-		t.Fatal(invalid)
-	}
-	rec = capture.Default(t)
 	logConfig(&config.Config{AllowedHosts: policy})
 	if got := rec.CountExact(warning); got != 0 {
 		t.Errorf("warnings with ALLOWED_HOSTS set = %d, want 0", got)
-	}
-}
-
-// TestOpsHostPolicyLeavesAnUnsetListOff pins that the operations listener
-// gets no HostPolicy while ALLOWED_HOSTS is unset: ListenOps checks even an
-// inactive policy a HostPolicy returns, so passing one would refuse every
-// remote scraper the ping listener's documented default still answers. A set
-// list hands the listener the ping listener's own policy.
-func TestOpsHostPolicyLeavesAnUnsetListOff(t *testing.T) {
-	t.Parallel()
-
-	blank, _ := httpserver.ParseHostList([]string{""})
-	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "blank": blank} {
-		if opsHostPolicy(policy) != nil {
-			t.Errorf("opsHostPolicy(%s policy) != nil: the ops listener would answer only loopback while ALLOWED_HOSTS is unset", name)
-		}
-	}
-	set, invalid := httpserver.ParseHostList([]string{"knell.example", "http://x/y"})
-	if len(invalid) != 1 {
-		t.Fatalf("ParseHostList invalid = %v, want one index", invalid)
-	}
-	got := opsHostPolicy(set)
-	if got == nil || got() != set {
-		t.Error("opsHostPolicy(an engaged policy) does not return it: the ops listener would check another list than the ping listener")
 	}
 }
 
