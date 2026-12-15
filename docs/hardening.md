@@ -24,7 +24,7 @@ knell limits failed tokens per client address, and counts an IPv6 address as its
 
 - An address that sends 10 wrong tokens within 15 minutes is throttled.
 - All addresses together may send 60 wrong tokens within 15 minutes. Past that, every address is throttled except one whose ping was answered `204` recently and that has sent no wrong token in the last 15 minutes.
-- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. Behind that `429`, knell still checks the token and records a valid ping, so throttling never makes a beat look missing.
+- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. Behind that `429`, knell still checks the token and records a valid ping within its token's request rate, so throttling never makes a beat look missing.
 - Only a ping answered `204` makes an address exempt. A sender answered `429` stays throttled until the limit it hit clears.
 - The limit stops a guesser from confirming a token, not from keeping a beat alive with a right one it sends blind. Only a token from `openssl rand -hex 16` rules that out.
 - A throttled request writes no `info` access line, so a guessing run cannot flood the log.

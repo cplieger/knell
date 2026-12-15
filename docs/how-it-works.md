@@ -65,12 +65,13 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | Status | Meaning |
 | --- | --- |
 | `204` | The ping was recorded |
-| `400` | `non_canonical_path`: the URL has a repeated slash, or a `.` or `..` segment, written plain or percent-encoded |
+| `400` | `non_canonical_path`: the URL has a repeated slash, or a `.` or `..` segment, written plain or percent-encoded. `idempotency_key_unsupported`: the ping carries an `Idempotency-Key` header, and nothing is recorded |
 | `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept |
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
 | `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4 and earlier |
 | `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |
-| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
+| `409` | `wire_mismatch`: the ping carries a `Wire-Version` header other than this release's. `account_mismatch`: the ping carries an `Account-Expect` header. Nothing is recorded |
+| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded, within its token's request rate. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
 | `431` | The request headers are larger than 8704 bytes |
 | `503` | `shutting_down`: knell is shutting down |
 
@@ -78,11 +79,11 @@ Every answer but `204` and `431` is a JSON body with `code`, `message`, `remedia
 
 Only `POST` records. `GET` and `HEAD` are answered `405` and never feed the switch. Nothing that merely fetches a URL can keep a beat looking alive, such as a link preview, a crawler, an uptime prober or an image on a web page.
 
-An address that sends 10 wrong tokens within 15 minutes is throttled. Once all addresses together pass 60, every address is throttled except a sender whose ping was answered `204` recently and that has sent no wrong token in the last 15 minutes. A throttled address gets the same `429` whatever token it sends, so a guess is never confirmed. A valid ping behind that `429` is still recorded, so throttling never makes a beat look missing. [Security](hardening.md#failed-tokens) has the details.
+An address that sends 10 wrong tokens within 15 minutes is throttled. Once all addresses together pass 60, every address is throttled except a sender whose ping was answered `204` recently and that has sent no wrong token in the last 15 minutes. A throttled address gets the same `429` whatever token it sends, so a guess is never confirmed. A valid ping behind that `429` is still recorded, within its token's request rate, so throttling never makes a beat look missing. [Security](hardening.md#failed-tokens) has the details.
 
 ### Request bodies and headers
 
-knell never reads a ping's body, so a webhook-shaped sender such as an Alertmanager `webhook_configs` target or a CI notification hook can point at it unchanged. A body of any size or type still records the ping and answers `204`. When more than 256 KiB of it is left unread, Go's HTTP server closes that connection after the answer.
+knell never reads a ping's body, so a webhook-shaped sender such as an Alertmanager `webhook_configs` target or a CI notification hook can point at it unchanged, as long as it sends none of the `Idempotency-Key`, `Wire-Version` and `Account-Expect` headers. A ping that carries one is refused with `400` or `409` and records nothing. A [GitLab webhook](https://docs.gitlab.com/user/project/integrations/webhooks/) sends `Idempotency-Key` with every delivery, so it cannot ping knell directly. A body of any size or type still records the ping and answers `204`. When more than 256 KiB of it is left unread, Go's HTTP server closes that connection after the answer.
 
 Headers are limited the other way round, because knell must read them before it knows anything about the caller. It reads at most 8704 bytes of request headers and answers `431` to a larger block. A proxy that adds many `X-Forwarded-*`, tracing and cookie headers can produce a block that large. If pings start failing that way, trim the headers the proxy adds.
 

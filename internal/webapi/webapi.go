@@ -107,7 +107,6 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 	), nil
 }
 
-// newAPI is the API New serves.
 func newAPI(b Beater, deps *Deps) (*httpwire.API, error) {
 	beats := make(map[string]bool, len(deps.Beats))
 	for _, id := range deps.Beats {
@@ -115,7 +114,7 @@ func newAPI(b Beater, deps *Deps) (*httpwire.API, error) {
 	}
 	g := &beatGuard{
 		beater: b, tokens: deps.Tokens, covers: deps.Covers, beats: beats,
-		limiter: deps.Limiter, trusted: deps.TrustedProxies,
+		limiter: deps.Limiter, keyRate: deps.KeyRate, trusted: deps.TrustedProxies,
 	}
 	return httpwire.New(Table(), append(descriptionBindings(), httpwire.Bind("beats.ping", g.ping)),
 		httpwire.WithSchema(docs.OpenAPI),

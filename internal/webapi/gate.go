@@ -88,6 +88,7 @@ type beatGuard struct {
 	covers  [][]string
 	beats   map[string]bool
 	limiter *httpserver.FailureLimiter
+	keyRate httpwire.KeyLimiter
 	trusted []netip.Prefix
 	// untrustedProxy warns once per process about a forwarded ping from a
 	// peer outside TRUSTED_PROXIES.
@@ -131,13 +132,13 @@ func (g *beatGuard) warnUntrustedProxy(res httpserver.ClientResolution, v verdic
 	})
 }
 
-// Codes are GuardCodes.
 func (*beatGuard) Codes(a httpwire.Access) []errcode.Code { return GuardCodes(a) }
 
 // Admit decides a ping before anything is read. Every verdict asks the
 // limiter once. A throttled client gets the same 429 whatever it presented,
-// and a ping whose token covers its beat is recorded behind it, so
-// throttling never causes a missing notice and a guess stays unconfirmed.
+// and a ping whose token covers its beat is recorded behind it within the
+// token's rate, so throttling never causes a missing notice and a guess stays
+// unconfirmed.
 func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 	if a.Class == httpwire.Public {
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
@@ -148,7 +149,7 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		// Off the request: only a matching token reaches this write, so the
 		// 429 must not wait on it.
 		go g.warnUntrustedProxy(res, v)
-		g.throttled(r.PathValue("id"), v)
+		g.throttled(r.PathValue("id"), v, entry)
 		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: wait}, "")
 	}
 	g.warnUntrustedProxy(res, v)
@@ -174,12 +175,17 @@ func errUnknownBeat() *httpwire.Error {
 	return &httpwire.Error{Code: codeUnknownBeat, Message: "no beat at this URL"}
 }
 
-// throttled counts a throttled ping and records a covering one. The record
-// runs off the request so the 429 never waits on a verdict-dependent write.
-func (g *beatGuard) throttled(id string, v verdict) {
+// throttled counts a throttled ping and records a covering one when its
+// token's rate admits it, charging the bucket httpwire's key rate charges.
+// Both run off the request so the 429 never waits on a verdict-dependent
+// write.
+func (g *beatGuard) throttled(id string, v verdict, entry int) {
 	switch v {
 	case verdictCovers:
 		go func() {
+			if _, ok := g.keyRate.Take(strconv.Itoa(entry)); !ok {
+				return
+			}
 			if g.beater.Beat(id) == watch.BeatRecorded {
 				obs.RecordBeatRecordedWhileThrottled(id)
 			}

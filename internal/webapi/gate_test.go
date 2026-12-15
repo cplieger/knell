@@ -680,3 +680,27 @@ func TestKeyRateRefusesPastBurst(t *testing.T) {
 		t.Errorf("another token's ping = %d, want 204: each token has its own bucket", rec.Code)
 	}
 }
+
+// TestThrottledCoveringPingsSpendTheKeyRate pins that a covering ping behind a
+// throttle is recorded only within its token's rate, from the bucket an
+// unthrottled ping of the same token spends.
+func TestThrottledCoveringPingsSpendTheKeyRate(t *testing.T) {
+	capture.Default(t)
+	b, _, h := newGateFixture(t)
+	throttle(t, h, "192.0.2.61")
+	start := time.Now()
+	for i := range keyRateBurst + 50 {
+		if rec := ping(h, "192.0.2.61", "a", gateTokenA); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("throttled ping %d = %d, want 429", i+1, rec.Code)
+		}
+	}
+	eventually(t, func() bool {
+		rec := ping(h, "192.0.2.62", "a", gateTokenA)
+		return rec.Code == http.StatusTooManyRequests && strings.Contains(rec.Body.String(), `"code":"rate_limited"`)
+	}, "an unthrottled ping of the same token to be refused rate_limited")
+	got := len(b.recorded())
+	// A token bucket grants its burst plus one token per interval.
+	if allowed := keyRateBurst + int(time.Since(start)/keyRateInterval) + 1; got > allowed {
+		t.Errorf("recorded %d of %d throttled covering pings, want at most %d", got, keyRateBurst+50, allowed)
+	}
+}

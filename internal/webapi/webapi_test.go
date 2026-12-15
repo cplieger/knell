@@ -736,6 +736,37 @@ func TestBeatBodyIsIgnored(t *testing.T) {
 	}
 }
 
+// TestPingWithAWireClientHeaderIsRefused pins the headers httpwire refuses on
+// beats.ping, which docs/how-it-works.md lists for webhook senders: each answers
+// its coded refusal and records nothing, even with a covering token.
+func TestPingWithAWireClientHeaderIsRefused(t *testing.T) {
+	tests := map[string]struct {
+		header, value string
+		wantStatus    int
+		wantCode      string
+	}{
+		"Idempotency-Key":             {"Idempotency-Key", `"f5e5f430-f57b-4e6e-9fac-d9128cd7232f"`, http.StatusBadRequest, "idempotency_key_unsupported"},
+		"Wire-Version of another API": {"Wire-Version", "0000000000000000", http.StatusConflict, "wire_mismatch"},
+		"Account-Expect":              {"Account-Expect", `""`, http.StatusConflict, "account_mismatch"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			b := &fakeBeater{known: map[string]bool{"api": true}}
+			h := newTestHandler(b, testBeatToken)
+			req := newBeatRequest(http.MethodPost, beatPath("api"), http.NoBody)
+			req.Header.Set(tt.header, tt.value)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tt.wantStatus || !strings.Contains(rec.Body.String(), `"code":"`+tt.wantCode+`"`) {
+				t.Fatalf("ping with %s = %d %s, want %d %s", tt.header, rec.Code, rec.Body.String(), tt.wantStatus, tt.wantCode)
+			}
+			if len(b.seen) != 0 {
+				t.Errorf("recorded beats = %v, want none", b.seen)
+			}
+		})
+	}
+}
+
 // FuzzBeatTokenAcceptsOnlyTheExactBearerHeader fuzzes the header the beat gate
 // reads. The invariant is a security equality: for any value, the request is
 // authorized iff it equals "Bearer <token>" exactly, an unauthorized ping records
@@ -1415,7 +1446,8 @@ func TestUnroutedRequestsAreCountedUnderTheCollapsedSeries(t *testing.T) {
 		wantMethod   string
 		wantStatus   string
 	}{
-		// Scanner traffic: no pattern matches at all, so net/http answers 404.
+		// Scanner traffic: no row matches, so the API answers the not_found
+		// envelope and the path label is unmatched.
 		"off-route probe": {
 			method: http.MethodGet, path: "/wp-admin/setup.php",
 			wantMethod: http.MethodGet, wantStatus: "404",

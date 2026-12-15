@@ -53,10 +53,11 @@ var catalog = func() *httpwire.Catalog {
 
 var respond = catalog.Responder()
 
-// Errors writes every refusal of both listeners through the catalog, which
-// sets each code's status and remediation. A refused Host, and a non-canonical
-// path in the beats namespace before or after cleaning, are also counted by
-// reason.
+// Errors writes, through the catalog, the refusals the ping listener's
+// middleware answers before the API (a refused Host, a non-canonical path, a
+// recovered panic) and every refusal of the ops listener; the API writes its
+// own. A refused Host, and a non-canonical path in the beats namespace before
+// or after cleaning, are also counted by reason.
 func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	switch code {
 	case hostNotAllowed:

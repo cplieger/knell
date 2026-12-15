@@ -490,7 +490,7 @@
     },
     "/api/beats/{id}/ping": {
       "post": {
-        "description": "Records that the beat's job ran, which re-arms its deadline. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A client past its failed-token limit is answered `too_many_auth_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded.",
+        "description": "Records that the beat's job ran, which re-arms its deadline. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_auth_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.",
         "operationId": "beats.ping",
         "parameters": [
           {
