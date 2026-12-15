@@ -32,7 +32,7 @@ knell can tell you when your alert pipeline itself stops, whether the rule evalu
    receivers:
      - name: knell
        webhook_configs:
-         - url: http://knell:9190/beat/pipeline-watchdog
+         - url: http://knell:9190/api/beats/pipeline-watchdog/ping
            send_resolved: false
            http_config:
              authorization:

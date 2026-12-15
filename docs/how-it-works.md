@@ -52,7 +52,10 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 
 | Endpoint | Port | Purpose |
 | --- | --- | --- |
-| `POST /beat/{id}` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `{"ok":true}` |
+| `POST /api/beats/{id}/ping` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `204` with no body |
+| `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
+| `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
+| `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
 | `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving, `503 {"status":"unhealthy","reasons":[...]}` while knell shuts down. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
 | `GET /readyz` | `9191` | Readiness: `200` with no body while knell accepts pings, `503` before that and from the start of a shutdown. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
 | `GET /metrics` | `9191` | Prometheus metrics |
@@ -61,25 +64,25 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 
 | Status | Meaning |
 | --- | --- |
-| `200` | The ping was recorded |
+| `204` | The ping was recorded |
 | `400` | `non_canonical_path`: the URL has a repeated slash, or a `.` or `..` segment, written plain or percent-encoded |
 | `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept |
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
-| `404` | `unknown_beat`: the id is not in `BEATS`, or the URL has an empty or extra path segment |
-| `405` | `method_not_allowed`: any method other than `POST` |
-| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded |
+| `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4 and earlier |
+| `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |
+| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
 | `431` | The request headers are larger than 8704 bytes |
 | `503` | `shutting_down`: knell is shutting down |
 
-Every answer but `200` and `431` is a JSON body with `code`, `message`, `remediation` and `request_id`. `code` is the word the table names, and `remediation` says what to change before sending again.
+Every answer but `204` and `431` is a JSON body with `code`, `message`, `remediation` and `request_id`. `code` is the word the table names, and `remediation` says what to change before sending again.
 
 Only `POST` records. `GET` and `HEAD` are answered `405` and never feed the switch. Nothing that merely fetches a URL can keep a beat looking alive, such as a link preview, a crawler, an uptime prober or an image on a web page.
 
-An address that sends 10 wrong tokens within 15 minutes is throttled. Once all addresses together pass 60, every address is throttled except a sender whose ping was answered `200` recently and that has sent no wrong token in the last 15 minutes. A throttled address gets the same `429` whatever token it sends, so a guess is never confirmed. A valid ping behind that `429` is still recorded, so throttling never makes a beat look missing. [Security](hardening.md#failed-tokens) has the details.
+An address that sends 10 wrong tokens within 15 minutes is throttled. Once all addresses together pass 60, every address is throttled except a sender whose ping was answered `204` recently and that has sent no wrong token in the last 15 minutes. A throttled address gets the same `429` whatever token it sends, so a guess is never confirmed. A valid ping behind that `429` is still recorded, so throttling never makes a beat look missing. [Security](hardening.md#failed-tokens) has the details.
 
 ### Request bodies and headers
 
-knell ignores a ping's body, so a webhook-shaped sender such as an Alertmanager `webhook_configs` target or a CI notification hook can point at it unchanged. A body over 1 MiB still records the ping and answers `{"ok":true}`. knell logs one `warn` line and closes that connection after the answer.
+knell never reads a ping's body, so a webhook-shaped sender such as an Alertmanager `webhook_configs` target or a CI notification hook can point at it unchanged. A body of any size or type still records the ping and answers `204`. When more than 256 KiB of it is left unread, Go's HTTP server closes that connection after the answer.
 
 Headers are limited the other way round, because knell must read them before it knows anything about the caller. It reads at most 8704 bytes of request headers and answers `431` to a larger block. A proxy that adds many `X-Forwarded-*`, tracing and cookie headers can produce a block that large. If pings start failing that way, trim the headers the proxy adds.
 

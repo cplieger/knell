@@ -42,7 +42,7 @@ knell_beats_recorded_while_throttled_total{beat="cron-nightly"} 0
 # TYPE knell_http_requests_total counter
 knell_http_requests_total{method="GET",path="/metrics",status="200"} 1
 knell_http_requests_total{method="GET",path="unmatched",status="404"} 1
-knell_http_requests_total{method="POST",path="/beat/{id}",status="204"} 1
+knell_http_requests_total{method="POST",path="/api/beats/{id}/ping",status="204"} 1
 # HELP knell_listener_accept_errors_total Failed accepts on the ping listener, which retries them; a shutdown's close is not counted.
 # TYPE knell_listener_accept_errors_total counter
 knell_listener_accept_errors_total 1

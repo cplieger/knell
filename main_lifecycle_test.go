@@ -642,7 +642,7 @@ func captureRunLog(t *testing.T) *runLog {
 	return out
 }
 
-// beatResponse is one /beat answer: the status and the body a failure message
+// beatResponse is one ping answer: the status and the body a failure message
 // should quote.
 type beatResponse struct {
 	body   string
