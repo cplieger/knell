@@ -769,9 +769,9 @@ func TestPingWithAWireClientHeaderIsRefused(t *testing.T) {
 
 // FuzzBeatTokenAcceptsOnlyTheExactBearerHeader fuzzes the header the beat gate
 // reads. The invariant is a security equality: for any value, the request is
-// authorized iff it equals "Bearer <token>" exactly, an unauthorized ping records
-// no beat, the 401 names its challenge (RFC 9110 §11.6.1), and its body never
-// echoes the configured token.
+// authorized iff it is the Bearer scheme in any case (RFC 9110 §11.1), one
+// space, then exactly the token; an unauthorized ping records no beat, the 401
+// names its challenge (RFC 9110 §11.6.1), and its body never echoes the token.
 func FuzzBeatTokenAcceptsOnlyTheExactBearerHeader(f *testing.F) {
 	const token = "s3cret"
 	const expected = "Bearer " + token
@@ -798,11 +798,11 @@ func FuzzBeatTokenAcceptsOnlyTheExactBearerHeader(f *testing.F) {
 		h.ServeHTTP(rec, req)
 
 		wantStatus, wantSeen := http.StatusUnauthorized, 0
-		if auth == expected {
+		if len(auth) == len(expected) && strings.EqualFold(auth[:len("Bearer ")], "Bearer ") && auth[len("Bearer "):] == token {
 			wantStatus, wantSeen = http.StatusNoContent, 1
 		}
 		if rec.Code != wantStatus {
-			t.Fatalf("Authorization %q = %d, want %d (only the exact %q value may pass the gate)", auth, rec.Code, wantStatus, expected)
+			t.Fatalf("Authorization %q = %d, want %d (only %q, its scheme in any case, may pass the gate)", auth, rec.Code, wantStatus, expected)
 		}
 		if len(b.seen) != wantSeen {
 			t.Fatalf("Authorization %q recorded %d beats, want %d (an unauthorized ping must never feed the switch)", auth, len(b.seen), wantSeen)

@@ -283,6 +283,36 @@ func TestVerdictsWhenNotThrottled(t *testing.T) {
 	}
 }
 
+// TestBearerSchemeIgnoresCase pins RFC 9110 section 11.1: the auth scheme is
+// case-insensitive, and the credential follows it after one space.
+func TestBearerSchemeIgnoresCase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		authorization string
+		want          int
+	}{
+		"canonical case":        {"Bearer " + gateTokenA, http.StatusNoContent},
+		"lower case":            {"bearer " + gateTokenA, http.StatusNoContent},
+		"upper case":            {"BEARER " + gateTokenA, http.StatusNoContent},
+		"no space after scheme": {"Bearer" + gateTokenA, http.StatusUnauthorized},
+		"another scheme":        {"Basic " + gateTokenA, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, _, h := newGateFixture(t)
+			req := httptest.NewRequest(http.MethodPost, beatPath("a"), strings.NewReader(""))
+			req.RemoteAddr = "192.0.2.60:40000"
+			req.Header.Set("Authorization", tc.authorization)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("= %d, want %d (body %s)", rec.Code, tc.want, rec.Body.String())
+			}
+			if recorded := len(b.seen) == 1; recorded != (tc.want == http.StatusNoContent) {
+				t.Errorf("recorded %v, want a beat only on 204", b.seen)
+			}
+		})
+	}
+}
+
 // TestConcurrentFailuresCannotPassAFullWindowTogether pins the one limiter
 // decision per request: concurrent bad tokens from one client get exactly
 // failuresPerKey answers and the rest 429.

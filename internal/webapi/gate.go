@@ -100,8 +100,8 @@ var _ httpwire.Guard = (*beatGuard)(nil)
 // verdictOf matches r's bearer token against every configured token and
 // reads the routed id.
 func (g *beatGuard) verdictOf(r *http.Request) (v verdict, entry int) {
-	presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), bearerPrefix)
-	if !ok {
+	scheme, presented, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, bearerScheme) {
 		return verdictNone, -1
 	}
 	i, ok := g.tokens.Match(presented)
