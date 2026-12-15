@@ -24,7 +24,7 @@ func Registry() (*wiregen.Registry, error) {
 		return nil, err
 	}
 	return &wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{
-		Title: "knell", Version: "5",
+		Title: "knell", Version: "4",
 		Description: "The ping API a watched job calls each time it runs.",
 	}}, nil
 }

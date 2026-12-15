@@ -87,7 +87,7 @@
   "info": {
     "description": "The ping API a watched job calls each time it runs.",
     "title": "knell",
-    "version": "5"
+    "version": "4"
   },
   "openapi": "3.1.0",
   "paths": {
