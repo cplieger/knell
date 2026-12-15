@@ -98,10 +98,17 @@ type beatGuard struct {
 var _ httpwire.Guard = (*beatGuard)(nil)
 
 // verdictOf matches r's bearer token against every configured token and
-// reads the routed id.
+// reads the routed id. The header follows RFC 6750 section 2.1: one
+// Authorization line, the scheme in any case (RFC 9110 section 11.1), one or
+// more spaces, then the token.
 func (g *beatGuard) verdictOf(r *http.Request) (v verdict, entry int) {
-	scheme, presented, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, bearerScheme) {
+	lines := r.Header.Values("Authorization")
+	if len(lines) != 1 {
+		return verdictNone, -1
+	}
+	scheme, presented, ok := strings.Cut(lines[0], " ")
+	presented = strings.TrimLeft(presented, " ")
+	if !ok || !strings.EqualFold(scheme, bearerScheme) || presented == "" {
 		return verdictNone, -1
 	}
 	i, ok := g.tokens.Match(presented)

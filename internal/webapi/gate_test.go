@@ -283,24 +283,30 @@ func TestVerdictsWhenNotThrottled(t *testing.T) {
 	}
 }
 
-// TestBearerSchemeIgnoresCase pins RFC 9110 section 11.1: the auth scheme is
-// case-insensitive, and the credential follows it after one space.
-func TestBearerSchemeIgnoresCase(t *testing.T) {
+// TestBearerHeaderGrammar pins RFC 6750 section 2.1 (the scheme, 1*SP, the
+// token, on one Authorization line) and RFC 9110 section 11.1 (the scheme in
+// any case).
+func TestBearerHeaderGrammar(t *testing.T) {
 	for name, tc := range map[string]struct {
-		authorization string
-		want          int
+		lines []string
+		want  int
 	}{
-		"canonical case":        {"Bearer " + gateTokenA, http.StatusNoContent},
-		"lower case":            {"bearer " + gateTokenA, http.StatusNoContent},
-		"upper case":            {"BEARER " + gateTokenA, http.StatusNoContent},
-		"no space after scheme": {"Bearer" + gateTokenA, http.StatusUnauthorized},
-		"another scheme":        {"Basic " + gateTokenA, http.StatusUnauthorized},
+		"canonical case":        {[]string{"Bearer " + gateTokenA}, http.StatusNoContent},
+		"lower case":            {[]string{"bearer " + gateTokenA}, http.StatusNoContent},
+		"upper case":            {[]string{"BEARER " + gateTokenA}, http.StatusNoContent},
+		"two spaces":            {[]string{"Bearer  " + gateTokenA}, http.StatusNoContent},
+		"no space after scheme": {[]string{"Bearer" + gateTokenA}, http.StatusUnauthorized},
+		"scheme only":           {[]string{"Bearer   "}, http.StatusUnauthorized},
+		"another scheme":        {[]string{"Basic " + gateTokenA}, http.StatusUnauthorized},
+		"two lines":             {[]string{"Bearer " + gateTokenA, "Bearer " + gateTokenA}, http.StatusUnauthorized},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, _, h := newGateFixture(t)
 			req := httptest.NewRequest(http.MethodPost, beatPath("a"), strings.NewReader(""))
 			req.RemoteAddr = "192.0.2.60:40000"
-			req.Header.Set("Authorization", tc.authorization)
+			for _, line := range tc.lines {
+				req.Header.Add("Authorization", line)
+			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != tc.want {
