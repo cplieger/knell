@@ -144,11 +144,14 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 	}
 	v, entry := g.verdictOf(r)
 	res := httpserver.ResolveClient(r, g.trusted...)
-	defer g.warnUntrustedProxy(res, v)
 	if throttled, wait := g.limiter.Decide(res.IP, v.failure()); throttled {
+		// Off the request: only a matching token reaches this write, so the
+		// 429 must not wait on it.
+		go g.warnUntrustedProxy(res, v)
 		g.throttled(r.PathValue("id"), v)
 		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: wait}, "")
 	}
+	g.warnUntrustedProxy(res, v)
 	switch v {
 	case verdictNone:
 		obs.RecordAuthFailure(obs.AuthInvalidToken)

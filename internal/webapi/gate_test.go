@@ -2,8 +2,10 @@ package webapi
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -394,7 +396,7 @@ func TestUntrustedForwardingWarnsOnce(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+gateTokenA)
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
-	if got := logs.CountExact("a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"); got != 1 {
+	if got := logs.CountExact(untrustedProxyWarning); got != 1 {
 		t.Errorf("untrusted-proxy warnings = %d, want exactly 1", got)
 	}
 }
@@ -561,7 +563,6 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	logs := capture.Default(t)
 	_, _, h := newGateFixture(t)
-	const warning = "a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
 	forwarded := func(token string) {
 		req := httptest.NewRequest(http.MethodPost, beatPath("a"), nil)
 		req.RemoteAddr = "192.0.2.9:40000"
@@ -570,12 +571,73 @@ func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 		h.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	forwarded("wrong-token-wrong-token")
-	if got := logs.CountExact(warning); got != 0 {
+	if got := logs.CountExact(untrustedProxyWarning); got != 0 {
 		t.Fatalf("a forged header with a wrong token raised %d warnings, want 0", got)
 	}
 	forwarded(gateTokenA)
-	if got := logs.CountExact(warning); got != 1 {
+	if got := logs.CountExact(untrustedProxyWarning); got != 1 {
 		t.Errorf("a relayed ping with a valid token raised %d warnings, want 1", got)
+	}
+}
+
+const untrustedProxyWarning = "a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
+
+// heldWarning holds the untrusted-proxy warning's write until release is
+// closed and drops every other record.
+type heldWarning struct {
+	entered chan struct{}
+	release chan struct{}
+	enter   sync.Once
+}
+
+func (*heldWarning) Enabled(context.Context, slog.Level) bool { return true }
+func (h *heldWarning) WithAttrs([]slog.Attr) slog.Handler     { return h }
+func (h *heldWarning) WithGroup(string) slog.Handler          { return h }
+
+func (h *heldWarning) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == untrustedProxyWarning {
+		h.enter.Do(func() { close(h.entered) })
+		<-h.release
+	}
+	return nil
+}
+
+// TestThrottledAnswerNeverWaitsOnTheProxyWarning pins that a throttled
+// client's 429 is written while the untrusted-proxy warning, which only a
+// matching token raises, is still blocked, and that the warning still fires.
+func TestThrottledAnswerNeverWaitsOnTheProxyWarning(t *testing.T) {
+	held := &heldWarning{entered: make(chan struct{}), release: make(chan struct{})}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(held))
+	release := sync.OnceFunc(func() { close(held.release) })
+	t.Cleanup(func() {
+		release()
+		slog.SetDefault(prev)
+	})
+	_, _, h := newGateFixture(t)
+	throttle(t, h, "192.0.2.9")
+	answered := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, beatPath("a"), nil)
+		req.RemoteAddr = "192.0.2.9:40000"
+		req.Header.Set("X-Forwarded-For", "8.8.8.8")
+		req.Header.Set("Authorization", "Bearer "+gateTokenA)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		answered <- rec.Code
+	}()
+	select {
+	case code := <-answered:
+		if code != http.StatusTooManyRequests {
+			t.Errorf("throttled forwarded ping = %d, want 429", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the throttled 429 waited on the untrusted-proxy warning's write")
+	}
+	select {
+	case <-held.entered:
+	case <-time.After(5 * time.Second):
+		t.Error("a throttled forwarded ping with a matching token never raised the untrusted-proxy warning")
 	}
 }
 
