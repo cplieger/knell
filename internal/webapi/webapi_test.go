@@ -745,7 +745,7 @@ func TestPingWithAWireClientHeaderIsRefused(t *testing.T) {
 		wantStatus    int
 		wantCode      string
 	}{
-		"Idempotency-Key":             {"Idempotency-Key", `"f5e5f430-f57b-4e6e-9fac-d9128cd7232f"`, http.StatusBadRequest, "idempotency_key_unsupported"},
+		"Idempotency-Key":             {"Idempotency-Key", `"retry-1"`, http.StatusBadRequest, "idempotency_key_unsupported"},
 		"Wire-Version of another API": {"Wire-Version", "0000000000000000", http.StatusConflict, "wire_mismatch"},
 		"Account-Expect":              {"Account-Expect", `""`, http.StatusConflict, "account_mismatch"},
 	}
