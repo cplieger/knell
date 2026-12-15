@@ -59,3 +59,12 @@ func descriptionRows() []httpwire.Endpoint {
 		httpwire.APICatalogEndpoint("document.api_catalog"),
 	}
 }
+
+// descriptionBindings bind descriptionRows.
+func descriptionBindings() []httpwire.Binding {
+	return []httpwire.Binding{
+		httpwire.DocumentBinding("document.get"),
+		httpwire.ReferenceBinding("document.reference"),
+		httpwire.APICatalogBinding("document.api_catalog"),
+	}
+}

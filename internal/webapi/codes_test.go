@@ -20,7 +20,7 @@ func TestCodeSpecs_matchSource(t *testing.T) {
 	for code, s := range codeSpecs {
 		written[code] = errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}
 	}
-	for _, code := range []errcode.Code{"method_not_allowed", "too_many_auth_failures"} {
+	for _, code := range []errcode.Code{"too_many_auth_failures"} {
 		written[code] = lib[code]
 	}
 	httpservertest.CheckCodeSpecs(t, ".", written)
@@ -36,7 +36,7 @@ func TestCodeSpecs_matchSource(t *testing.T) {
 func TestErrorsAnswerTheCatalog(t *testing.T) {
 	for code, want := range map[errcode.Code]int{"unknown_beat": http.StatusNotFound, hostNotAllowed: http.StatusForbidden} {
 		rec := httptest.NewRecorder()
-		Errors(rec, httptest.NewRequest(http.MethodPost, "/beat/x", nil), http.StatusTeapot, code, "refused")
+		Errors(rec, httptest.NewRequest(http.MethodPost, "/api/beats/x/ping", nil), http.StatusTeapot, code, "refused")
 		var body httpserver.ErrorResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != want || body.Code != code || body.Remediation == "" || body.RequestID == "" {
 			t.Errorf("Errors(%s) = %d %s, want %d with a remediation and a request id", code, rec.Code, rec.Body.String(), want)

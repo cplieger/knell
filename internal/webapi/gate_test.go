@@ -55,7 +55,7 @@ func newGateHandler(t *testing.T, b *fakeBeater, clock *gateClock) http.Handler 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return surface(New(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter}),
+	return surface(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}),
 		testOps(staticHealthz(http.StatusOK), nil))
 }
 
@@ -66,9 +66,9 @@ func newGateFixture(t *testing.T) (*fakeBeater, *gateClock, http.Handler) {
 	return b, clock, newGateHandler(t, b, clock)
 }
 
-// ping sends POST /beat/<id> with token from client.
+// ping sends POST /api/beats/<id>/ping with token from client.
 func ping(h http.Handler, client, id, token string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/beat/"+id, strings.NewReader(""))
+	req := httptest.NewRequest(http.MethodPost, beatPath(id), strings.NewReader(""))
 	req.RemoteAddr = client + ":40000"
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -179,17 +179,18 @@ func TestThrottledRightTokenIsRecordedBehindTheSame429(t *testing.T) {
 	assertSame429(t, notCovered, wrong)
 	assertSame429(t, unknownID, wrong)
 
-	if len(b.seen) != 1 || b.seen[0] != "a" {
-		t.Errorf("recorded %v, want exactly the one covering ping for a", b.seen)
-	}
-	after := scrapeExposition(t, h)
 	// The fake beater mints no per-beat series, so an absent series is 0.
 	const series = `knell_beats_recorded_while_throttled_total{beat="a"}`
 	was, _ := seriesValue(t, before, series)
-	if got := mustSeriesValue(t, after, series) - was; got != 1 {
-		t.Errorf("recorded_while_throttled{a} moved by %v, want 1", got)
+	eventually(t, func() bool {
+		got, _ := seriesValue(t, scrapeExposition(t, h), series)
+		return got-was == 1
+	}, "recorded_while_throttled{a} to move by 1")
+	b.waitCalls(t, 1)
+	if got := b.recorded(); len(got) != 1 || got[0] != "a" {
+		t.Errorf("recorded %v, want exactly the one covering ping for a", got)
 	}
-	if strings.Contains(after, `beat="`+unknown+`"`) {
+	if strings.Contains(scrapeExposition(t, h), `beat="`+unknown+`"`) {
 		t.Error("a throttled unknown id minted a series")
 	}
 }
@@ -202,7 +203,7 @@ func TestThrottledAnswerIsTheSameOnTheWire(t *testing.T) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	for range failuresPerKey {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/beat/a", nil)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+beatPath("a"), nil)
 		req.Header.Set("Authorization", "Bearer wrong-token-wrong-token")
 		resp, err := srv.Client().Do(req)
 		if err != nil {
@@ -217,7 +218,7 @@ func TestThrottledAnswerIsTheSameOnTheWire(t *testing.T) {
 		}
 		defer func() { _ = conn.Close() }()
 		const size = 300 << 10
-		head := "POST /beat/a HTTP/1.1\r\nHost: knell\r\nAuthorization: Bearer " + token +
+		head := "POST /api/beats/a/ping HTTP/1.1\r\nHost: knell\r\nAuthorization: Bearer " + token +
 			"\r\nContent-Length: " + strconv.Itoa(size) + "\r\n"
 		if expect {
 			head += "Expect: 100-continue\r\n"
@@ -255,7 +256,7 @@ func TestVerdictsWhenNotThrottled(t *testing.T) {
 		id, token string
 		want      int
 	}{
-		"a covering token":           {"a", gateTokenA, http.StatusOK},
+		"a covering token":           {"a", gateTokenA, http.StatusNoContent},
 		"a token for another beat":   {"b", gateTokenA, http.StatusForbidden},
 		"a valid token, unknown id":  {"ghost", gateTokenA, http.StatusNotFound},
 		"a wrong token, unknown id":  {"ghost", "wrong-token-wrong-token", http.StatusUnauthorized},
@@ -308,7 +309,7 @@ func TestConcurrentFailuresCannotPassAFullWindowTogether(t *testing.T) {
 // fails once.
 func TestGlobalWindowSparesTrustedSenders(t *testing.T) {
 	b, _, h := newGateFixture(t)
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Fatalf("trusted sender's first ping = %d, want 200", rec.Code)
 	}
 	if rec := ping(h, "203.0.113.3", "ghost", gateTokenA); rec.Code != http.StatusNotFound {
@@ -316,7 +317,7 @@ func TestGlobalWindowSparesTrustedSenders(t *testing.T) {
 	}
 	fillGlobal(t, h)
 
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Errorf("trusted sender under a full global window = %d, want 200", rec.Code)
 	}
 	if rec := ping(h, "203.0.113.2", "a", gateTokenA); rec.Code != http.StatusTooManyRequests {
@@ -336,8 +337,9 @@ func TestGlobalWindowSparesTrustedSenders(t *testing.T) {
 	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusTooManyRequests {
 		t.Errorf("trusted sender after its failure = %d, want 429", rec.Code)
 	}
-	if got := len(b.seen); got != 5 {
-		t.Errorf("recorded %d pings %v, want 5: every covering ping counts, 200 or 429", got, b.seen)
+	b.waitCalls(t, 5)
+	if got := b.recorded(); len(got) != 5 {
+		t.Errorf("recorded %d pings %v, want 5: every covering ping counts, 204 or 429", len(got), got)
 	}
 }
 
@@ -345,7 +347,7 @@ func TestGlobalWindowSparesTrustedSenders(t *testing.T) {
 // with a failure in its own window is held to the global window again.
 func TestTrustedSenderLosesItsExemptionAtItsFirstFailure(t *testing.T) {
 	_, _, h := newGateFixture(t)
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Fatalf("first ping = %d, want 200", rec.Code)
 	}
 	if rec := ping(h, "203.0.113.1", "b", gateTokenA); rec.Code != http.StatusForbidden {
@@ -361,16 +363,16 @@ func TestTrustedSenderLosesItsExemptionAtItsFirstFailure(t *testing.T) {
 // from the last recorded ping, and a ping inside it refreshes it.
 func TestTrustExpiresAfterTheTrustWindow(t *testing.T) {
 	_, clock, h := newGateFixture(t)
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Fatalf("first ping = %d", rec.Code)
 	}
 	clock.advance(50 * time.Minute)
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Fatalf("refreshing ping = %d", rec.Code)
 	}
 	clock.advance(50 * time.Minute)
 	fillGlobal(t, h)
-	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Errorf("past the first mark plus the window, inside the refreshed one = %d, want 200", rec.Code)
 	}
 	clock.advance(61 * time.Minute)
@@ -386,7 +388,7 @@ func TestUntrustedForwardingWarnsOnce(t *testing.T) {
 	logs := capture.Default(t)
 	_, _, h := newGateFixture(t)
 	for range 3 {
-		req := httptest.NewRequest(http.MethodPost, "/beat/a", nil)
+		req := httptest.NewRequest(http.MethodPost, beatPath("a"), nil)
 		req.RemoteAddr = "192.0.2.9:40000"
 		req.Header.Set("X-Forwarded-For", "8.8.8.8")
 		req.Header.Set("Authorization", "Bearer "+gateTokenA)
@@ -427,12 +429,12 @@ func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter}))
+	srv := httptest.NewServer(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}))
 	t.Cleanup(srv.Close)
 	release := sync.OnceFunc(func() { close(b.release) })
 	t.Cleanup(release)
 	post := func(token string) (*http.Response, error) {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/beat/a", nil)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+beatPath("a"), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		return srv.Client().Do(req)
 	}
@@ -485,20 +487,20 @@ func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 // token B's sender.
 func TestTrustIsHeldPerToken(t *testing.T) {
 	_, clock, h := newGateFixture(t)
-	if rec := ping(h, "203.0.113.200", "b", gateTokenB); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.200", "b", gateTokenB); rec.Code != http.StatusNoContent {
 		t.Fatalf("token B's sender = %d, want 200", rec.Code)
 	}
 	for i := range trustedPerToken + 1 {
 		clock.advance(time.Second)
-		if rec := ping(h, "203.0.113."+strconv.Itoa(i+1), "a", gateTokenA); rec.Code != http.StatusOK {
+		if rec := ping(h, "203.0.113."+strconv.Itoa(i+1), "a", gateTokenA); rec.Code != http.StatusNoContent {
 			t.Fatalf("token A sender %d = %d, want 200", i+1, rec.Code)
 		}
 	}
 	fillGlobal(t, h)
-	if rec := ping(h, "203.0.113.200", "b", gateTokenB); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.200", "b", gateTokenB); rec.Code != http.StatusNoContent {
 		t.Errorf("token B's sender after 17 senders of token A = %d, want 200: one token's senders may not evict another's", rec.Code)
 	}
-	if rec := ping(h, "203.0.113.17", "a", gateTokenA); rec.Code != http.StatusOK {
+	if rec := ping(h, "203.0.113.17", "a", gateTokenA); rec.Code != http.StatusNoContent {
 		t.Errorf("token A's newest sender = %d, want 200", rec.Code)
 	}
 	if rec := ping(h, "203.0.113.1", "a", gateTokenA); rec.Code != http.StatusTooManyRequests {
@@ -517,23 +519,24 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 				t.Fatalf("typo'd ping %d = %d, want 404", i+1, rec.Code)
 			}
 		}
-		if rec := ping(h, "192.0.2.30", "a", gateTokenA); rec.Code != http.StatusOK {
+		if rec := ping(h, "192.0.2.30", "a", gateTokenA); rec.Code != http.StatusNoContent {
 			t.Errorf("the same client's covering ping = %d, want 200: a typo'd URL with a valid token must not throttle its sender", rec.Code)
 		}
 	})
 	t.Run("a throttled covering ping is no throttled failure", func(t *testing.T) {
-		_, _, h := newGateFixture(t)
+		b, _, h := newGateFixture(t)
 		throttle(t, h, "192.0.2.31")
 		const series = `knell_auth_failures_total{reason="throttled"}`
 		before := mustSeriesValue(t, scrapeExposition(t, h), series)
 		ping(h, "192.0.2.31", "a", gateTokenA)
+		b.waitCalls(t, 1)
 		if got := mustSeriesValue(t, scrapeExposition(t, h), series); got != before {
 			t.Errorf("%s moved by %v for a covering ping, want 0", series, got-before)
 		}
 	})
 	t.Run("a refused record counts nothing and earns no trust", func(t *testing.T) {
 		b, _, h := newGateFixture(t)
-		b.closed = true
+		b.setClosed(true)
 		const series = `knell_beats_recorded_while_throttled_total{beat="a"}`
 		if rec := ping(h, "192.0.2.32", "a", gateTokenA); rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("ping during shutdown = %d, want 503", rec.Code)
@@ -541,10 +544,11 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 		throttle(t, h, "192.0.2.33")
 		before, _ := seriesValue(t, scrapeExposition(t, h), series)
 		ping(h, "192.0.2.33", "a", gateTokenA)
+		b.waitCalls(t, 2)
 		if got, _ := seriesValue(t, scrapeExposition(t, h), series); got != before {
 			t.Errorf("%s moved for a throttled ping knell did not record", series)
 		}
-		b.closed = false
+		b.setClosed(false)
 		fillGlobal(t, h)
 		if rec := ping(h, "192.0.2.32", "a", gateTokenA); rec.Code != http.StatusTooManyRequests {
 			t.Errorf("client whose only covering ping was answered 503 = %d, want 429: a 503 earns no trust", rec.Code)
@@ -559,7 +563,7 @@ func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	_, _, h := newGateFixture(t)
 	const warning = "a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
 	forwarded := func(token string) {
-		req := httptest.NewRequest(http.MethodPost, "/beat/a", nil)
+		req := httptest.NewRequest(http.MethodPost, beatPath("a"), nil)
 		req.RemoteAddr = "192.0.2.9:40000"
 		req.Header.Set("X-Forwarded-For", "8.8.8.8")
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -572,5 +576,45 @@ func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	forwarded(gateTokenA)
 	if got := logs.CountExact(warning); got != 1 {
 		t.Errorf("a relayed ping with a valid token raised %d warnings, want 1", got)
+	}
+}
+
+// TestKeyRateRefusesPastBurst pins the per-token rate: a token may spend its
+// whole burst at once and is then refused rate_limited, recording nothing,
+// while another token keeps its own bucket.
+func TestKeyRateRefusesPastBurst(t *testing.T) {
+	// The rate is far above any sender: 600 at once, then 10 a second.
+	const burst, interval = 600, 100 * time.Millisecond
+	capture.Default(t)
+	b, _, h := newGateFixture(t)
+	recorded, refused := 0, false
+	start := time.Now()
+	for i := 0; i < 20*burst && !refused; i++ {
+		rec := ping(h, "192.0.2.60", "a", gateTokenA)
+		switch rec.Code {
+		case http.StatusNoContent:
+			recorded++
+		case http.StatusTooManyRequests:
+			refused = true
+			// A token bucket grants its burst plus one token per interval.
+			allowed := burst + int(time.Since(start)/interval) + 1
+			if i < burst || i > allowed {
+				t.Fatalf("ping %d refused, want the refusal after the burst of %d and by ping %d", i+1, burst, allowed+1)
+			}
+			if !strings.Contains(rec.Body.String(), `"code":"rate_limited"`) || rec.Header().Get("Retry-After") == "" {
+				t.Errorf("refusal = %s Retry-After %q, want rate_limited with a Retry-After", rec.Body.String(), rec.Header().Get("Retry-After"))
+			}
+		default:
+			t.Fatalf("ping %d = %d, want 204 or 429 (body %s)", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if !refused {
+		t.Fatalf("%d pings from one token were never refused", 20*burst)
+	}
+	if got := len(b.recorded()); got != recorded {
+		t.Errorf("recorded %d beats for %d answered 204, want them equal: a refused ping records nothing", got, recorded)
+	}
+	if rec := ping(h, "192.0.2.60", "b", gateTokenB); rec.Code != http.StatusNoContent {
+		t.Errorf("another token's ping = %d, want 204: each token has its own bucket", rec.Code)
 	}
 }

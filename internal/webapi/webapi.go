@@ -1,24 +1,22 @@
-// Package webapi assembles knell's ping listener: the beat ingestion endpoint
-// (New) in the standard middleware stack. The operations listener is
+// Package webapi assembles knell's ping listener: its httpwire API (New) in
+// the standard middleware stack. The operations listener is
 // httpserver.ListenOps, wired in main.
 package webapi
 
 import (
-	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/knell/docs"
+	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/watch"
 )
-
-// maxBeatBody caps how much of a ping request body is drained: draining keeps
-// connections reusable, the cap keeps a hostile body from tying up the handler.
-const maxBeatBody = 1 << 20
 
 // loggedPathCap tightens httpserver's 512-byte cap on the access line's path
 // attribute; every path knell legitimately serves is short.
@@ -28,8 +26,16 @@ const loggedPathCap = 128
 // under.
 const bearerPrefix = "Bearer "
 
-// beatRoutePattern is the recording route.
-const beatRoutePattern = "POST /beat/{id}"
+// beatsNamespace is the path every beats row sits under.
+const beatsNamespace = "/api/beats"
+
+// The per-token request rate: far above any sender, so only a runaway or a
+// leaked token meets it. One bucket per BEAT_TOKENS entry.
+const (
+	keyRateBurst    = 600
+	keyRateInterval = 100 * time.Millisecond
+	keyRateKeys     = config.MaxBeatTokenEntries
+)
 
 // Beater records pings. Implemented by watch.Watcher.
 type Beater interface {
@@ -44,6 +50,11 @@ type Deps struct {
 	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS), what breaks DNS
 	// rebinding. A nil policy accepts every Host.
 	Hosts *httpserver.HostPolicy
+	// Limiter bounds failed tokens per client and across clients
+	// (NewLimiter). Required.
+	Limiter *httpserver.FailureLimiter
+	// KeyRate bounds each token's request rate (NewKeyRate). Required.
+	KeyRate httpwire.KeyLimiter
 	// Tokens are the configured beat tokens, and Covers[i] the beat ids token
 	// i may ping. The zero TokenSet matches nothing, so every ping is refused.
 	Tokens httpserver.TokenSet
@@ -51,40 +62,27 @@ type Deps struct {
 	// Beats are the configured beat ids, so a covered verdict always names
 	// one.
 	Beats []string
-	// Limiter bounds failed tokens per client and across clients
-	// (NewLimiter). Required.
-	Limiter *httpserver.FailureLimiter
 	// TrustedProxies holds the reverse-proxy addresses client_ip is resolved
 	// against. Empty honors no X-Forwarded-For, the spoof-proof default.
 	TrustedProxies []netip.Prefix
 }
 
-// New assembles the ping listener's handler: the /beat routes only, so
-// /healthz, /readyz and /metrics answer 404 there. The beat endpoint keeps no
+// NewKeyRate returns the per-token rate limiter the ping listener uses.
+func NewKeyRate() (*httpserver.KeyedRateLimiter, error) {
+	return httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{Burst: keyRateBurst, Interval: keyRateInterval, MaxKeys: keyRateKeys})
+}
+
+// New assembles the ping listener's handler: the API table only, so
+// /healthz, /readyz and /metrics answer 404 there. It fails when the table,
+// its bindings or deps do not build an API. The beat endpoint keeps no
 // lifecycle state of its own: watch.Watcher decides admission under the
 // mutex that guards the beat mutation.
-func New(b Beater, deps *Deps) http.Handler {
-	mux := http.NewServeMux()
-	// POST is the only method that records: a recording GET is reachable from
-	// a link preview or crawler and would re-arm the switch with no heartbeat
-	// behind it.
-	beats := make(map[string]bool, len(deps.Beats))
-	for _, id := range deps.Beats {
-		beats[id] = true
+func New(b Beater, deps *Deps) (http.Handler, error) {
+	api, err := newAPI(b, deps)
+	if err != nil {
+		return nil, err
 	}
-	mux.Handle(beatRoutePattern, &gate{
-		beater: b, tokens: deps.Tokens, covers: deps.Covers, beats: beats,
-		limiter: deps.Limiter, trusted: deps.TrustedProxies,
-	})
-	mux.HandleFunc("/beat/{id}", writeMethodNotAllowed)
-	// The /beat spellings a misconfigured sender URL produces. Without a route
-	// they fall to net/http's own 404 -- or, for the bare path, a 307, a
-	// SUCCESS status that would exit a `curl -fsS` sender 0.
-	mux.HandleFunc("/beat", writeUnknownBeat)
-	mux.HandleFunc("/beat/{$}", writeUnknownBeat)
-	mux.HandleFunc("/beat/{id}/{rest...}", writeUnknownBeat)
-
-	return httpserver.Chain(mux,
+	return httpserver.Chain(api,
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
 		// WithRecordRouteMetric is the only scrape view of a 400, 404, 405 or 503
@@ -106,40 +104,31 @@ func New(b Beater, deps *Deps) http.Handler {
 		// Inside the Host policy, so a refused Host is refused as a Host (403)
 		// and not as a non-canonical path.
 		httpserver.CanonicalPaths(Errors),
+	), nil
+}
+
+// newAPI is the API New serves.
+func newAPI(b Beater, deps *Deps) (*httpwire.API, error) {
+	beats := make(map[string]bool, len(deps.Beats))
+	for _, id := range deps.Beats {
+		beats[id] = true
+	}
+	g := &beatGuard{
+		beater: b, tokens: deps.Tokens, covers: deps.Covers, beats: beats,
+		limiter: deps.Limiter, trusted: deps.TrustedProxies,
+	}
+	return httpwire.New(Table(), append(descriptionBindings(), httpwire.Bind("beats.ping", g.ping)),
+		httpwire.WithSchema(docs.OpenAPI),
+		httpwire.WithReference(docs.Reference),
+		httpwire.WithGuard(g),
+		httpwire.WithKeyRate(deps.KeyRate),
+		httpwire.WithCursorOwner(httpwire.Principal.Credential),
 	)
 }
 
-// inBeatNamespace reports whether p is /beat or a path under it.
-func inBeatNamespace(p string) bool {
-	return p == "/beat" || strings.HasPrefix(p, "/beat/")
-}
-
-// writeMethodNotAllowed refuses a beat request whose method is not POST. GET
-// and HEAD are deliberately absent from the Allow set: neither records a beat.
-func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request) {
-	httpserver.SetAllow(w, http.MethodPost)
-	Errors(w, r, http.StatusMethodNotAllowed, "method_not_allowed", "use POST to record a beat")
-}
-
-// writeUnknownBeat refuses a ping that names no configured beat. It answers
-// every /beat path the route table matches but the beat route.
-func writeUnknownBeat(w http.ResponseWriter, r *http.Request) {
-	Errors(w, r, http.StatusNotFound, "unknown_beat", "no beat at this URL")
-}
-
-// drainBeatBody drains the deliberately ignored ping payload so keep-alive
-// connections stay reusable, capped at maxBeatBody. A MaxBytesReader is used
-// rather than a bare io.LimitReader because a LimitReader ends the read
-// silently: the WARN below is the only channel through which an operator
-// learns a sender ships payloads knell refuses to read.
-func drainBeatBody(w http.ResponseWriter, r *http.Request) {
-	httpserver.LimitBody(w, r, maxBeatBody)
-	_, err := io.Copy(io.Discard, r.Body)
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		slog.WarnContext(r.Context(), "beat body exceeded the cap and was not fully read",
-			"limit_bytes", maxBeatBody,
-			"request_id", httpserver.RequestIDFromContext(r.Context()))
-	}
+// inBeatsNamespace reports whether p is /api/beats or a path under it.
+func inBeatsNamespace(p string) bool {
+	return p == beatsNamespace || strings.HasPrefix(p, beatsNamespace+"/")
 }
 
 // throttledAtDebug logs a 429 at Debug and every other request at Info.

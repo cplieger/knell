@@ -56,8 +56,8 @@ type Refusal string
 // The refusal reasons are the legal values of reasonLabel, naming the CAUSE
 // rather than the status code (already visible on http_requests_total).
 const (
-	// RefusalNonCanonicalBeatPath is a /beat spelling httpserver.CanonicalPaths
-	// refuses 400 non_canonical_path.
+	// RefusalNonCanonicalBeatPath is a spelling under /api/beats that
+	// httpserver.CanonicalPaths refuses 400 non_canonical_path.
 	RefusalNonCanonicalBeatPath Refusal = "non_canonical_beat_path"
 	// RefusalHostNotAllowed is a request whose Host is not in ALLOWED_HOSTS.
 	RefusalHostNotAllowed Refusal = "host_not_allowed"

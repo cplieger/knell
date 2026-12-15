@@ -55,16 +55,16 @@ var respond = catalog.Responder()
 
 // Errors writes every refusal of both listeners through the catalog, which
 // sets each code's status and remediation. A refused Host, and a non-canonical
-// path in the /beat namespace before or after cleaning, are also counted by
+// path in the beats namespace before or after cleaning, are also counted by
 // reason.
 func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	switch code {
 	case hostNotAllowed:
 		obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
 	case nonCanonicalPath:
-		// A request can enter /beat only after cleaning (//beat/api), so both
-		// the raw and the cleaned path are checked.
-		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatNamespace(r.URL.Path) || inBeatNamespace(clean) {
+		// A request can enter the namespace only after cleaning
+		// (//api/beats/a/ping), so both the raw and the cleaned path are checked.
+		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatsNamespace(r.URL.Path) || inBeatsNamespace(clean) {
 			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
 		}
 	}

@@ -3,12 +3,14 @@ package webapi
 import (
 	"compress/gzip"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,14 +30,16 @@ type fakeBeater struct {
 	known  map[string]bool
 	seen   []string
 	mu     sync.Mutex
+	calls  int
 	closed bool
 }
 
-// Beat is safe for concurrent use: a throttled ping records on its server
+// Beat is safe for concurrent use: a throttled ping records on its own
 // goroutine after the client already has its answer.
 func (f *fakeBeater) Beat(id string) watch.BeatOutcome {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.closed {
 		return watch.BeatClosed
 	}
@@ -44,6 +48,42 @@ func (f *fakeBeater) Beat(id string) watch.BeatOutcome {
 	}
 	f.seen = append(f.seen, id)
 	return watch.BeatRecorded
+}
+
+// recorded is a copy of the ids f recorded.
+func (f *fakeBeater) recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.seen)
+}
+
+func (f *fakeBeater) setClosed(closed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = closed
+}
+
+// waitCalls waits until Beat has been called n times, for a throttled ping
+// whose record runs after its answer.
+func (f *fakeBeater) waitCalls(t *testing.T, n int) {
+	t.Helper()
+	eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.calls >= n
+	}, fmt.Sprintf("Beat called %d times", n))
+}
+
+// eventually polls ok until it holds or a 5 s deadline passes.
+func eventually(t *testing.T, ok func() bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // ids lists the beats f knows.
@@ -59,7 +99,7 @@ func (f *fakeBeater) ids() []string {
 // beats, the beats being the configured ones, with a fresh limiter. An empty
 // token is the zero TokenSet, which matches nothing.
 func depsFor(token string, beats ...string) *Deps {
-	d := &Deps{Covers: [][]string{beats}, Beats: beats, Limiter: mustLimiter(time.Hour)}
+	d := &Deps{Covers: [][]string{beats}, Beats: beats, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()}
 	if token != "" {
 		set, refused := httpserver.NewTokenSet([]string{token})
 		if len(refused.Positions) > 0 {
@@ -83,6 +123,27 @@ func mustLimiter(trust time.Duration) *httpserver.FailureLimiter {
 	return l
 }
 
+// mustKeyRate is NewKeyRate for a fixture.
+func mustKeyRate() *httpserver.KeyedRateLimiter {
+	l, err := NewKeyRate()
+	if err != nil {
+		panic(err)
+	}
+	return l
+}
+
+// mustNew is New for a fixture.
+func mustNew(b Beater, d *Deps) http.Handler {
+	h, err := New(b, d)
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+// beatPath is the beats.ping path for id.
+func beatPath(id string) string { return "/api/beats/" + id + "/ping" }
+
 // testBeatToken is the credential every test handler is built with. BEAT_TOKENS
 // is required in production (internal/config refuses to start without it), so
 // there is no ungated handler to test against: a test that is not about the gate
@@ -101,7 +162,7 @@ func newTestHandler(b *fakeBeater, token string) http.Handler {
 // test control, so a test can drive a FAILING probe: /healthz answers 503
 // whenever the health verdict is unhealthy (boot, or after the pre-drain flip).
 func newTestHandlerHealthz(b *fakeBeater, token string, healthzStatus int) http.Handler {
-	return surface(New(b, depsFor(token, b.ids()...)), testOps(staticHealthz(healthzStatus), nil))
+	return surface(mustNew(b, depsFor(token, b.ids()...)), testOps(staticHealthz(healthzStatus), nil))
 }
 
 // surface stands in for knell's two listeners in one handler: GET /healthz
@@ -159,102 +220,83 @@ func staticHealthz(status int) http.Handler {
 func TestBeatEndpoint(t *testing.T) {
 	tests := []struct {
 		name       string
-		method     string
 		path       string
 		body       string
+		wantCode   string
 		wantStatus int
 		wantSeen   int
 	}{
-		{name: "post known", method: http.MethodPost, path: "/beat/api", body: `{"alerts":[]}`, wantStatus: 200, wantSeen: 1},
-		{name: "post unknown", method: http.MethodPost, path: "/beat/ghost", wantStatus: 404},
-		{name: "missing id segment", method: http.MethodPost, path: "/beat/", wantStatus: 404},
-		// The bare /beat prefix has its own test with the stronger oracle:
-		// TestBareBeatPathAnswersTheCodedNotFound.
-		{name: "nested path rejected", method: http.MethodPost, path: "/beat/api/extra", wantStatus: 404},
+		{name: "post known", path: "/api/beats/api/ping", body: `{"alerts":[]}`, wantStatus: http.StatusNoContent, wantSeen: 1},
+		{name: "post unknown", path: "/api/beats/ghost/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		{name: "nested path rejected", path: "/api/beats/api/ping/extra", wantStatus: http.StatusNotFound, wantCode: "not_found"},
 		// The decoded path segment reaches the state machine verbatim, so these
 		// pin what an arbitrary request path can do to a metric label. An escaped
-		// slash stays inside the {id} segment (it does not span routes), and a
-		// control character or quote is rejected by the configured-id lookup
-		// rather than sanitized here. A percent-encoded spelling of a configured
-		// id is the same id, so it records normally.
-		{name: "escaped slash in id rejected", method: http.MethodPost, path: "/beat/a%2Fb", wantStatus: 404},
-		{name: "nul byte in id rejected", method: http.MethodPost, path: "/beat/api%00", wantStatus: 404},
-		{name: "newline in id rejected", method: http.MethodPost, path: "/beat/api%0Ax", wantStatus: 404},
-		{name: "quote in id rejected", method: http.MethodPost, path: "/beat/api%22x", wantStatus: 404},
-		{name: "percent-encoded known id recorded", method: http.MethodPost, path: "/beat/%61pi", wantStatus: 200, wantSeen: 1},
+		// slash stays inside the {id} segment, and a control character or quote
+		// is refused by the configured-id lookup rather than sanitized here. A
+		// percent-encoded spelling of a configured id is the same id.
+		{name: "escaped slash in id rejected", path: "/api/beats/a%2Fb/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		{name: "nul byte in id rejected", path: "/api/beats/api%00/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		{name: "newline in id rejected", path: "/api/beats/api%0Ax/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		{name: "quote in id rejected", path: "/api/beats/api%22x/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		{name: "percent-encoded known id recorded", path: "/api/beats/%61pi/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
-			req := newBeatRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			req := newBeatRequest(http.MethodPost, tt.path, strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != tt.wantStatus {
-				t.Fatalf("%s %s = %d, want %d (body %s)", tt.method, tt.path, rec.Code, tt.wantStatus, rec.Body.String())
+				t.Fatalf("POST %s = %d, want %d (body %s)", tt.path, rec.Code, tt.wantStatus, rec.Body.String())
 			}
 			if len(b.seen) != tt.wantSeen {
 				t.Errorf("recorded beats = %v, want %d", b.seen, tt.wantSeen)
 			}
-			if tt.wantStatus == http.StatusOK && !strings.Contains(rec.Body.String(), `"ok":true`) {
-				t.Errorf("ok body = %s", rec.Body.String())
+			// RFC 9110 section 15.3.5: a 204 has no content.
+			if tt.wantStatus == http.StatusNoContent && rec.Body.Len() != 0 {
+				t.Errorf("204 body = %q, want none", rec.Body.String())
 			}
-			// EVERY 404 on this surface carries the coded envelope, the two
-			// ROUTE-level spellings included (/beat/ and /beat/{id}/...). That is
-			// the whole point of the /beat/{$} and /beat/{id}/{rest...} routes:
-			// without them net/http answers plain "404 page not found". Gating
-			// this on one path left both routes deletable with the suite green.
-			if tt.wantStatus == http.StatusNotFound &&
-				!strings.Contains(rec.Body.String(), "unknown_beat") {
-				t.Errorf("%s 404 body = %s, want the unknown_beat coded envelope", tt.path, rec.Body.String())
+			if tt.wantCode != "" && !strings.Contains(rec.Body.String(), `"code":"`+tt.wantCode+`"`) {
+				t.Errorf("%s body = %s, want the %s coded envelope", tt.path, rec.Body.String(), tt.wantCode)
 			}
 		})
 	}
 }
 
-// TestBareBeatPathAnswersTheCodedNotFound pins the bare /beat prefix, which
-// ServeMux would answer with a synthesized 307 to /beat/. A 307 is success to
-// the documented `curl -fsS` sender, so an unset variable in its URL would exit
-// 0 with nothing recorded. Both accepted methods get the coded 404, no
-// redirect, nothing recorded and no per-beat series.
-func TestBareBeatPathAnswersTheCodedNotFound(t *testing.T) {
+// TestMissesAnswer404Envelope pins every misspelling of a sender URL, the
+// retired /beat paths included, to the coded 404: a 3xx is success to the
+// documented `curl -fsS` sender, so a truncated or stale URL that redirected
+// would exit 0 with nothing recorded. None records or mints a per-beat
+// series.
+func TestMissesAnswer404Envelope(t *testing.T) {
+	paths := []string{"/", "/api", "/api/", "/api/beats", "/api/beats/api", "/api/beats/api/ping/y", "/beat", "/beat/api", "/beats/api/ping"}
 	for _, method := range []string{http.MethodPost, http.MethodGet} {
-		t.Run(method, func(t *testing.T) {
-			b := &fakeBeater{known: map[string]bool{"api": true}}
-			h := newTestHandler(b, testBeatToken)
-			beatSeriesBefore := beatSeriesLines(scrapeExposition(t, h))
+		for _, path := range paths {
+			t.Run(method+" "+path, func(t *testing.T) {
+				b := &fakeBeater{known: map[string]bool{"api": true}}
+				h := newTestHandler(b, testBeatToken)
+				beatSeriesBefore := beatSeriesLines(scrapeExposition(t, h))
 
-			rec := beatRequest(t, h, method, "/beat")
+				rec := beatRequest(t, h, method, path)
 
-			if rec.Code != http.StatusNotFound {
-				t.Fatalf("%s /beat = %d, want 404: a 3xx is a SUCCESS status to `curl -fsS`, so a truncated sender URL would exit 0 having recorded nothing (body %s)",
-					method, rec.Code, rec.Body.String())
-			}
-			if got := rec.Header().Get("Location"); got != "" {
-				t.Errorf("%s /beat carries Location: %q, want no redirect", method, got)
-			}
-			if !strings.Contains(rec.Body.String(), "unknown_beat") {
-				t.Errorf("%s /beat body = %s, want the unknown_beat coded envelope a sender can parse", method, rec.Body.String())
-			}
-			if len(b.seen) != 0 {
-				t.Errorf("recorded beats = %v, want none: a path that names no beat must never record one", b.seen)
-			}
-			// The path names no beat, so it must mint no per-beat series: the
-			// beat id is a metric label, and a series is permanent for the
-			// process lifetime here and in every observer scraping knell.
-			exposition := scrapeExposition(t, h)
-			if got, before := beatSeriesLines(exposition), beatSeriesBefore; len(got) != len(before) {
-				t.Errorf("%s /beat changed the per-beat series set (%d -> %d): a bare prefix must mint nothing\n%s",
-					method, len(before), len(got), exposition)
-			}
-			// The refusal is still counted, under the registered pattern rather
-			// than the "unmatched" bucket, so a misconfigured sender is
-			// distinguishable from scanner traffic.
-			series := `knell_http_requests_total{method="` + method + `",path="/beat",status="404"}`
-			if _, ok := seriesValue(t, exposition, series); !ok {
-				t.Errorf("%s missing from the exposition: a truncated sender URL is unalertable without it\n%s", series, exposition)
-			}
-		})
+				if rec.Code != http.StatusNotFound {
+					t.Fatalf("%s %s = %d, want 404 (body %s)", method, path, rec.Code, rec.Body.String())
+				}
+				if got := rec.Header().Get("Location"); got != "" {
+					t.Errorf("%s %s carries Location: %q, want no redirect", method, path, got)
+				}
+				if !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
+					t.Errorf("%s %s body = %s, want the not_found coded envelope a sender can parse", method, path, rec.Body.String())
+				}
+				if len(b.seen) != 0 {
+					t.Errorf("recorded beats = %v, want none", b.seen)
+				}
+				if got := beatSeriesLines(scrapeExposition(t, h)); len(got) != len(beatSeriesBefore) {
+					t.Errorf("%s %s changed the per-beat series set (%d -> %d)", method, path, len(beatSeriesBefore), len(got))
+				}
+			})
+		}
 	}
 }
 
@@ -284,10 +326,14 @@ const (
 // 307, which `curl -fsS` treats as success with nothing recorded. Each must be
 // the coded 400 with no Location and no beat, and stay countable by its reason.
 func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
-	// "//beat/api" enters the /beat namespace only after cleaning;
-	// "/beat/api/../ghost" leaves one id for another; the rest are the
-	// repeated-slash and dot-segment spellings a URL join produces.
-	for _, target := range []string{"/beat//", "//beat/api", "/beat/./api", "/beat/api/../ghost", "/beat/api//"} {
+	// "//api/beats/api/ping" enters the beats namespace only after cleaning;
+	// "/api/beats/api/../ghost/ping" leaves one id for another; an escaped dot
+	// segment decodes to one; the rest are the repeated-slash and dot-segment
+	// spellings a URL join produces.
+	for _, target := range []string{
+		"/api/beats//ping", "//api/beats/api/ping", "/api//beats/api/ping", "/api/beats/./api/ping",
+		"/api/beats/api/../ghost/ping", "/api/beats/%2E%2E/ping", "/api/beats/api/ping//",
+	} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
@@ -336,31 +382,29 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 	// shapes only, never a well-formed ping.
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := newTestHandler(b, testBeatToken)
-	if rec := beatRequest(t, h, http.MethodPost, "/beat/api"); rec.Code != http.StatusOK {
-		t.Fatalf("POST /beat/api = %d, want 200: the canonical ping must still record (body %s)", rec.Code, rec.Body.String())
+	if rec := beatRequest(t, h, http.MethodPost, "/api/beats/api/ping"); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST /api/beats/api/ping = %d, want 204: the canonical ping must still record (body %s)", rec.Code, rec.Body.String())
 	}
 	if len(b.seen) != 1 {
 		t.Errorf("recorded beats = %v, want one: the canonical ping must still record", b.seen)
 	}
 }
 
-// TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins the one spelling
-// family where the decoded and escaped views of a path disagree about /beat
-// namespace membership: /beat%2Fapi decodes to /beat/api but matches no
-// pattern, since ServeMux matches escaped segments. CanonicalPaths finds no
-// empty or dot segment in it and passes it, so the refusal here is net/http's
-// plain 404 rather than the coded envelope; this test pins the properties that
-// make that acceptable: a failure status, no redirect, nothing recorded.
+// TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins the spellings
+// whose decoded and escaped views disagree about the beats namespace:
+// /api/beats%2Fapi/ping decodes to a beat path but matches no row, since
+// ServeMux matches escaped segments. CanonicalPaths finds no empty or dot
+// segment in it and passes it, so the API answers not_found.
 func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
-	for _, target := range []string{"/beat%2Fapi", "/beat%2F"} {
+	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping"} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
 
 			rec := beatRequest(t, h, http.MethodPost, target)
 
-			if rec.Code < 400 {
-				t.Errorf("POST %s = %d, want a failure status: a fused-separator spelling must never read as success", target, rec.Code)
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
+				t.Errorf("POST %s = %d %s, want 404 not_found", target, rec.Code, rec.Body.String())
 			}
 			if loc := rec.Header().Get("Location"); loc != "" {
 				t.Errorf("POST %s answered Location %q: a redirect is a success to `curl -fsS`", target, loc)
@@ -374,13 +418,13 @@ func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 
 // TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat
 // pins the other edge of the reason counter: CanonicalPaths refuses every
-// non-canonical path, but only a /beat spelling moves non_canonical_beat_path.
+// non-canonical path, but only a spelling under /api/beats moves non_canonical_beat_path.
 // Counted wider, scanner traffic would drown the only series that separates a
 // malformed sender URL from a port scan. Off the namespace no answer names a
 // beat, and none redirects.
 func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t *testing.T) {
 	// Non-canonical spellings of a real route and of no route at all. Neither
-	// the raw nor the cleaned form sits under /beat, which is what keeps each
+	// the raw nor the cleaned form sits under /api/beats, which is what keeps each
 	// one off the beat reason.
 	tests := []struct {
 		name string
@@ -389,6 +433,8 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t 
 		{name: "double slash before a routed path", path: "//healthz"},
 		{name: "double slash after a routed path", path: "/healthz//"},
 		{name: "dot segment on an unrouted path", path: "/nope/../ghost"},
+		{name: "dot segment on the document", path: "/api/./openapi.json"},
+		{name: "double slash before the retired beat path", path: "//beat/api"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -402,7 +448,7 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t 
 			// The path is assigned rather than passed as a target: "//healthz"
 			// is a protocol-relative URL, so httptest.NewRequest would read
 			// "healthz" as the host and leave the path empty. No credential is
-			// presented, because the bearer gate covers the beat route only, so
+			// presented, because the bearer gate covers the beats row only, so
 			// any refusal here could only be CanonicalPaths'.
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
 			req.URL.Path = tt.path
@@ -429,19 +475,19 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t 
 }
 
 // FuzzBeatPathNeverRedirectsOrRecordsNonCanonically pins CanonicalPaths'
-// class for arbitrary bytes, beyond the five spellings the table names.
-// ServeMux cleans slashes and dot segments before matching, so an unguarded
-// spelling answers 307, which `curl -fsS` treats as success with nothing
-// recorded. Invariants: a /beat request never redirects, its status stays in
-// knell's coded set, and only the exact canonical spelling records a beat. The
+// class for arbitrary bytes, beyond the spellings the table names. ServeMux
+// cleans slashes and dot segments before matching, so an unguarded spelling
+// answers 307, which `curl -fsS` treats as success with nothing recorded.
+// Invariants: a beats request never redirects, its status stays in knell's
+// coded set, and only the exact canonical spelling records a beat. The
 // harness sets only the decoded path, so a "%2e" seed is a literal percent.
 func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
 	for _, seed := range []string{
-		"/beat/api", "/beat", "/beat/", "/beat//", "//beat/api", "/beat/./api",
-		"/beat/api/../ghost", "/beat/api//", "/beat/api/", "/beat/%2e%2e/ghost",
-		"/beat/api/../../beat/api", "/beat/../beat/api", "/beat/.", "/beat/..",
-		"", "/", "/healthz", "/beat/" + strings.Repeat("a", 300),
-		"/beat/\x80", "/beat/a\nb", "/beat/api/./", "/beat///api",
+		"/api/beats/api/ping", "/api/beats", "/api/beats/", "/api/beats//ping", "//api/beats/api/ping",
+		"/api/beats/./api/ping", "/api/beats/api/../ghost/ping", "/api/beats/api/ping//", "/api/beats/api/ping/",
+		"/api/beats/%2e%2e/ghost", "/api/beats/api/../../beats/api/ping", "/api/beats/../beats/api/ping",
+		"/api/beats/.", "/api/beats/..", "", "/", "/healthz", "/api/beats/" + strings.Repeat("a", 300) + "/ping",
+		"/api/beats/\x80/ping", "/api/beats/a\nb/ping", "/api/beats/api/./ping", "/api/beats///api/ping",
 	} {
 		f.Add(seed)
 	}
@@ -454,34 +500,31 @@ func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
 		h := newTestHandler(b, testBeatToken)
 
 		// Built by hand rather than via a target string: httptest.NewRequest
-		// panics on a target it cannot parse, and arbitrary bytes are exactly
-		// the input this target exists for. It presents the credential, so a
-		// refusal here is the path guard's verdict and never the gate's.
+		// panics on a target it cannot parse. It presents the credential, so a
+		// refusal here is never the guard's 401.
 		req := newBeatRequest(http.MethodPost, "/", strings.NewReader(""))
 		req.URL.Path = path
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		// Outside the beat namespace no beat can record and no answer names
-		// one, so the invariants below do not apply there. The cleaned spelling
-		// comes from the library function Errors counts the reason with, so
-		// this exemption cannot drift from the counter's namespace test.
+		// The cleaned spelling comes from the library function Errors counts
+		// the reason with, so this exemption cannot drift from the counter's.
 		clean, _ := httpserver.CanonicalRequestPath(path)
-		if !inBeatNamespace(path) && !inBeatNamespace(clean) {
+		if !inBeatsNamespace(path) && !inBeatsNamespace(clean) {
 			return
 		}
 		switch rec.Code {
-		case http.StatusOK, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+		case http.StatusNoContent, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
 		default:
-			t.Fatalf("path %q = %d, want one of 200/400/404/405: every /beat spelling answers a coded envelope (body %s)",
+			t.Fatalf("path %q = %d, want one of 204/400/404/405: every beats spelling answers a coded envelope (body %s)",
 				path, rec.Code, rec.Body.String())
 		}
 		if loc := rec.Header().Get("Location"); loc != "" {
-			t.Fatalf("path %q answered %d with Location %q: a 3xx is a SUCCESS status to `curl -fsS`, so this sender would exit 0 having recorded nothing",
+			t.Fatalf("path %q answered %d with Location %q: a 3xx is a SUCCESS status to `curl -fsS`",
 				path, rec.Code, loc)
 		}
-		if recorded := len(b.seen) != 0; recorded != (path == "/beat/api") {
-			t.Fatalf("path %q recorded=%v (seen %v), want a beat recorded only for the canonical spelling: a rewritten path must never re-arm the switch",
+		if recorded := len(b.seen) != 0; recorded != (path == "/api/beats/api/ping") {
+			t.Fatalf("path %q recorded=%v (seen %v), want a beat recorded only for the canonical spelling",
 				path, recorded, b.seen)
 		}
 	})
@@ -550,11 +593,12 @@ func TestMetricsExpositionGzip(t *testing.T) {
 // the direction that masks the quorum alert.
 func TestNoStoreOnEveryRoute(t *testing.T) {
 	h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, testBeatToken)
-	// POST for the beat route: the case the comment above reasons about is the
-	// ACCEPTED ping's 200, and a GET there is answered 405 instead.
 	for _, tc := range []struct{ method, path string }{
-		{http.MethodPost, "/beat/api"},
+		{http.MethodPost, "/api/beats/api/ping"},
 		{http.MethodGet, "/metrics"},
+		{http.MethodGet, "/api/openapi.json"},
+		{http.MethodGet, "/api/reference"},
+		{http.MethodGet, "/.well-known/api-catalog"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			rec := beatRequest(t, h, tc.method, tc.path)
@@ -564,15 +608,11 @@ func TestNoStoreOnEveryRoute(t *testing.T) {
 		})
 	}
 
-	// The throttle answers its 429 itself, ahead of httpserver.Logging, so the two
-	// header baselines hoisted above it in the chain are the only thing that can
-	// give that refusal an envelope: every routed case above would still pass
-	// with them back inside the throttle.
 	t.Run("throttled 429", func(t *testing.T) {
 		h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, testBeatToken)
 		var rec *httptest.ResponseRecorder
 		for range failuresPerKey + 1 {
-			req := httptest.NewRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+			req := httptest.NewRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 			req.Header.Set("Authorization", "Bearer wrong")
 			rec = httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -602,20 +642,17 @@ func TestPanicUnderBeatHandlerAnswers500AndIsLogged(t *testing.T) {
 	// default, and it must be installed BEFORE New, because httpserver resolves
 	// slog.Default() when the chain is built.
 	//
-	// Without the chain's Recoverer, a panic under the beat handler unwinds to
-	// net/http: the sender sees a reset connection rather than a 500, and the
-	// access log never reports a status for the endpoint that feeds the switch.
 	rec := capture.Default(t)
-	h := New(panicBeater{}, depsFor(testBeatToken, "api"))
+	h := mustNew(panicBeater{}, depsFor(testBeatToken, "api"))
 
-	req := newBeatRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+	req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 
 	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("panicking beat handler = %d, want 500 (Recoverer must convert the panic into a response)", w.Code)
+		t.Fatalf("panicking beat handler = %d, want 500: an unrecovered panic resets the sender's connection", w.Code)
 	}
-	if got := rec.CountLevel(slog.LevelError, "recovered from panic"); got != 1 {
+	if got := rec.CountLevel(slog.LevelError, "httpwire: a row's handler panicked"); got != 1 {
 		t.Errorf("panic log lines at Error = %d, want exactly 1: %v", got, rec.Messages())
 	}
 	if !rec.HasAttr("http", "status", "500") {
@@ -623,8 +660,8 @@ func TestPanicUnderBeatHandlerAnswers500AndIsLogged(t *testing.T) {
 	}
 }
 
-// countingReader counts Read calls so tests can assert the handler never
-// touches the body of a rejected request.
+// countingReader counts Read calls so a test can assert the body is never
+// read.
 type countingReader struct {
 	reads int
 }
@@ -634,134 +671,68 @@ func (c *countingReader) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// unboundedReader serves an endless zero stream and counts bytes read, so a
-// test can observe exactly how much of a hostile body the handler drains.
-type unboundedReader struct {
-	n int64
+// TestBodyNeverReadForAnyVerdict pins that the row declares no body: the
+// binder reads none whatever the guard decides, so an unread body cannot
+// tell a right token from a wrong one, and a hostile body ties up nothing.
+func TestBodyNeverReadForAnyVerdict(t *testing.T) {
+	set, refused := httpserver.NewTokenSet([]string{"token-for-api", "token-for-other"})
+	if len(refused.Positions) > 0 {
+		t.Fatalf("NewTokenSet dropped positions %v", refused.Positions)
+	}
+	for name, tc := range map[string]struct {
+		path, token string
+		want        int
+		closed      bool
+		throttle    bool
+	}{
+		"covered":     {path: beatPath("api"), token: "token-for-api", want: http.StatusNoContent},
+		"not covered": {path: beatPath("other"), token: "token-for-api", want: http.StatusForbidden},
+		"unknown id":  {path: beatPath("ghost"), token: "token-for-api", want: http.StatusNotFound},
+		"wrong token": {path: beatPath("api"), token: "wrong", want: http.StatusUnauthorized},
+		"throttled":   {path: beatPath("api"), token: "token-for-api", throttle: true, want: http.StatusTooManyRequests},
+		"closed":      {path: beatPath("api"), token: "token-for-api", closed: true, want: http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &fakeBeater{known: map[string]bool{"api": true, "other": true}, closed: tc.closed}
+			h := mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"api"}, {"other"}}, Beats: []string{"api", "other"}, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()})
+			if tc.throttle {
+				for range failuresPerKey {
+					req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+					req.Header.Set("Authorization", "Bearer wrong")
+					h.ServeHTTP(httptest.NewRecorder(), req)
+				}
+			}
+			body := &countingReader{}
+			req := httptest.NewRequest(http.MethodPost, tc.path, body)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d (body %s)", rec.Code, tc.want, rec.Body.String())
+			}
+			if body.reads != 0 {
+				t.Errorf("body reads = %d, want 0", body.reads)
+			}
+			if tc.throttle {
+				b.waitCalls(t, 1)
+			}
+		})
+	}
 }
 
-func (r *unboundedReader) Read(p []byte) (int, error) {
-	clear(p)
-	r.n += int64(len(p))
-	return len(p), nil
-}
-
-func TestBeatBodyDrainIsBounded(t *testing.T) {
-	// The handler drains the ignored body so keep-alive connections stay reusable,
-	// but only up to maxBeatBody, so an endless body cannot hold the goroutine. The
-	// oracle reads one byte past the cap: http.MaxBytesReader (httpserver.LimitBody)
-	// reads it to tell a body that ends at the cap from one that runs past it,
-	// which a bare io.LimitReader cannot.
+// TestBeatBodyIsIgnored pins that a large payload costs a sender nothing: a
+// heartbeat's body is irrelevant, so a 2 MiB one still records.
+func TestBeatBodyIsIgnored(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := newTestHandler(b, testBeatToken)
-	body := &unboundedReader{}
-	req := newBeatRequest(http.MethodPost, "/beat/api", body)
+	req := newBeatRequest(http.MethodPost, beatPath("api"), strings.NewReader(strings.Repeat("x", 2<<20)))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body %s)", rec.Code, rec.Body.String())
 	}
-	if body.n != 1<<20+1 {
-		t.Errorf("drained %d bytes, want exactly 1 MiB + 1 (drain must happen for connection reuse, stop at the documented cap, and read one byte past it to detect the overrun)", body.n)
-	}
-	// An over-limit body is refused as a body, never as a ping: the payload is
-	// irrelevant to a heartbeat, so the beat is still recorded.
 	if len(b.seen) != 1 {
-		t.Errorf("recorded beats = %v, want exactly one: an oversized payload must not cost a legitimate sender its ping", b.seen)
-	}
-}
-
-// TestBeatOverLimitBodyWarnsAndStillRecords pins why the drain uses
-// httpserver.LimitBody rather than io.LimitReader: the overrun becomes an
-// *http.MaxBytesError the handler can report. The report is a WARN only: the
-// sender still gets 200 and the beat is recorded, since a heartbeat's payload is
-// irrelevant and a lost ping on a dead man's switch is a false alert.
-func TestBeatOverLimitBodyWarnsAndStillRecords(t *testing.T) {
-	// Serial (no t.Parallel): capture.Default swaps the process-global slog
-	// default.
-	logs := capture.Default(t)
-	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := newTestHandler(b, testBeatToken)
-	const warning = "beat body exceeded the cap"
-
-	// A normal-sized payload is drained without a word about it.
-	inCap := httptest.NewRecorder()
-	h.ServeHTTP(inCap, newBeatRequest(http.MethodPost, "/beat/api", strings.NewReader(strings.Repeat("x", 4096))))
-	if inCap.Code != http.StatusOK {
-		t.Fatalf("in-cap ping = %d, want 200 (body %s)", inCap.Code, inCap.Body.String())
-	}
-	if got := logs.CountLevel(slog.LevelWarn, warning); got != 0 {
-		t.Errorf("in-cap ping produced %d body warnings, want 0: an ordinary payload must not warn, or the line means nothing when it fires: %v", got, logs.Messages())
-	}
-
-	// One byte past the cap is enough: the endless reader runs the drain into
-	// the limit.
-	over := httptest.NewRecorder()
-	h.ServeHTTP(over, newBeatRequest(http.MethodPost, "/beat/api", &unboundedReader{}))
-	if over.Code != http.StatusOK {
-		t.Fatalf("over-limit ping = %d, want 200: an oversized payload must not cost a legitimate sender its ping (body %s)",
-			over.Code, over.Body.String())
-	}
-	if got := logs.CountLevel(slog.LevelWarn, warning); got != 1 {
-		t.Errorf("over-limit body warnings at Warn = %d, want exactly 1 (the overrun must be reported, not silently swallowed): %v", got, logs.Messages())
-	}
-	if !logs.HasAttr(warning, "limit_bytes", strconv.Itoa(1<<20)) {
-		t.Errorf("warning does not report the 1 MiB cap that was exceeded; records = %v", logs.Records())
-	}
-	// The line carries no beat id (the id is still an unvalidated path segment
-	// at that point), so the request id is what ties it to the access line.
-	if id, ok := logs.AttrValue(warning, "request_id"); !ok || id == "" {
-		t.Errorf("warning has no request_id (%q, present=%v); without it an operator cannot tie the overrun to the access line that names the path", id, ok)
-	}
-	if len(b.seen) != 2 {
-		t.Errorf("recorded beats = %v, want both pings recorded", b.seen)
-	}
-}
-
-// interruptedReader ends mid-body with a non-MaxBytesError, the shape a sender
-// that disconnects part-way through its payload produces.
-type interruptedReader struct{}
-
-func (*interruptedReader) Read(p []byte) (int, error) {
-	return copy(p, "partial"), io.ErrUnexpectedEOF
-}
-
-// TestBeatBodyReadFailureStillRecords pins that a body read failure other than
-// the cap overrun does not cost the sender its ping: drainBeatBody deliberately
-// ignores it, because a heartbeat's payload is irrelevant and treating a partial
-// sender disconnect as fatal would discard a valid beat and, one deadline later,
-// ring a false missing notice.
-func TestBeatBodyReadFailureStillRecords(t *testing.T) {
-	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := newTestHandler(b, testBeatToken)
-	req := newBeatRequest(http.MethodPost, "/beat/api", &interruptedReader{})
-	rec := httptest.NewRecorder()
-
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("ping with an interrupted body = %d, want 200 (body %s)", rec.Code, rec.Body.String())
-	}
-	if len(b.seen) != 1 || b.seen[0] != "api" {
-		t.Errorf("recorded beats = %v, want [api]: a body read failure must not discard the heartbeat", b.seen)
-	}
-	if !strings.Contains(rec.Body.String(), `"ok":true`) {
-		t.Errorf("ok body = %s", rec.Body.String())
-	}
-}
-
-func TestUnauthorizedBeatBodyIsNeverRead(t *testing.T) {
-	h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, "s3cret")
-
-	body := &countingReader{}
-	req := httptest.NewRequest(http.MethodPost, "/beat/api", body)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401", rec.Code)
-	}
-	if body.reads != 0 {
-		t.Errorf("body reads = %d, want 0 (rejected requests must not be drained)", body.reads)
+		t.Errorf("recorded beats = %v, want one", b.seen)
 	}
 }
 
@@ -790,14 +761,14 @@ func FuzzBeatTokenAcceptsOnlyTheExactBearerHeader(f *testing.F) {
 	f.Fuzz(func(t *testing.T, auth string) {
 		b := &fakeBeater{known: map[string]bool{"api": true}}
 		h := newTestHandler(b, token)
-		req := httptest.NewRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+		req := httptest.NewRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 		req.Header.Set("Authorization", auth)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
 		wantStatus, wantSeen := http.StatusUnauthorized, 0
 		if auth == expected {
-			wantStatus, wantSeen = http.StatusOK, 1
+			wantStatus, wantSeen = http.StatusNoContent, 1
 		}
 		if rec.Code != wantStatus {
 			t.Fatalf("Authorization %q = %d, want %d (only the exact %q value may pass the gate)", auth, rec.Code, wantStatus, expected)
@@ -828,7 +799,7 @@ func TestTokenGateScopedToBeatEndpoint(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Errorf("GET %s without token = %d, want 200 (token gates only /beat)", path, rec.Code)
+			t.Errorf("GET %s without token = %d, want 200 (the token gates only the beats row)", path, rec.Code)
 		}
 	}
 }
@@ -838,7 +809,7 @@ func TestTokenGateScopedToBeatEndpoint(t *testing.T) {
 // lists every beat with its last ping, so neither operations route may answer
 // there, with or without a token.
 func TestPingListenerServesNoOperationsRoute(t *testing.T) {
-	h := New(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(testBeatToken, "api"))
+	h := mustNew(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(testBeatToken, "api"))
 	for _, path := range []string{"/healthz", "/metrics"} {
 		for _, auth := range []string{"", "Bearer " + testBeatToken} {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -861,11 +832,11 @@ func TestPingListenerServesNoOperationsRoute(t *testing.T) {
 // the bare scheme included.
 func TestEmptyBeatTokenFailsClosed(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := New(b, depsFor("", b.ids()...))
+	h := mustNew(b, depsFor("", b.ids()...))
 
 	for _, auth := range []string{"", "Bearer ", "Bearer", "Bearer anything"} {
 		t.Run("auth "+auth, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+			req := httptest.NewRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 			if auth != "" {
 				req.Header.Set("Authorization", auth)
 			}
@@ -882,48 +853,36 @@ func TestEmptyBeatTokenFailsClosed(t *testing.T) {
 	}
 }
 
-// TestEveryRejectedMethodAnswersTheSameRefusal pins that Allow is true for every
-// rejected method: the method-agnostic /beat/{id} route catches GET, HEAD and
-// every other non-POST verb with the coded 405 and Allow: POST. Without it,
-// net/http answers with no code a sender can parse, and a GET or HEAD that
-// recorded a ping would keep the switch armed with no heartbeat behind it.
+// TestEveryRejectedMethodAnswersTheSameRefusal pins that every method but
+// POST on the ping path gets the coded 405 with a truthful Allow: POST and
+// records nothing. A recording GET is reachable from a link preview or
+// crawler and would keep the switch armed with no heartbeat behind it.
 func TestEveryRejectedMethodAnswersTheSameRefusal(t *testing.T) {
 	for _, method := range []string{
 		http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete,
 		http.MethodPatch, http.MethodOptions,
-		// CONNECT is the one method net/http routes by another code path:
-		// ServeMux skips path canonicalization for it and matches on
-		// r.URL.Host, so it reaches the method-agnostic route without the
-		// cleaning pass. It must still answer the same coded 405 with a
-		// truthful Allow — a CONNECT routed to the POST pattern would
-		// RECORD a ping, and with no method-agnostic route the answer
-		// would come from net/http, uncoded.
+		// ServeMux skips path cleaning for CONNECT and routes it by
+		// r.URL.Host, so it is matched by another code path.
 		http.MethodConnect, "WHATEVER",
 	} {
 		t.Run(method, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
-			req := newBeatRequest(method, "/beat/api", nil)
+			req := newBeatRequest(method, "/api/beats/api/ping", nil)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("%s /beat/api = %d, want 405", method, rec.Code)
+				t.Errorf("%s /api/beats/api/ping = %d, want 405", method, rec.Code)
 			}
 			if got := rec.Header().Get("Allow"); got != "POST" {
-				t.Errorf("%s /beat/api Allow = %q, want \"POST\": a rejected method must not be told that a method which does not record a beat is permitted", method, got)
+				t.Errorf("%s /api/beats/api/ping Allow = %q, want \"POST\": a rejected method must not be told that a method which does not record a beat is permitted", method, got)
 			}
-			// The coded JSON envelope, not net/http's plain "Method Not
-			// Allowed\n": every other refusal on this surface (401, 404, 405,
-			// 503) is the same shape, so a sender parsing it must not hit
-			// unparseable text on exactly these methods.
 			if !strings.Contains(rec.Body.String(), `"method_not_allowed"`) {
-				t.Errorf("%s /beat/api body = %q, want the coded method_not_allowed envelope", method, rec.Body.String())
+				t.Errorf("%s /api/beats/api/ping body = %q, want the coded method_not_allowed envelope", method, rec.Body.String())
 			}
-			// Nothing may be recorded on a refused method: the id feeds a
-			// metric label, and a recorded ping would re-arm the switch.
 			if len(b.seen) != 0 {
-				t.Errorf("%s /beat/api recorded %v, want nothing recorded on a refused method", method, b.seen)
+				t.Errorf("%s /api/beats/api/ping recorded %v, want nothing recorded on a refused method", method, b.seen)
 			}
 		})
 	}
@@ -936,16 +895,17 @@ func TestEveryRejectedMethodAnswersTheSameRefusal(t *testing.T) {
 // handler, so a middleware that rewrote the path before Logging is caught too.
 // The seeds cover the cap from both sides and multibyte and non-UTF-8 paths.
 func FuzzLoggedPathIsBounded(f *testing.F) {
-	f.Add("/beat/api")
+	const prefix = "/api/beats/"
+	f.Add("/api/beats/api/ping")
 	f.Add("")
 	f.Add("/")
-	f.Add("/beat/" + strings.Repeat("a", 64))
-	f.Add("/beat/" + strings.Repeat("a", loggedPathCap-6))
-	f.Add("/beat/" + strings.Repeat("a", loggedPathCap-5))
-	f.Add("/beat/" + strings.Repeat("a", 1<<20))
-	f.Add("/beat/" + strings.Repeat("\u20ac", 200))
-	f.Add("/beat/" + strings.Repeat("\U0001F600", 100))
-	f.Add("/beat/" + strings.Repeat("\x80", 200))
+	f.Add(prefix + strings.Repeat("a", 64))
+	f.Add(prefix + strings.Repeat("a", loggedPathCap-len(prefix)))
+	f.Add(prefix + strings.Repeat("a", loggedPathCap-len(prefix)+1))
+	f.Add(prefix + strings.Repeat("a", 1<<20))
+	f.Add(prefix + strings.Repeat("\u20ac", 200))
+	f.Add(prefix + strings.Repeat("\U0001F600", 100))
+	f.Add(prefix + strings.Repeat("\x80", 200))
 	f.Add(strings.Repeat("\x80", 200))
 	f.Fuzz(func(t *testing.T, path string) {
 		// Serial by construction (the fuzz function runs one input at a time):
@@ -1096,7 +1056,7 @@ func newShutdownHarness(t *testing.T, id string) (http.Handler, func(), *fakeClo
 	start := time.Unix(1_700_000_000, 0).UTC()
 	clock := &fakeClock{now: start}
 	watcher := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, clock.Now, start)
-	h := surface(New(watcher, depsFor(testBeatToken, id)), testOps(staticHealthz(http.StatusOK), nil))
+	h := surface(mustNew(watcher, depsFor(testBeatToken, id)), testOps(staticHealthz(http.StatusOK), nil))
 	return h, watcher.StopAccepting, clock, start
 }
 
@@ -1115,7 +1075,7 @@ func assertBeatRefused(t *testing.T, h http.Handler, method, path string) {
 	if !strings.Contains(body, "shutting_down") {
 		t.Errorf("503 body = %s, want the shutting_down code so a sender can tell a refusal from a 404", body)
 	}
-	if id, ok := strings.CutPrefix(path, "/beat/"); ok && strings.Contains(body, id) {
+	if id, ok := strings.CutPrefix(path, "/api/beats/"); ok && strings.Contains(body, strings.TrimSuffix(id, "/ping")) {
 		t.Errorf("503 body = %s, must not echo the beat id", body)
 	}
 }
@@ -1140,8 +1100,8 @@ func TestRefusedBeatLeavesMetricsUnchanged(t *testing.T) {
 	// counter is read as a DELTA — the registry is a package-level singleton, so
 	// a repeated run (go test -count=2) carries the previous run's total.
 	receivedBefore, _ := seriesValue(t, scrapeExposition(t, h), receivedSeries)
-	if rec := beatRequest(t, h, http.MethodPost, "/beat/"+id); rec.Code != http.StatusOK {
-		t.Fatalf("POST /beat/%s before cancellation = %d, want 200 (body %s)", id, rec.Code, rec.Body.String())
+	if rec := beatRequest(t, h, http.MethodPost, beatPath(id)); rec.Code != http.StatusNoContent {
+		t.Fatalf("POST %s before cancellation = %d, want 204 (body %s)", beatPath(id), rec.Code, rec.Body.String())
 	}
 	exposition := scrapeExposition(t, h)
 	if got := mustSeriesValue(t, exposition, receivedSeries); got != receivedBefore+1 {
@@ -1163,7 +1123,7 @@ func TestRefusedBeatLeavesMetricsUnchanged(t *testing.T) {
 	// refusal may key on.
 	closeAdmission()
 
-	assertBeatRefused(t, h, http.MethodPost, "/beat/"+id)
+	assertBeatRefused(t, h, http.MethodPost, beatPath(id))
 
 	// Nothing may have moved: this is the tally watch.Run already reported.
 	exposition = scrapeExposition(t, h)
@@ -1194,96 +1154,11 @@ func TestRefusedUnknownBeatMintsNoSeries(t *testing.T) {
 
 	// A token-holder's unknown id is answered as unknown without asking the
 	// watcher.
-	if rec := beatRequest(t, h, http.MethodPost, "/beat/"+ghost); rec.Code != http.StatusNotFound {
-		t.Fatalf("POST /beat/%s = %d, want 404 (body %s)", ghost, rec.Code, rec.Body.String())
+	if rec := beatRequest(t, h, http.MethodPost, beatPath(ghost)); rec.Code != http.StatusNotFound {
+		t.Fatalf("POST %s = %d, want 404 (body %s)", beatPath(ghost), rec.Code, rec.Body.String())
 	}
 	if exposition := scrapeExposition(t, h); strings.Contains(exposition, ghost) {
 		t.Errorf("exposition mentions %s: a refused ping must mint no series, like the 404 path", ghost)
-	}
-}
-
-// TestRefusedBeatStillDrainsTheBody pins the accepted cost of the watcher owning
-// admission: watch.Watcher.Beat is asked only after the body is read, so a ping
-// refused during the drain has been read first. The read keeps the connection
-// reusable and is bounded by maxBeatBody and the read timeout. Refusing before
-// the read would need a second lifecycle view in webapi, which New must not have.
-func TestRefusedBeatStillDrainsTheBody(t *testing.T) {
-	const id = "webapi-shutdown-body"
-	h, closeAdmission, _, _ := newShutdownHarness(t, id)
-
-	closeAdmission()
-
-	body := &countingReader{}
-	req := newBeatRequest(http.MethodPost, "/beat/"+id, body)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", rec.Code)
-	}
-	if body.reads == 0 {
-		t.Errorf("body reads = 0, want the body drained before the watcher's verdict: the refusal is Beat's answer, which is asked after the drain, and skipping the drain would leave the connection unreusable")
-	}
-}
-
-// TestBeatRefusedWhenAdmissionClosesDuringBodyDrain pins the refusal for the
-// request that motivates the whole ordering: one ADMITTED while the app was
-// live, held inside the ignored body read (which the 30s read timeout bounds, so
-// this is routine rather than exotic), and finishing after admission closed. The
-// pipe write proves the handler really entered the body read before the close,
-// so a 503 can only come from the watcher's verdict on the far side of it — the
-// one check that is atomic with the recording. A 200 here would tell a sender its
-// heartbeat landed while the watcher recorded nothing.
-func TestBeatRefusedWhenAdmissionClosesDuringBodyDrain(t *testing.T) {
-	t.Parallel()
-
-	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := newTestHandler(b, testBeatToken)
-
-	bodyReader, bodyWriter := io.Pipe()
-	req := newBeatRequest(http.MethodPost, "/beat/api", bodyReader)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.ServeHTTP(rec, req)
-	}()
-
-	wrote := make(chan error, 1)
-	go func() {
-		_, err := bodyWriter.Write([]byte("ping"))
-		wrote <- err
-	}()
-	select {
-	case err := <-wrote:
-		if err != nil {
-			t.Fatalf("write request body: %v", err)
-		}
-	case <-done:
-		// The write is a barrier, not a fixture: if the handler ever refuses
-		// BEFORE reading the body, nothing drains the pipe and a synchronous
-		// write here would block until the go-test timeout killed the whole
-		// package. Racing it against handler completion turns that regression
-		// into this named failure. Reading rec.Code is safe: the handler
-		// goroutine has finished.
-		t.Fatalf("handler returned without reading the body (status %d): the barrier write would have deadlocked", rec.Code)
-	}
-	// Close admission while the handler is parked in the read, then release the
-	// read. The write below and the pipe close order this against the handler
-	// goroutine's later Beat call, so the flip needs no lock of its own.
-	b.closed = true
-	if err := bodyWriter.Close(); err != nil {
-		t.Fatalf("close request body: %v", err)
-	}
-	<-done
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("POST refused mid-drain = %d, want 503 (body %s)", rec.Code, rec.Body.String())
-	}
-	if len(b.seen) != 0 {
-		t.Fatalf("beats recorded after admission closed during the body drain = %v, want none", b.seen)
-	}
-	if !strings.Contains(rec.Body.String(), "shutting_down") {
-		t.Errorf("503 body = %s, want the shutting_down code", rec.Body.String())
 	}
 }
 
@@ -1310,88 +1185,56 @@ func httpRequestSeries(exposition string) map[string]bool {
 // rotated token's 401, a misspelled id's 404, a wrong method's 405, a 503 during
 // the drain) needs its own method, path and status series to be alertable before
 // a missing notice arrives a deadline later. Each case also records no beat.
+// An answer on the row carries the row's pattern; a miss or a wrong method
+// matches no row and is counted as unmatched.
 func TestRefusedPingIsVisibleInTheRequestCounter(t *testing.T) {
 	const id = "api"
+	const row = `path="/api/beats/{id}/ping"`
+	const unmatched = `path="` + unmatchedPathLabel + `"`
 
 	tests := map[string]struct {
 		token      string
-		closed     bool
 		method     string
 		path       string
-		wantStatus int
 		wantSeries string
+		wantStatus int
 		wantSeen   int
+		closed     bool
 	}{
-		// The accepted path first: it proves the counter is not simply
-		// counting everything as a refusal, and it is the denominator an
-		// operator compares a refusal rate against.
 		"accepted ping": {
-			token: testBeatToken, method: http.MethodPost, path: "/beat/" + id,
-			wantStatus: http.StatusOK, wantSeen: 1,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{id}",status="200"}`,
+			token: testBeatToken, method: http.MethodPost, path: beatPath(id),
+			wantStatus: http.StatusNoContent, wantSeen: 1,
+			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="204"}`,
 		},
-		// A rotated or mistyped beat token. The credential is checked before the
-		// body drain and before the id lookup, so a caller with no valid token
-		// gets 401 rather than 404 or 503.
 		"unauthorized ping": {
-			token: "a-different-token-entirely", method: http.MethodPost, path: "/beat/" + id,
+			token: "a-different-token-entirely", method: http.MethodPost, path: beatPath(id),
 			wantStatus: http.StatusUnauthorized,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{id}",status="401"}`,
+			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="401"}`,
 		},
-		// A typo in a sender's URL: the beat stays silent while the sender
-		// believes it is pinging.
 		"unknown beat id": {
-			token: testBeatToken, method: http.MethodPost, path: "/beat/ghost",
+			token: testBeatToken, method: http.MethodPost, path: beatPath("ghost"),
 			wantStatus: http.StatusNotFound,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{id}",status="404"}`,
+			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="404"}`,
 		},
-		// A sender URL built from an unset variable: the empty id routes to
-		// /beat/{$}, so the refusal keeps the coded envelope and its own
-		// series instead of falling into net/http's unmatched-bucket 404.
-		"empty beat id": {
-			token: testBeatToken, method: http.MethodPost, path: "/beat/",
-			wantStatus: http.StatusNotFound,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{$}",status="404"}`,
-		},
-		// A trailing-slash or extra-segment URL join: routes to
-		// /beat/{id}/{rest...}, same coded 404, its own series.
 		"nested beat path": {
-			token: testBeatToken, method: http.MethodPost, path: "/beat/" + id + "/",
+			token: testBeatToken, method: http.MethodPost, path: beatPath(id) + "/x",
 			wantStatus: http.StatusNotFound,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{id}/{rest...}",status="404"}`,
+			wantSeries: `knell_http_requests_total{method="POST",` + unmatched + `,status="404"}`,
 		},
-		// HEAD has its own registered route (so a HEAD probe cannot record a
-		// ping), and that route NAMES the method, so the label is truthful.
 		"head refused": {
-			token: testBeatToken, method: http.MethodHead, path: "/beat/" + id,
+			token: testBeatToken, method: http.MethodHead, path: beatPath(id),
 			wantStatus: http.StatusMethodNotAllowed,
-			wantSeries: `knell_http_requests_total{method="HEAD",path="/beat/{id}",status="405"}`,
+			wantSeries: `knell_http_requests_total{method="HEAD",` + unmatched + `,status="405"}`,
 		},
-		// PUT falls to the method-agnostic /beat/{id} route, which names no
-		// method. httpserver's derivation keeps a STANDARD method real (PUT is
-		// one of nine) and buckets only a non-standard token, so a
-		// method-probing scanner stays bounded while an operator can still see
-		// which real method a sender is misconfigured to use. See
-		// TestRequestMetricLabelsBoundedByTheRouteTable for the bucket half.
-		"disallowed method refused": {
-			token: testBeatToken, method: http.MethodPut, path: "/beat/" + id,
-			wantStatus: http.StatusMethodNotAllowed,
-			wantSeries: `knell_http_requests_total{method="PUT",path="/beat/{id}",status="405"}`,
-		},
-		// GET has its own registered route refusing it, so a sender (or
-		// anything that fetched the URL for one) learns the method is not the
-		// recording one, and the label names the method truthfully.
 		"get refused": {
-			token: testBeatToken, method: http.MethodGet, path: "/beat/" + id,
+			token: testBeatToken, method: http.MethodGet, path: beatPath(id),
 			wantStatus: http.StatusMethodNotAllowed,
-			wantSeries: `knell_http_requests_total{method="GET",path="/beat/{id}",status="405"}`,
+			wantSeries: `knell_http_requests_total{method="GET",` + unmatched + `,status="405"}`,
 		},
-		// A ping arriving during the drain, after watch.Run already took its
-		// undelivered-work snapshot.
 		"ping during drain": {
-			token: testBeatToken, closed: true, method: http.MethodPost, path: "/beat/" + id,
+			token: testBeatToken, closed: true, method: http.MethodPost, path: beatPath(id),
 			wantStatus: http.StatusServiceUnavailable,
-			wantSeries: `knell_http_requests_total{method="POST",path="/beat/{id}",status="503"}`,
+			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="503"}`,
 		},
 	}
 
@@ -1441,12 +1284,12 @@ func hostileRequestSet() []hostileRequest {
 	}
 	for i := range 12 {
 		suffix := strconv.Itoa(i)
-		// Distinct beat ids: all must collapse onto the /beat/{id} TEMPLATE,
+		// Distinct beat ids: all must collapse onto the row's TEMPLATE,
 		// known and unknown alike (an unknown id answers 404 and must mint
 		// nothing, the same rule that protects the per-beat series).
-		add(http.MethodPost, "/beat/ghost"+suffix)
-		// Distinct method tokens on the method-agnostic route.
-		add("XYZZY"+suffix, "/beat/api")
+		add(http.MethodPost, beatPath("ghost"+suffix))
+		// Distinct method tokens on the row's path.
+		add("XYZZY"+suffix, "/api/beats/api/ping")
 		// Distinct unmatched paths: scanner traffic.
 		add(http.MethodGet, "/wp-admin/"+suffix+"/setup.php")
 		// A distinct method AND a distinct unmatched path at once.
@@ -1454,18 +1297,18 @@ func hostileRequestSet() []hostileRequest {
 	}
 	// Percent-encoded and traversal-shaped spellings of a real route: r.URL.Path
 	// varies without bound while the pattern does not.
-	add(http.MethodPost, "/beat/%61pi")
-	add(http.MethodGet, "/beat/a%2Fb")
+	add(http.MethodPost, "/api/beats/%61pi/ping")
+	add(http.MethodGet, "/api/beats/a%2Fb/ping")
 	add(http.MethodGet, "//healthz")
 	add(http.MethodGet, "/./metrics")
 	// A 300-byte method token: LENGTH must not widen the label set either, and
 	// no local middleware caps it any more — the closed method set is what
 	// buckets it, exactly as it buckets a short bogus token.
-	add(strings.Repeat("A", 300), "/beat/api")
+	add(strings.Repeat("A", 300), "/api/beats/api/ping")
 	// A lowercase spelling of a standard method is NOT that method (methods are
 	// case-sensitive, RFC 9110 §9.1), so it must bucket rather than hand a
 	// caller a second spelling of the GET series.
-	add("get", "/beat/api")
+	add("get", "/api/beats/api/ping")
 	return hostile
 }
 
@@ -1511,13 +1354,11 @@ func assertRequestSeriesVocabulary(t *testing.T, series, allowedMethods, allowed
 }
 
 // TestRequestMetricLabelsBoundedByTheRouteTable is the cardinality guard on the
-// request counter. httpserver.Logging sits OUTSIDE the mux, so the route-metric hook
-// fires before beatHandler's token gate: the inputs arrive UNAUTHENTICATED, and a
-// minted series is permanent. Labels must be bounded by the route table plus a
-// closed method set. The path collapses onto registered templates or "unmatched".
-// The METHOD is knell's own exposure: its method-agnostic /beat/{id} catch-all
-// (so a 405 carries a truthful Allow) receives ANY valid token, and httpserver keeps
-// the nine standard methods and buckets every other token into "other".
+// request counter. httpserver.Logging sits outside the API, so the route-metric
+// hook sees UNAUTHENTICATED input, and a minted series is permanent. Labels must
+// be bounded by the route table plus a closed method set: the path collapses onto
+// a row's template or "unmatched", and httpserver keeps the nine standard methods
+// and buckets every other token into "other".
 func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
 	// The complete label vocabulary knell's surface can produce: httpserver's
 	// closed method set (nine standard methods plus the "other" bucket) crossed
@@ -1530,7 +1371,7 @@ func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
 		otherMethodLabel: true,
 	}
 	allowedPaths := map[string]bool{
-		"/beat/{id}": true, "/beat": true, "/beat/{$}": true, "/beat/{id}/{rest...}": true,
+		"/api/beats/{id}/ping": true, "/api/openapi.json": true, "/api/reference": true, "/.well-known/api-catalog": true,
 		"/healthz": true, "/metrics": true,
 		unmatchedPathLabel: true,
 	}
@@ -1550,7 +1391,7 @@ func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
 	assertNoCallerTokens(t, exposition, hostile, allowedMethods, allowedPaths)
 	assertRequestSeriesVocabulary(t, after, allowedMethods, allowedPaths)
 
-	// The vocabulary can produce at most 10 methods x 6 paths x the handful of
+	// The vocabulary can produce at most 10 methods x 7 paths x the handful of
 	// statuses knell answers; the hostile requests above must land inside that,
 	// not grow it. The bound is deliberately loose — the membership checks above
 	// are the precise guard, this catches unbounded GROWTH regardless of
@@ -1628,11 +1469,9 @@ func TestAccessLogMethodIsBoundedForRefusedRequests(t *testing.T) {
 
 	// Both subtests share the capture above, so neither may take t.Parallel.
 	t.Run("overlong method is bounded", func(t *testing.T) {
-		rec := beatRequest(t, h, overlong, "/beat/api")
+		rec := beatRequest(t, h, overlong, "/api/beats/api/ping")
 
-		// The refusal itself is unchanged: the bogus method still routes to the
-		// method-agnostic catch-all, which answers 405 with a truthful Allow.
-		// It also gates the access-line assertions below: a request refused
+		// The refusal is the row path's 405 with a truthful Allow. It also gates the access-line assertions below: a request refused
 		// somewhere else writes a line about something else.
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("%d-byte bogus method = %d, want 405 (body %s)", len(overlong), rec.Code, rec.Body.String())
@@ -1653,9 +1492,9 @@ func TestAccessLogMethodIsBoundedForRefusedRequests(t *testing.T) {
 
 	// A real method passes through untouched: this is a bound, not a rewrite.
 	t.Run("real method passes through", func(t *testing.T) {
-		rec := beatRequest(t, h, http.MethodPost, "/beat/api")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("post known = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		rec := beatRequest(t, h, http.MethodPost, "/api/beats/api/ping")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("post known = %d, want 204 (body %s)", rec.Code, rec.Body.String())
 		}
 		if !logs.HasAttr("http", "method", http.MethodPost) {
 			t.Errorf("access line does not report method=POST for an ordinary ping; records = %v", logs.Records())
@@ -1679,15 +1518,15 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalid)
 	}
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := New(b, withProxies(depsFor(testBeatToken, b.ids()...), trusted))
+	h := mustNew(b, withProxies(depsFor(testBeatToken, b.ids()...), trusted))
 
 	// httptest.NewRequest's RemoteAddr is 192.0.2.1:1234, the proxy above, so the forwarded header is a trusted proxy's own report of the sender.
-	req := newBeatRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+	req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 	req.Header.Set("X-Forwarded-For", "203.0.113.7")
 	proxied := httptest.NewRecorder()
 	h.ServeHTTP(proxied, req)
-	if proxied.Code != http.StatusOK {
-		t.Fatalf("proxied ping = %d, want 200: the fixture must reach the access log through a recorded beat (body %s)", proxied.Code, proxied.Body.String())
+	if proxied.Code != http.StatusNoContent {
+		t.Fatalf("proxied ping = %d, want 204: the fixture must reach the access log through a recorded beat (body %s)", proxied.Code, proxied.Body.String())
 	}
 	if !logs.HasAttr("http", "client_ip", "203.0.113.7") {
 		t.Errorf("access line does not resolve client_ip through the trusted proxy's X-Forwarded-For: an unwired Deps.TrustedProxies leaves every proxied access line naming the proxy; records = %v", logs.Records())
@@ -1695,8 +1534,8 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 
 	// The same request with NO trusted set must report the socket peer.
 	bare := capture.Default(t)
-	plain := New(b, depsFor(testBeatToken, b.ids()...))
-	spoofed := newBeatRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+	plain := mustNew(b, depsFor(testBeatToken, b.ids()...))
+	spoofed := newBeatRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 	spoofed.Header.Set("X-Forwarded-For", "203.0.113.7")
 	plain.ServeHTTP(httptest.NewRecorder(), spoofed)
 
@@ -1755,15 +1594,15 @@ func opsHostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
 // TestHostAllowlistBreaksDNSRebinding pins the one defense that stops a
 // rebinding page from reading knell's state under the attacker's hostname. The
 // attack request is indistinguishable from a legitimate one by every OTHER check
-// knell runs on /healthz and /metrics: the bearer gate covers the BEAT route
-// only, and those two endpoints must stay reachable for probes and scrapes.
+// knell runs on /healthz, /metrics and the API document: the bearer gate
+// covers the beats row only, and those must stay reachable without a token.
 // Only the textual Host check refuses it, because the attacker controls what
 // their hostname resolves to but not what the browser puts in Host — and the
-// /beat case below proves the allowlist answers before the route's own refusals.
+// ping case below proves the allowlist answers before the route's own refusals.
 func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	hosts := hostPolicy(t, "knell.example")
-	h := surface(New(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
+	h := surface(mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
 		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
 	tests := map[string]struct {
@@ -1775,14 +1614,16 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		wantStatus int
 		wantSeen   int
 	}{
-		"allowed host records a beat":   {host: "knell.example", path: "/beat/api", wantStatus: http.StatusOK, wantSeen: 1},
-		"allowed host with port":        {host: "knell.example:9190", path: "/beat/api", wantStatus: http.StatusOK, wantSeen: 1},
-		"allowed host case-insensitive": {host: "KNELL.example", path: "/beat/api", wantStatus: http.StatusOK, wantSeen: 1},
-		"foreign host refused on beat":  {host: "attacker.example", path: "/beat/api", wantStatus: http.StatusForbidden},
+		"allowed host records a beat":   {host: "knell.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host with port":        {host: "knell.example:9190", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host case-insensitive": {host: "KNELL.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"foreign host refused on beat":  {host: "attacker.example", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
 		// FIRST, so this is host_not_allowed, not CanonicalPaths' 400. Pins
 		// that CanonicalPaths stays INSIDE deps.Hosts.Middleware() in Chain.
-		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/beat/api//", wantStatus: http.StatusForbidden},
+		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/api/beats/api/ping//", wantStatus: http.StatusForbidden},
+		"allowed host reads the document":                   {host: "knell.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusOK},
+		"foreign host refused on the document":              {host: "attacker.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusForbidden},
 		"foreign host refused on metrics":                   {host: "attacker.example", path: "/metrics", wantStatus: http.StatusForbidden},
 		"foreign host refused on healthz":                   {host: "attacker.example", path: "/healthz", wantStatus: http.StatusForbidden},
 		"allowed host serves metrics":                       {host: "knell.example", path: "/metrics", method: http.MethodGet, wantStatus: http.StatusOK},
@@ -1812,10 +1653,10 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		"unlisted address refused on metrics":     {host: "192.0.2.10:9191", path: "/metrics", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
 		// The ping port admits an IP-literal Host (WithIPLiteralHosts), so a job
 		// that pings by address needs no entry; a name stays under the list.
-		"address host records a beat":   {host: "192.0.2.10:9190", path: "/beat/api", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusOK, wantSeen: 1},
-		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/beat/api", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusOK, wantSeen: 1},
-		"malformed host cannot match":   {host: "knell.example:notaport", path: "/beat/api", wantStatus: http.StatusForbidden},
-		"bracketed hostname is refused": {host: "[knell.example]", path: "/beat/api", wantStatus: http.StatusForbidden},
+		"address host records a beat":   {host: "192.0.2.10:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"malformed host cannot match":   {host: "knell.example:notaport", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
+		"bracketed hostname is refused": {host: "[knell.example]", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1859,19 +1700,19 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 // until the name is listed.
 func TestUnsetAllowedHostsAnswersAddressesAndKnellsOwn(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := New(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
+	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
 	tests := []struct {
 		host, peer string
 		want       int
 	}{
-		{"192.0.2.10:9190", "203.0.113.7:44444", http.StatusOK},
-		{"[2001:db8::1]:9190", "203.0.113.7:44444", http.StatusOK},
-		{"localhost:9190", "127.0.0.1:44444", http.StatusOK},
+		{"192.0.2.10:9190", "203.0.113.7:44444", http.StatusNoContent},
+		{"[2001:db8::1]:9190", "203.0.113.7:44444", http.StatusNoContent},
+		{"localhost:9190", "127.0.0.1:44444", http.StatusNoContent},
 		{"localhost:9190", "203.0.113.7:44444", http.StatusForbidden},
 		{"knell:9190", "203.0.113.7:44444", http.StatusForbidden},
 	}
 	for _, tt := range tests {
-		req := newBeatRequest(http.MethodPost, "/beat/api", nil)
+		req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", nil)
 		req.Host = tt.host
 		req.RemoteAddr = tt.peer
 		rec := httptest.NewRecorder()
@@ -1911,11 +1752,11 @@ func scrapeAs(t *testing.T, h http.Handler, host string) string {
 func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	hosts := hostPolicy(t, "knell.example")
-	h := surface(New(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
+	h := surface(mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
 		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
 	// The refusal happens before the mux routes, so the path label is the
-	// "unmatched" marker rather than a /beat template — which is why the cause
+	// "unmatched" marker rather than a row template — which is why the cause
 	// is also counted by reason on knell's own pre-route refusal counter.
 	const (
 		series       = `knell_http_requests_total{method="POST",path="unmatched",status="403"}`
@@ -1925,7 +1766,7 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	before, _ := seriesValue(t, baseline, series)
 	reasonBefore := mustSeriesValue(t, baseline, reasonSeries)
 
-	req := newBeatRequest(http.MethodPost, "/beat/api", nil)
+	req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", nil)
 	req.Host = "attacker.example"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -1966,7 +1807,7 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 	h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, testBeatToken)
 
 	badBearer := func() int {
-		req := httptest.NewRequest(http.MethodPost, "/beat/api", strings.NewReader(""))
+		req := httptest.NewRequest(http.MethodPost, "/api/beats/api/ping", strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer wrong")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -2001,21 +1842,15 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 }
 
 // TestFailedAuthDrawsATokenForEverySpellingTheGateAnswers pins that every
-// escaped spelling ServeMux still routes to POST /beat/{id} reaches the gate
-// and draws on the client's failure window.
+// escaped spelling ServeMux still routes to the beats row reaches the guard
+// and draws on the client's failure window: an escaped character inside the
+// {id} segment (matched on the escaped path), one in a literal segment
+// (matched after unescaping it), and both at once.
 func TestFailedAuthDrawsATokenForEverySpellingTheGateAnswers(t *testing.T) {
-	// The families the mux reaches by different rules: an escaped character inside
-	// the {id} segment (matched on the ESCAPED path), an escaped character in the
-	// LITERAL segment (matched after unescaping it), and BOTH at once -- which
-	// routes to POST /beat/{id} while satisfying neither raw view on its own. A
-	// predicate that MODELLED the router instead of asking it exempted that last
-	// family and handed out an unbounded guessing oracle; these cases now verify
-	// the router-verdict predicate, so they are the regression net for ever
-	// re-deriving the match textually.
 	for _, target := range []string{
-		"/beat/api", "/beat/%61pi", "/beat/a%2Fb", "/beat/ghost%2F",
-		"/%62eat/api", "/%62eat/%61pi",
-		"/%62eat/a%2Fb", "/%62eat/ghost%2F",
+		"/api/beats/api/ping", "/api/beats/%61pi/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%2F/ping",
+		"/api/%62eats/api/ping", "/%61pi/beats/api/%70ing",
+		"/api/%62eats/a%2Fb/ping", "/api/%62eats/ghost%2F/ping",
 	} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
@@ -2037,7 +1872,7 @@ func TestFailedAuthDrawsATokenForEverySpellingTheGateAnswers(t *testing.T) {
 				}
 			}
 			if !throttled {
-				t.Errorf("POST %s answered %d failed authentications unthrottled: the token is the endpoint's only gate, so every spelling the gate answers must draw from the same bucket",
+				t.Errorf("POST %s answered %d failed authentications unthrottled: the token is the row's only gate, so every spelling the guard answers must draw from the same bucket",
 					target, failuresPerKey*3)
 			}
 			if len(b.seen) != 0 {

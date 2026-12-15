@@ -72,7 +72,7 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	t.Parallel()
 	all := "backup+offsite+watchdog:"
 	many := strings.Builder{}
-	for i := range maxBeatTokenEntries + 1 {
+	for i := range MaxBeatTokenEntries + 1 {
 		many.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
 	}
 	cases := map[string]struct {
@@ -96,7 +96,7 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 		"a CRLF file":           {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
 		"a repeated token":      {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
 		"a beat left uncovered": {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
-		"too many entries":      {raw: many.String(), lines: []int{maxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(maxBeatTokenEntries-1)}},
+		"too many entries":      {raw: many.String(), lines: []int{MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
