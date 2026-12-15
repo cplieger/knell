@@ -1,12 +1,16 @@
 # Minimize the Docker build context. The Dockerfile only needs go.mod,
-# go.sum, the root *.go files, internal/, the license files the image ships
-# under /usr/share/licenses, and the collector that builds that tree. Deny
+# go.sum, the root *.go files, internal/, the embedded API document and
+# reference under docs/, the license files the image ships under
+# /usr/share/licenses, and the collector that builds that tree. Deny
 # everything, then allow the build inputs back in.
 *
 !go.mod
 !go.sum
 !*.go
 !internal/
+!docs/openapi.go
+!docs/openapi.json
+!docs/api-reference.html
 !LICENSE
 !NOTICE
 !THIRD_PARTY_NOTICES.md

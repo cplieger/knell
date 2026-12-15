@@ -9,14 +9,30 @@ import (
 	"github.com/cplieger/knell/internal/obs"
 )
 
+const (
+	codeUnauthorized   errcode.Code = "unauthorized"
+	codeBeatNotAllowed errcode.Code = "beat_not_allowed"
+	codeUnknownBeat    errcode.Code = "unknown_beat"
+	codeShuttingDown   errcode.Code = "shutting_down"
+)
+
 // codeSpecs are the codes knell answers that no library lists;
 // httpservertest.CheckCodeSpecs holds them to the source. None of the refused requests recorded anything, so each
-// is safe to resend once fixed.
+// is safe to resend once fixed. The guard's codes are PreLookup, as httpwire
+// requires of every code a guard declares.
 var codeSpecs = map[errcode.Code]httpwire.Spec{
-	"unauthorized":     {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true},
-	"beat_not_allowed": {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true},
-	"unknown_beat":     {Status: http.StatusNotFound, Remediation: "Check the beat id against BEATS, and remove any extra path segment from the URL.", NoEffect: true},
-	"shutting_down":    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+	codeUnauthorized:   {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
+	codeBeatNotAllowed: {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
+	codeUnknownBeat:    {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
+	codeShuttingDown:   {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+}
+
+// GuardCodes are the codes the beat guard may answer for a row with Access a.
+func GuardCodes(a httpwire.Access) []errcode.Code {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return []errcode.Code{codeUnauthorized, codeBeatNotAllowed, codeUnknownBeat, httpwire.CodeTooManyAuthFailures}
 }
 
 const (
