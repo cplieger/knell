@@ -117,7 +117,7 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 
 - A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
 - A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.
-- A `400` with `non_canonical_path` means a repeated slash or a `.` or `..` segment in the URL, and `idempotency_key_unsupported` an `Idempotency-Key` header, which knell refuses. A `404` with `unknown_beat` means an id not in `BEATS`, and `not_found` a URL that is not `/api/beats/<id>/ping`, such as the `/beat/<id>` of knell 4 and earlier.
+- A `400` with `non_canonical_path` means a repeated slash or a `.` or `..` segment in the URL, and `idempotency_key_unsupported` an `Idempotency-Key` header, which knell refuses. A `404` with `unknown_beat` means an id not in `BEATS`, and `not_found` a URL that is not `/api/beats/<id>/ping`, such as the `/beat/<id>` of knell 4.0 and earlier.
 - A `405` means the sender did not use `POST`.
 - A `409` means the sender added a `Wire-Version` or `Account-Expect` header, which knell refuses.
 - A `429` with `too_many_auth_failures` means knell is throttling the sender's address. A valid ping is still recorded, within its token's request rate, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes. `rate_limited` means one token sent more than 600 pings at once, or more than 10 a second after that.

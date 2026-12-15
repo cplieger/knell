@@ -66,9 +66,9 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | --- | --- |
 | `204` | The ping was recorded |
 | `400` | `non_canonical_path`: the URL has a repeated slash, or a `.` or `..` segment, written plain or percent-encoded. `idempotency_key_unsupported`: the ping carries an `Idempotency-Key` header, and nothing is recorded |
-| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept |
+| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept, or the ping carries more than one `Authorization` header |
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
-| `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4 and earlier |
+| `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4.0 and earlier |
 | `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |
 | `409` | `wire_mismatch`: the ping carries a `Wire-Version` header other than this release's. `account_mismatch`: the ping carries an `Account-Expect` header. Nothing is recorded |
 | `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded, within its token's request rate. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
