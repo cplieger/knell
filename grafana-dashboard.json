@@ -2151,7 +2151,7 @@
         "spec": {
           "id": 46,
           "title": "Requests by status",
-          "description": "Requests knell answered, by HTTP status, as bars over the selected range. 200 is an accepted ping or scrape, 401 a ping with a wrong token and 404 an unknown beat. No bars means knell served no request. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Requests knell answered, by HTTP status, as bars over the selected range. 204 is an accepted ping, 200 a fetch of the API's description, 401 a ping with a wrong token and 404 an unknown beat or a URL knell does not serve. No bars means knell served no request. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

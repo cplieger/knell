@@ -1,9 +1,8 @@
 package webapi
 
 import (
-	"encoding/json"
+	"context"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -12,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -74,25 +75,40 @@ const (
 // limiter charges.
 func (v verdict) failure() bool { return v == verdictNone || v == verdictNotCovered }
 
-// gate decides each ping: the credential's verdict, then one limiter
-// decision, then the answer.
-type gate struct {
+// bearerChallenge is the 401's WWW-Authenticate (RFC 9110 section 11.6.1).
+var bearerChallenge = httpserver.Challenge{Scheme: "Bearer"}.String()
+
+// beatGuard admits each ping: the credential's verdict, then one limiter
+// decision, then the answer. It admits a covering token as a key principal
+// whose credential is the token's BEAT_TOKENS entry and whose Ext is the
+// client key the limiter charges.
+type beatGuard struct {
 	beater  Beater
 	tokens  httpserver.TokenSet
 	covers  [][]string
 	beats   map[string]bool
 	limiter *httpserver.FailureLimiter
+	keyRate httpwire.KeyLimiter
 	trusted []netip.Prefix
 	// untrustedProxy warns once per process about a forwarded ping from a
 	// peer outside TRUSTED_PROXIES.
 	untrustedProxy sync.Once
 }
 
+var _ httpwire.Guard = (*beatGuard)(nil)
+
 // verdictOf matches r's bearer token against every configured token and
-// reads the routed id.
-func (g *gate) verdictOf(r *http.Request) (v verdict, entry int) {
-	presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), bearerPrefix)
-	if !ok {
+// reads the routed id. The header follows RFC 6750 section 2.1: one
+// Authorization line, the scheme in any case (RFC 9110 section 11.1), one or
+// more spaces, then the token.
+func (g *beatGuard) verdictOf(r *http.Request) (v verdict, entry int) {
+	lines := r.Header.Values("Authorization")
+	if len(lines) != 1 {
+		return verdictNone, -1
+	}
+	scheme, presented, ok := strings.Cut(lines[0], " ")
+	presented = strings.TrimLeft(presented, " ")
+	if !ok || !strings.EqualFold(scheme, bearerScheme) || presented == "" {
 		return verdictNone, -1
 	}
 	i, ok := g.tokens.Match(presented)
@@ -113,7 +129,7 @@ func (g *gate) verdictOf(r *http.Request) (v verdict, entry int) {
 // forwarded from a peer outside TRUSTED_PROXIES, since every client behind it
 // then shares one failure limit. A token is required so a client without one
 // can neither raise the warning nor use it up.
-func (g *gate) warnUntrustedProxy(res httpserver.ClientResolution, v verdict) {
+func (g *beatGuard) warnUntrustedProxy(res httpserver.ClientResolution, v verdict) {
 	if v == verdictNone || !res.UntrustedForwarding || !res.IgnoredPublic {
 		return
 	}
@@ -123,82 +139,81 @@ func (g *gate) warnUntrustedProxy(res httpserver.ClientResolution, v verdict) {
 	})
 }
 
-// ServeHTTP answers POST /beat/{id}. Every verdict asks the limiter once,
-// before anything is written. A throttled client gets the same 429 whatever
-// it presented, and a ping whose token covers its beat is recorded behind
-// it, so throttling never causes a missing notice and a guess stays
+func (*beatGuard) Codes(a httpwire.Access) []errcode.Code { return GuardCodes(a) }
+
+// Admit decides a ping before anything is read. Every verdict asks the
+// limiter once. A throttled client gets the same 429 whatever it presented,
+// and a ping whose token covers its beat is recorded behind it within the
+// token's rate, so throttling never causes a missing notice and a guess stays
 // unconfirmed.
-func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	if a.Class == httpwire.Public {
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	}
 	v, entry := g.verdictOf(r)
 	res := httpserver.ResolveClient(r, g.trusted...)
-	key := res.IP
-	// After the answer, so the log write is never on the path a throttled
-	// client times.
-	defer g.warnUntrustedProxy(res, v)
-	if throttled, wait := g.limiter.Decide(key, v.failure()); throttled {
-		g.throttled(w, r, v, wait)
-		return
+	if throttled, wait := g.limiter.Decide(res.IP, v.failure()); throttled {
+		// Off the request: only a matching token reaches this write, so the
+		// 429 must not wait on it.
+		go g.warnUntrustedProxy(res, v)
+		g.throttled(r.PathValue("id"), v, entry)
+		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: wait}, "")
 	}
+	g.warnUntrustedProxy(res, v)
 	switch v {
 	case verdictNone:
 		obs.RecordAuthFailure(obs.AuthInvalidToken)
-		// RFC 9110 §11.6.1: a 401 must name at least one challenge.
-		httpserver.SetChallenge(w.Header(), httpserver.Challenge{Scheme: "Bearer"})
-		Errors(w, r, http.StatusUnauthorized, "unauthorized", "missing or invalid beat token")
+		return refuse(&httpwire.Error{Code: codeUnauthorized, Message: "missing or invalid beat token"}, bearerChallenge)
 	case verdictNotCovered:
 		obs.RecordAuthFailure(obs.AuthBeatNotAllowed)
-		Errors(w, r, http.StatusForbidden, "beat_not_allowed", "this token does not cover this beat")
+		return refuse(&httpwire.Error{Code: codeBeatNotAllowed, Message: "this token does not cover this beat"}, "")
 	case verdictUnknownID:
-		writeUnknownBeat(w, r)
+		return refuse(errUnknownBeat(), "")
 	case verdictCovers:
-		if g.record(w, r) {
-			g.limiter.MarkGood(strconv.Itoa(entry), key)
-		}
 	}
+	return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(strconv.Itoa(entry), res.IP), schemeBeatToken)
 }
 
-// throttled answers a throttled ping with one fixed 429 and flushes it before
-// anything that depends on the verdict, then records a covering ping. The
-// body is never read, for any verdict, so net/http's handling of an unread
-// body cannot tell a right token from a wrong one.
-func (g *gate) throttled(w http.ResponseWriter, r *http.Request, v verdict, wait time.Duration) {
-	envelope := httpserver.NewErrorResponse(r, "too_many_auth_failures", "too many failed beat token attempts")
-	body, _ := json.Marshal(envelope)
-	body = append(body, '\n')
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Content-Length", strconv.Itoa(len(body)))
-	h.Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-	w.WriteHeader(http.StatusTooManyRequests)
-	_, _ = w.Write(body)
-	_ = http.NewResponseController(w).Flush()
+func refuse(e *httpwire.Error, challenge string) httpwire.Admission {
+	return httpwire.Refuse(httpwire.Anonymous(), e, challenge)
+}
+
+func errUnknownBeat() *httpwire.Error {
+	return &httpwire.Error{Code: codeUnknownBeat, Message: "no beat at this URL"}
+}
+
+// throttled counts a throttled ping and records a covering one when its
+// token's rate admits it, charging the bucket httpwire's key rate charges.
+// Both run off the request so the 429 never waits on a verdict-dependent
+// write.
+func (g *beatGuard) throttled(id string, v verdict, entry int) {
 	switch v {
 	case verdictCovers:
-		id := r.PathValue("id")
-		if g.beater.Beat(id) == watch.BeatRecorded {
-			obs.RecordBeatRecordedWhileThrottled(id)
-		}
+		go func() {
+			if _, ok := g.keyRate.Take(strconv.Itoa(entry)); !ok {
+				return
+			}
+			if g.beater.Beat(id) == watch.BeatRecorded {
+				obs.RecordBeatRecordedWhileThrottled(id)
+			}
+		}()
 	case verdictNone, verdictNotCovered:
 		obs.RecordAuthFailure(obs.AuthThrottled)
 	case verdictUnknownID:
 	}
 }
 
-// record drains the ping's body, records it, and answers. It reports whether
-// the ping was recorded.
-func (g *gate) record(w http.ResponseWriter, r *http.Request) bool {
-	drainBeatBody(w, r)
-	// Beat decides admission under the mutex guarding the state change, so a
-	// ping arriving during the drain gets its verdict on the far side of the
-	// read.
-	switch g.beater.Beat(r.PathValue("id")) {
+// ping records an admitted ping, and trusts its sender once it is recorded.
+func (g *beatGuard) ping(ctx context.Context, c httpwire.Call[pingParams, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
+	switch g.beater.Beat(string(c.Params.ID)) {
 	case watch.BeatRecorded:
-		httpserver.OK(w)
-		return true
+		p := httpwire.PrincipalOf(ctx)
+		client, _ := p.Ext().(netip.Addr)
+		g.limiter.MarkGood(p.Credential(), client)
+		return httpwire.None{}, nil
 	case watch.BeatClosed:
-		Errors(w, r, http.StatusServiceUnavailable, "shutting_down", "knell is shutting down and is no longer accepting beats")
+		return httpwire.None{}, &httpwire.Error{Code: codeShuttingDown, Message: "knell is shutting down and is no longer accepting beats"}
 	case watch.BeatUnknown:
-		writeUnknownBeat(w, r)
 	}
-	return false
+	return httpwire.None{}, errUnknownBeat()
 }

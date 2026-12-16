@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -153,46 +152,40 @@ func (r *lifecycleRun) waitForReturn(t *testing.T, timeout time.Duration, after 
 	}
 }
 
-// startHeldBeatRequest opens an authenticated beat request against a serving
-// knell and returns once the handler is inside the body read, leaving it in
-// flight. The 100-continue response is the proof, since net/http sends it on
-// the body's first Read. Read the final response through the returned reader,
-// which holds what the connection buffered past the interim response; the read
-// deadline set here covers only the handshake.
-func startHeldBeatRequest(t *testing.T, addr, beat string, contentLength int) (net.Conn, *bufio.Reader) {
+// startHeldBeatRequest sends an authenticated ping with a 1 KiB body and
+// only its first byte, and returns once the ping is recorded. The handler
+// never reads the body, so net/http reads the rest after the handler, before
+// it writes the answer, and the connection stays active until the body
+// completes or the read timeout ends it.
+func startHeldBeatRequest(t *testing.T, addr, beat string) net.Conn {
 	t.Helper()
+	received := `knell_beats_received_total{beat="` + beat + `"}`
+	before := scrapeCounter(t, received)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatalf("dial serving knell: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	headers := "POST /beat/" + beat + " HTTP/1.1\r\nHost: " + addr +
+	request := "POST /api/beats/" + beat + "/ping HTTP/1.1\r\nHost: " + addr +
 		"\r\nAuthorization: Bearer " + testBeatToken +
-		"\r\nContent-Length: " + strconv.Itoa(contentLength) + "\r\nExpect: 100-continue\r\n\r\n"
-	if _, err := io.WriteString(conn, headers); err != nil {
+		"\r\nContent-Length: 1024\r\n\r\nx"
+	if _, err := io.WriteString(conn, request); err != nil {
 		t.Fatalf("start slow beat request: %v", err)
 	}
-	reader := bufio.NewReader(conn)
-	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set continue deadline: %v", err)
+	deadline := time.Now().Add(5 * time.Second)
+	for scrapeCounter(t, received) == before {
+		if time.Now().After(deadline) {
+			t.Fatalf("the held ping to %s was never recorded", beat)
+		}
+		time.Sleep(time.Millisecond)
 	}
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		t.Fatalf("read 100-continue response: %v", err)
-	}
-	if line != "HTTP/1.1 100 Continue\r\n" {
-		t.Fatalf("continue status line = %q, want HTTP/1.1 100 Continue", line)
-	}
-	if line, err = reader.ReadString('\n'); err != nil || line != "\r\n" {
-		t.Fatalf("continue terminator = %q, %v, want blank line", line, err)
-	}
-	return conn, reader
+	return conn
 }
 
 // TestRunTracksHealthAcrossServeAndDrain pins the verdict /healthz reports to
 // `knell health` across a run: healthy once the listener is serving (a dropped
 // Set(true) would leave the container unhealthy forever while serving
-// correctly), unhealthy while run() is still draining a real in-flight /beat
+// correctly), unhealthy while run() is still draining a real in-flight ping
 // request (a missing or post-Shutdown BeginDrain would call a draining
 // container healthy for the whole stop window), and a SIGTERM returns run()
 // with a nil error so the container exits 0 instead of looking crashed.
@@ -209,13 +202,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 	}
 
 	// Hold one real request open across the shutdown so the interval between
-	// pre-drain and the deferred cleanup becomes observable. Expect:
-	// 100-continue proves the server accepted the request and is inside the
-	// handler before the signal, without sending the body.
-	conn, _ := startHeldBeatRequest(t, addr, "api", 1<<20)
-	if err := conn.SetReadDeadline(time.Time{}); err != nil {
-		t.Fatalf("clear continue deadline: %v", err)
-	}
+	// pre-drain and the deferred cleanup becomes observable.
+	conn := startHeldBeatRequest(t, addr, "api")
 
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatalf("signalling self: %v", err)
@@ -357,82 +345,6 @@ func scrapeCounter(t *testing.T, series string) float64 {
 	return v
 }
 
-// TestBeatInFlightAtShutdownIsRefusedAndRecordsNothing pins the acceptance
-// window end to end. srv.Shutdown waits for in-flight requests, so a ping
-// admitted while live can reach the state machine after watch.Run took its
-// undelivered snapshot; recorded there, it moves lastSeen, marks the beat fresh
-// and can queue a recovery nobody delivers. The request is admitted before the
-// signal (the 100-continue proves it) and completes after it, so acceptance
-// must also close after the body read.
-func TestBeatInFlightAtShutdownIsRefusedAndRecordsNothing(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv, a process-global slog default and
-	// os.Stderr, and a process-wide signal.
-	//
-	// A beat id no other test in this package pings, since the metrics
-	// registry is a package-level singleton shared by the whole test binary.
-	const beat = "drain-guard"
-	addr, opsAddr := prepareLifecycleRun(t, beat)
-	logs := captureRunLog(t)
-
-	received := `knell_beats_received_total{beat="` + beat + `"}`
-	r := startLifecycleRun(t)
-	waitForHealthyWithin(t, opsAddr, 10*time.Second)
-	before := scrapeCounter(t, received)
-
-	// Admit the ping while the app is live, then hold it inside the handler's
-	// body read. Expect: 100-continue is the proof the handler was entered and
-	// is reading: net/http emits it on the first Read of the body.
-	conn, reader := startHeldBeatRequest(t, addr, beat, 1)
-
-	// Cancel the shared context. The verdict flips in the pre-drain hook,
-	// which httpserver invokes only after cancellation, so waiting for its line
-	// makes the rest of this test deterministically post-cancellation.
-	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
-		t.Fatalf("signalling self: %v", err)
-	}
-	waitForLogWithin(t, logs, drainLine, 5*time.Second)
-
-	// Complete the body: the handler leaves its read and decides, now, whether
-	// to record a ping the watch loop can no longer account for.
-	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set body write deadline: %v", err)
-	}
-	if _, err := io.WriteString(conn, "x"); err != nil {
-		t.Fatalf("finish slow beat body: %v", err)
-	}
-	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatalf("set response deadline: %v", err)
-	}
-	resp, err := http.ReadResponse(reader, nil)
-	if err != nil {
-		t.Fatalf("read beat response: %v", err)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if err != nil {
-		t.Fatalf("read beat response body: %v", err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("close beat response body: %v", err)
-	}
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("in-flight ping completing during the drain = %d, want 503: a beat accepted after the watch loop stopped is a signal recorded with no sender behind it (body %s)",
-			resp.StatusCode, body)
-	}
-	if !strings.Contains(string(body), "shutting_down") {
-		t.Errorf("refusal body = %s, want the shutting_down code", body)
-	}
-	if strings.Contains(string(body), beat) {
-		t.Errorf("refusal body = %s, must not echo the beat id", body)
-	}
-
-	r.waitForReturn(t, 15*time.Second, "after the drain")
-
-	if after := scrapeCounter(t, received); after != before {
-		t.Errorf("%s = %v, want it unchanged at %v: the refused ping must not be counted, or the shutdown tally watch.Run already reported is stale",
-			received, after, before)
-	}
-}
-
 // TestRunGatesTheBeatEndpointWithTheConfiguredToken pins the one half of the
 // beat-token gate main owns: the wiring of cfg.BeatToken into webapi.New. The
 // webapi tests receive the token as an argument, so they cannot catch a
@@ -459,7 +371,7 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 	r := startLifecycleRun(t)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
-	url := "http://" + addr + "/beat/" + beat
+	url := "http://" + addr + "/api/beats/" + beat + "/ping"
 	unauthorized := postBeat(t, url, "")
 	if unauthorized.status != http.StatusUnauthorized {
 		t.Errorf("unauthenticated ping = %d, want 401: an unwired token leaves the switch keepable by anyone who can reach the port (body %s)",
@@ -474,12 +386,12 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 	}
 
 	accepted := postBeat(t, url, "Bearer "+token)
-	if accepted.status != http.StatusOK {
-		t.Errorf("ping with the configured token = %d, want 200: the gate must admit the sender the operator configured (body %s)",
+	if accepted.status != http.StatusNoContent {
+		t.Errorf("ping with the configured token = %d, want 204: the gate must admit the sender the operator configured (body %s)",
 			accepted.status, accepted.body)
 	}
-	if !strings.Contains(accepted.body, `"ok":true`) {
-		t.Errorf("accepted ping body = %s, want the ok acknowledgement", accepted.body)
+	if accepted.body != "" {
+		t.Errorf("accepted ping body = %q, want none", accepted.body)
 	}
 
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
@@ -525,7 +437,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	}
 
 	// ALLOWED_HOSTS covers the ping listener too.
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/beat/host-gate", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/api/beats/host-gate/ping", nil)
 	if err != nil {
 		t.Fatalf("building the beat request: %v", err)
 	}
@@ -533,7 +445,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testBeatToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("POST /beat/host-gate: %v", err)
+		t.Fatalf("POST /api/beats/host-gate/ping: %v", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
@@ -584,7 +496,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 					t.Errorf("ops request with the unlisted Host %q = %d, want 403: a dropped entry must not switch the gate off", host, status)
 				}
 			}
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/beat/host-gate", nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/api/beats/host-gate/ping", nil)
 			if err != nil {
 				t.Fatalf("building the beat request: %v", err)
 			}
@@ -592,7 +504,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+testBeatToken)
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
-				t.Fatalf("POST /beat/host-gate: %v", err)
+				t.Fatalf("POST /api/beats/host-gate/ping: %v", err)
 			}
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusForbidden {
@@ -637,7 +549,7 @@ func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
 	r := startLifecycleRun(t)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/beat/"+beat, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/api/beats/"+beat+"/ping", nil)
 	if err != nil {
 		t.Fatalf("building beat request: %v", err)
 	}
@@ -650,8 +562,8 @@ func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
 	if err := resp.Body.Close(); err != nil {
 		t.Fatalf("close beat response body: %v", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("ping = %d, want 200: the access line under test is the one a RECORDED beat writes", resp.StatusCode)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("ping = %d, want 204: the access line under test is the one a RECORDED beat writes", resp.StatusCode)
 	}
 
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
@@ -730,7 +642,7 @@ func captureRunLog(t *testing.T) *runLog {
 	return out
 }
 
-// beatResponse is one /beat answer: the status and the body a failure message
+// beatResponse is one ping answer: the status and the body a failure message
 // should quote.
 type beatResponse struct {
 	body   string

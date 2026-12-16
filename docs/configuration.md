@@ -60,7 +60,7 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 
 ## Beat tokens
 
-`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /beat/<id>`, and it is the only gate on that endpoint. knell does not start without it.
+`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /api/beats/<id>/ping`, and it is the only gate on that endpoint. knell does not start without it.
 
 ```text
 cron-backup:3f9c0a1b2c3d4e5f6a7b8c9d0e1f2a3b

@@ -128,16 +128,25 @@ func run(args []string) error {
 	if err != nil {
 		return fmt.Errorf("failure limiter: %w", err)
 	}
+	keyRate, err := webapi.NewKeyRate()
+	if err != nil {
+		return fmt.Errorf("key rate: %w", err)
+	}
 	// The watcher is the single owner of beat admission, so the endpoint holds
 	// no lifecycle state and no context of its own.
-	srv := newServer(webapi.New(watcher, &webapi.Deps{
+	api, err := webapi.New(watcher, &webapi.Deps{
 		Tokens:         cfg.BeatTokens.Set,
 		Covers:         cfg.BeatTokens.Covers,
 		Beats:          beatIDs(cfg.Beats),
 		Limiter:        limiter,
+		KeyRate:        keyRate,
 		Hosts:          cfg.AllowedHosts,
 		TrustedProxies: cfg.TrustedProxies,
-	}))
+	})
+	if err != nil {
+		return fmt.Errorf("api: %w", err)
+	}
+	srv := newServer(api)
 
 	// Bind both up front so a port-in-use error surfaces synchronously, and
 	// before the verdict goes healthy.

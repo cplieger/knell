@@ -13,7 +13,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 
 ## Metrics
 
-`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings only, and a scrape that reaches it gets `404`. List the name your scraper uses, such as the compose service name `knell`, in `ALLOWED_HOSTS`. Otherwise knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
+`GET /metrics` is always on, on its own port, `OPS_LISTEN_ADDR`, `9191` by default. It has no login, so publish that port to your monitoring network only, and keep it off the internet. Port `9190` answers pings and the API's description only, and a scrape that reaches it gets `404`. List the name your scraper uses, such as the compose service name `knell`, in `ALLOWED_HOSTS`. Otherwise knell refuses the scrape with `403` and the down alerts fire. The `beat` label carries the ids you configured in `BEATS`.
 
 | Metric | Type | Notes |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 | `knell_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `knell_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |
 | `knell_beats_recorded_while_throttled_total{beat}` | counter | Valid pings knell recorded but answered `429`. The address passed its own limit, or the shared limit was full and the address was not exempt |
-| `knell_http_requests_total{method,path,status}` | counter | Ping listener requests served, by route template, never the raw path. Host and malformed-path refusals have `path="unmatched"`. Requests to the `OPS_LISTEN_ADDR` port are not counted |
+| `knell_http_requests_total{method,path,status}` | counter | Ping listener requests served, by route template, never the raw path. Host and malformed-path refusals, and requests that match no endpoint or use another method than it takes, have `path="unmatched"`. Requests to the `OPS_LISTEN_ADDR` port are not counted |
 | `knell_http_request_duration_seconds` | histogram | Ping listener request latency across all routes, with no labels |
 | `knell_build_info{version}` | gauge | Always `1`. `version` is the running release. A rule joins on it to read `process_*` for knell alone, whatever the scrape job is named |
 

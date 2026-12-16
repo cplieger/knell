@@ -64,10 +64,10 @@ services:
 4. Save the file above as `compose.yaml`. Put the webhook URL in `DISCORD_WEBHOOK_URL`, one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`.
 5. Run `docker compose up -d`.
 6. Set `KNELL_TOKEN` in each job's environment to that job's own token, or paste it in place of `$KNELL_TOKEN`.
-7. Add this line at the end of each job, after the commands that must succeed, and end the URL with the beat's id. A job that fails earlier sends no ping, and knell never learns why:
+7. Add this line at the end of each job, after the commands that must succeed, and put the beat's id in the URL. A job that fails earlier sends no ping, and knell never learns why:
 
 ```sh
-curl -fsS -X POST -H "Authorization: Bearer $KNELL_TOKEN" http://192.0.2.10:9190/beat/cron-backup
+curl -fsS -X POST -H "Authorization: Bearer $KNELL_TOKEN" http://192.0.2.10:9190/api/beats/cron-backup/ping
 ```
 
 Replace `192.0.2.10` with the address of the host that runs knell, as other devices on your network reach it. A job that runs directly on that host, outside a container, can use `127.0.0.1:9190`.
@@ -98,7 +98,7 @@ knell reads its settings from environment variables when it starts and never rel
 
 | Port | Description |
 | --- | --- |
-| `9190` | Pings on `POST /beat/<id>`. `LISTEN_ADDR` moves it |
+| `9190` | Pings on `POST /api/beats/<id>/ping`, and the API's own description: its OpenAPI document on `/api/openapi.json`, its reference page on `/api/reference` and its RFC 9727 catalog on `/.well-known/api-catalog`, with no token. `LISTEN_ADDR` moves it |
 | `9191` | `/healthz`, `/readyz` and the Prometheus metrics on `/metrics`, with no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
 
 knell needs no volume.
@@ -117,9 +117,10 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 
 - A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
 - A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.
-- A `400` means a repeated slash or a `.` or `..` segment in the URL. A `404` means an id not in `BEATS` or an extra path segment.
+- A `400` with `non_canonical_path` means a repeated slash, a `.` or `..` segment, a `\` written plain or percent-encoded, or a percent-encoded `/` inside a segment in the URL, and `idempotency_key_unsupported` an `Idempotency-Key` header, which knell refuses. A `404` with `unknown_beat` means an id not in `BEATS`, and `not_found` a URL that is not `/api/beats/<id>/ping`, such as the `/beat/<id>` of knell 4.0 and earlier.
 - A `405` means the sender did not use `POST`.
-- A `429` means knell is throttling the sender's address. A valid ping is still recorded, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
+- A `409` means the sender added a `Wire-Version` or `Account-Expect` header, which knell refuses.
+- A `429` with `too_many_auth_failures` means knell is throttling the sender's address. A valid ping is still recorded, within its token's request rate, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes. `rate_limited` means one token sent more than 600 pings at once, or more than 10 a second after that.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice every 15 seconds.
 - `knell exited with error` naming a proxy variable means a malformed address, as [Outbound proxy](docs/configuration.md#outbound-proxy) explains.
@@ -132,6 +133,7 @@ knell publishes Prometheus metrics on `/metrics`, on port `9191`, and writes log
 
 - [Configuration](docs/configuration.md) lists every setting, its limits, secret files and what stops startup.
 - [How knell works](docs/how-it-works.md) explains deadlines, notices, retries and every answer a ping can get.
+- [API reference](docs/api-reference.md) describes every API endpoint, generated from the OpenAPI document knell serves.
 - [Monitoring and alerts](docs/monitoring.md) lists the log lines, the metrics and the alert rules.
 - [What the alerts mean](docs/alerts.md) explains seven alerts.
 - [The Grafana dashboard](docs/dashboard.md) describes each tab and how to update it.

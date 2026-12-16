@@ -1257,7 +1257,7 @@ func TestNoticesEscapeDiscordMarkdownInConfiguredValues(t *testing.T) {
 	// byte-capped only and exactly as the operator supplied it, so it can carry
 	// Discord's masked-link
 	// delimiters). Left literal, Discord CONSUMES the markup characters, so the
-	// notice names a beat matching nothing in BEATS and nothing on /beat/{id},
+	// notice names a beat matching nothing in BEATS and nothing on /api/beats/{id}/ping,
 	// and the node reads as something other than the configured identity.
 	const (
 		id       = "db_backup_nightly"

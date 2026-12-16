@@ -53,7 +53,7 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 			t.Fatal("accepted an empty token: BEAT_TOKENS is required and an empty value is no credential at all, so accepting it would leave webapi's gate with nothing to verify against")
 		}
 		if len(token) < minTokenLength {
-			t.Fatalf("accepted a %d-byte token: the gate is /beat/{id}'s only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
+			t.Fatalf("accepted a %d-byte token: the gate is /api/beats/{id}/ping's only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
 		}
 		if len(token) > maxTokenLength {
 			t.Fatalf("accepted a %d-byte token: the %d-byte maximum is the token's share of the %d-byte header block knell reads, so a longer value eats the reserve held for the request line, Host and the \"Bearer \" prefix until the whole block crosses that cap and every ping is answered 431 by an endpoint reporting itself gated", len(token), maxTokenLength, MaxRequestHeaderBytes)
@@ -77,7 +77,7 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 func wireAuthorizationValue(t *testing.T, token string) (string, error) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://knell.invalid/beat/api", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://knell.invalid/api/beats/api/ping", nil)
 	if err != nil {
 		return "", err
 	}
