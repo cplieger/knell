@@ -34,7 +34,8 @@ import (
 // to retry transient failures internally and return the final outcome. Every
 // non-cancellation returned error is logged VERBATIM by this package, so an
 // implementation must return only log-safe errors: the webhook endpoint carries its
-// credential in its own URL path. The first two methods report a LIVE incident; the
+// credential in its own URL path. A call that outlasts the sender's lease (New)
+// reads as a stalled sender. The first two methods report a LIVE incident; the
 // third reports outages already over, so it must be rendered in the past tense.
 type Notifier interface {
 	// BeatMissing reports that id has been silent since live.Started and was
@@ -410,8 +411,8 @@ type Watcher struct {
 }
 
 // pulsedNotifier beats the sender's lease right before and right after every
-// delivery, whatever its outcome: one wake can make several deliveries, each
-// bounded by its own budget, and the log writes between them are not.
+// delivery, whatever its outcome, so the lease covers one delivery and not a
+// whole wake: one wake can make several deliveries, with log writes between them.
 type pulsedNotifier struct {
 	next  Notifier
 	pulse *health.Loop
@@ -437,19 +438,36 @@ func (n pulsedNotifier) BeatOutageHistory(ctx context.Context, id string, outage
 	return n.next.BeatOutageHistory(ctx, id, outages)
 }
 
-// New builds a Watcher for the given beats, reporting its two loops on pulses
-// (RegisterLoops). start is the process-start baseline every beat's first
-// deadline counts from (the caller captures it at process entry, before any
-// startup work that could delay wiring); now is the ongoing clock. The pending
-// recovered-transition queue is sized from the beat count: each beat can hold at
-// most one pending recovery, so that bound is exactly enough for a ping on every
-// beat to queue without blocking.
-func New(beats []Beat, notifier Notifier, pulses Pulses, now func() time.Time, start time.Time) *Watcher {
+// Cadence is the watch loops' timing on health.Loops.
+type Cadence struct {
+	// Tick is how often each loop wakes, and must be positive.
+	Tick time.Duration
+	// SendBudget is the longest one delivery may take.
+	SendBudget time.Duration
+}
+
+// New builds a Watcher for the given beats and registers its two loops on
+// loops, a health.NewLoops owner whose Run has not begun, returning the
+// registration's error before anything is published. The observer's lease is
+// three ticks and the sender's three ticks plus one SendBudget. start is the process-start baseline every beat's first deadline counts from
+// (the caller captures it at process entry, before any startup work that could
+// delay wiring); now is the ongoing clock.
+func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, now func() time.Time, start time.Time) (*Watcher, error) {
+	registered, err := loops.AddAll(
+		health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3}},
+		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3, Timeout: cadence.SendBudget, Attempts: 1}},
+	)
+	if err != nil {
+		return nil, err
+	}
+	pulses := Pulses{Observe: registered[0], Send: registered[1]}
 	w := &Watcher{
-		notifier:   pulsedNotifier{next: notifier, pulse: pulses.Send},
-		pulses:     pulses,
-		now:        now,
-		beats:      make(map[string]*beatState, len(beats)),
+		notifier: pulsedNotifier{next: notifier, pulse: pulses.Send},
+		pulses:   pulses,
+		now:      now,
+		beats:    make(map[string]*beatState, len(beats)),
+		// One slot per beat is exactly enough: a beat holds at most one pending
+		// recovery, and Beat panics on a full queue.
 		recoveries: make(chan recoveryEvent, len(beats)),
 		accepting:  true,
 	}
@@ -467,7 +485,7 @@ func New(beats []Beat, notifier Notifier, pulses Pulses, now func() time.Time, s
 		// its only source of the boundary.
 		publishFreshness(b.ID, bootSilence, b.Deadline)
 	}
-	return w
+	return w, nil
 }
 
 // BeatOutcome is what recording a ping resulted in: the three states the beat
@@ -546,8 +564,7 @@ func (w *Watcher) Beat(id string) BeatOutcome {
 	// Queue the recovered transition INSIDE the critical section that mutated the
 	// beat, so a ping that got here is wholly visible to the shutdown tally. The
 	// send is non-blocking (a blocking one would deadlock the watcher against its
-	// only reader) and the slot is guaranteed: New sizes w.recoveries at one slot
-	// per beat, and a beat holds at most one at a time.
+	// only reader); New's allocation owns why a slot is always free.
 	if wasAlerted {
 		select {
 		case w.recoveries <- recoveryEvent{id: id, silence: silence}:
@@ -576,34 +593,25 @@ func (w *Watcher) StopAccepting() {
 	w.mu.Unlock()
 }
 
-// Pulses are the watch loops on the app's health.Loops, one Signal each.
+// Pulses are the Watcher's two loops, one health.Signal each.
 type Pulses struct {
 	// Observe is the observation loop: a lease of three ticks.
 	Observe *health.Loop
-	// Send is the sender loop: a lease of three ticks plus one sendBudget.
+	// Send is the sender loop: a lease of three ticks plus one SendBudget.
 	Send *health.Loop
 }
 
-// RegisterLoops adds the observation and sender loops to loops. sendBudget is the
-// longest one delivery may take.
-func RegisterLoops(loops *health.Loops, tick, sendBudget time.Duration) (Pulses, error) {
-	registered, err := loops.AddAll(
-		health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: tick, Cycles: 3}},
-		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: tick, Cycles: 3, Timeout: sendBudget, Attempts: 1}},
-	)
-	if err != nil {
-		return Pulses{}, err
-	}
-	return Pulses{Observe: registered[0], Send: registered[1]}, nil
-}
+// Pulses returns the loops New registered, for the probe checks that name them.
+func (w *Watcher) Pulses() Pulses { return w.pulses }
 
-// Run drives both watch loops until ctx is cancelled and returns once the
-// shutdown tally is logged: a sweep on every sender tick plus immediate delivery
-// of queued recovered transitions. It is the only caller of the notifier, so it
-// runs once per Watcher and panics on a second call.
-func (w *Watcher) Run(ctx context.Context) {
+var errRunTwice = errors.New("watch: Run called twice on one Watcher")
+
+// Run drives both watch loops until ctx is cancelled, then joins the
+// observation loop, logs the shutdown tally and returns nil. Run is the only
+// caller of the notifier, so a second call on one Watcher returns an error.
+func (w *Watcher) Run(ctx context.Context) error {
 	if w.ran.Swap(true) {
-		panic("watch: Run called twice on one Watcher")
+		return errRunTwice
 	}
 	p := w.pulses
 	// Observation runs in its own loop: one overdue send can block the sender
@@ -639,7 +647,7 @@ func (w *Watcher) Run(ctx context.Context) {
 			w.mu.Unlock()
 			logDroppedEnded(dropped)
 			w.logUndelivered()
-			return
+			return nil
 		case ev := <-w.recoveries:
 			w.sendRecovered(ctx, ev)
 		case <-p.Send.C():

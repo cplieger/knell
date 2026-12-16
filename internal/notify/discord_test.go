@@ -787,12 +787,18 @@ func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
 
 	// Started an hour ago with a one-minute deadline, so the first sweep finds
 	// the beat missing.
-	w := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, testPulses(t, 10*time.Millisecond), time.Now, time.Now().Add(-time.Hour))
+	w, err := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, quietLoops(t),
+		watch.Cadence{Tick: 10 * time.Millisecond, SendBudget: SendBudget}, time.Now, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.Run(ctx)
+		if err := w.Run(ctx); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
 	}()
 	const failed = "missing notification failed"
 	var logged string
@@ -2302,17 +2308,14 @@ func refuseSOCKS5Login(c net.Conn) {
 	_, _ = c.Write([]byte{1, 1})
 }
 
-// testPulses registers the watch loops on a health.Loops that never runs: their
-// beat ticks still arrive every tick, and nothing reads the verdict.
-func testPulses(t *testing.T, tick time.Duration) watch.Pulses {
+// quietLoops is a health.Loops that never runs and logs nothing: the watch
+// loops' ticks still arrive every tick, and nothing reads the verdict.
+func quietLoops(t *testing.T) *health.Loops {
 	t.Helper()
-	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+	quiet := slog.New(slog.DiscardHandler)
+	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(quiet)), health.LoopsOptions{Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := watch.RegisterLoops(loops, tick, tick)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+	return loops
 }

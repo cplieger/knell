@@ -15,19 +15,26 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 )
 
-// testPulses registers the watch loops on a health.Loops that never runs: their
-// beat ticks still arrive every tick, and nothing reads the verdict.
-func testPulses(t *testing.T, tick time.Duration) Pulses {
+// quietLoops is a health.Loops that logs nothing.
+func quietLoops(t *testing.T) *health.Loops {
 	t.Helper()
-	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+	quiet := slog.New(slog.DiscardHandler)
+	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(quiet)), health.LoopsOptions{Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := RegisterLoops(loops, tick, tick)
+	return loops
+}
+
+// mustNew is New on a quietLoops that never runs: the loops' ticks still arrive
+// every tick, and nothing reads the verdict.
+func mustNew(t *testing.T, beats []Beat, n Notifier, tick time.Duration, now func() time.Time, start time.Time) *Watcher {
+	t.Helper()
+	w, err := New(beats, n, quietLoops(t), Cadence{Tick: tick, SendBudget: tick}, now, start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return w
 }
 
 // fakeClock is a mutable test clock, safe for concurrent reads.
@@ -188,13 +195,11 @@ func historyPayloads(n *fakeNotifier) [][]Outage {
 	return out
 }
 
-// newTestWatcher builds a Watcher on a fake clock whose loops tick hourly, so no
-// tick reaches a test that drives the sweep itself.
 func newTestWatcher(t *testing.T, beats ...Beat) (*Watcher, *fakeClock, *fakeNotifier) {
 	t.Helper()
 	clock := newFakeClock()
 	notifier := &fakeNotifier{}
-	return New(beats, notifier, testPulses(t, time.Hour), clock.Now, clock.Now()), clock, notifier
+	return mustNew(t, beats, notifier, time.Hour, clock.Now, clock.Now()), clock, notifier
 }
 
 // recordedBeat pings id and reports only whether it was RECORDED, for the
@@ -308,7 +313,9 @@ func TestAdmissionClosedBeforeRunExitsStillTalliesUndeliveredWork(t *testing.T) 
 	// which closes admission a SECOND time and then tallies.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	w.Run(ctx)
+	if err := w.Run(ctx); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
 
 	if !rec.HasAttr("watch loop stopped", "undelivered_records", "2") {
 		t.Errorf("shutdown summary does not count both queued records after a double close: %v", rec.Records())
@@ -355,7 +362,7 @@ func TestRunJoinsTheObservationGoroutineBeforeTallying(t *testing.T) {
 	const id = "observation-join-probe"
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
+	w := mustNew(t, []Beat{{ID: id, Deadline: 10 * time.Minute}}, n, 5*time.Millisecond, clock.Now, clock.Now())
 
 	// Fill the queue to its bound through the production paths: an observation
 	// detects each crossing, the ping that follows seals that record, and
@@ -406,7 +413,9 @@ func TestRunJoinsTheObservationGoroutineBeforeTallying(t *testing.T) {
 	runReturned := make(chan struct{})
 	go func() {
 		defer close(runReturned)
-		w.Run(ctx)
+		if err := w.Run(ctx); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
 	}()
 
 	awaitSignal(t, sending, "the sweep never reached the history send")
@@ -480,7 +489,7 @@ func TestFirstDeadlineCountsFromProcessStartNotConstruction(t *testing.T) {
 	clock := newFakeClock()
 	n := &fakeNotifier{}
 	start := clock.Now().Add(-9 * time.Minute)
-	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, n, testPulses(t, time.Hour), clock.Now, start)
+	w := mustNew(t, []Beat{{ID: id, Deadline: 10 * time.Minute}}, n, time.Hour, clock.Now, start)
 
 	clock.Advance(2 * time.Minute)
 	w.sweep(t.Context())
@@ -618,7 +627,7 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newFakeClock()
 		n := &fakeNotifier{}
-		w := New([]Beat{{ID: "api", Deadline: time.Minute}}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
+		w := mustNew(t, []Beat{{ID: "api", Deadline: time.Minute}}, n, 5*time.Millisecond, clock.Now, clock.Now())
 		w.Beat("api")
 		clock.Advance(2 * time.Minute)
 
@@ -626,7 +635,9 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx)
+			if err := w.Run(ctx); err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
 		}()
 
 		synctest.Wait()
@@ -653,10 +664,13 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 	})
 }
 
-// slowNotifier takes d of the bubble's time for every missing notice.
-type slowNotifier struct{ d time.Duration }
+type slowNotifier struct {
+	entered chan struct{}
+	d       time.Duration
+}
 
 func (n slowNotifier) BeatMissing(context.Context, string, Transition) error {
+	n.entered <- struct{}{}
 	time.Sleep(n.d)
 	return nil
 }
@@ -666,63 +680,62 @@ func (slowNotifier) BeatRecovered(context.Context, string, Transition) error { r
 func (slowNotifier) BeatOutageHistory(context.Context, string, []Outage) error { return nil }
 
 // TestSenderPulseHoldsThroughASweepLongerThanItsLease pins that Run's deliveries
-// go through the beating notifier: one sweep makes two 3s deliveries, both
-// started inside the 5s sweep budget, from the first tick at 1s to 7s, while the
-// sender's lease is 6s (three 1s ticks plus one 3s send budget). Beating only
-// after each wake would read the sender stalled in the middle of the second
-// delivery.
+// go through the beating notifier: one sweep makes two 4s deliveries, from the
+// first tick at 1s, while the sender's lease is 7s (three 1s ticks plus one 4s
+// send budget). 3.5s into the second delivery, at 8.5s, the lease still counts
+// from the owner's start at 0s unless a beat lands between the two deliveries.
 func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		p, err := RegisterLoops(loops, time.Second, 3*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
+		const send = 4 * time.Second
+		loops := quietLoops(t)
 		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}}
-		w := New(beats, slowNotifier{d: 3 * time.Second}, p, time.Now, time.Now())
-		for _, b := range beats {
-			w.Beat(b.ID)
+		n := slowNotifier{entered: make(chan struct{}, len(beats)), d: send}
+		w, err := New(beats, n, loops, Cadence{Tick: time.Second, SendBudget: send}, time.Now, time.Now().Add(-2*time.Minute))
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(2 * time.Minute)
 
 		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 		done := make(chan struct{})
 		go func() { _ = loops.Run(ctx) }()
 		go func() {
 			defer close(done)
-			w.Run(ctx)
+			if err := w.Run(ctx); err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
 		}()
-		// The sweep starts at the first tick, 1s: the deliveries run 1s-4s and
-		// 4s-7s, so 6.5s is inside the second one and past the lease counted from
-		// the owner's start.
-		time.Sleep(6500 * time.Millisecond)
-		if !p.Send.Healthy() {
+		deadline := time.After(time.Minute)
+		for _, delivery := range []string{"first", "second"} {
+			select {
+			case <-n.entered:
+			case <-deadline:
+				t.Fatalf("the %s missing notice was never delivered", delivery)
+			}
+		}
+		time.Sleep(send - 500*time.Millisecond)
+		if !w.Pulses().Send.Healthy() {
 			t.Error("sender pulse stale in the middle of a sweep whose every delivery fits the send budget")
 		}
-		time.Sleep(time.Second)
 		cancel()
 		<-done
 		synctest.Wait()
 	})
 }
 
-// leaseProbe is a Notifier whose every delivery reads its lease 2ms in and then
-// takes 3s of the bubble's time.
 type leaseProbe struct {
 	lease       *health.Loop
+	err         error
 	freshInside bool
 }
 
 func (p *leaseProbe) deliver() error {
 	time.Sleep(2 * time.Millisecond)
 	p.freshInside = p.lease.Healthy()
-	time.Sleep(3 * time.Second)
-	return nil
+	time.Sleep(500 * time.Millisecond)
+	return p.err
 }
 
 func (p *leaseProbe) BeatMissing(context.Context, string, Transition) error { return p.deliver() }
@@ -734,38 +747,44 @@ func (p *leaseProbe) BeatOutageHistory(context.Context, string, []Outage) error 
 }
 
 // TestPulsedNotifierBeatsBeforeAndAfterEveryDelivery pins each of the two beats
-// on every Notifier method, with a sender lease of 4s (three 1s ticks plus one 1s
-// budget). A delivery that starts 1ms before the lease runs out is still fresh
-// 2ms in only through the beat before it, and the lease still holds 4s less 1ms
-// after a 3s delivery only through the beat after it.
+// on every Notifier method, whether the delivery fails or not, with a sender
+// lease of 4s (three 1s ticks plus one 1s budget). A delivery that starts 1ms
+// before the lease runs out is still fresh 2ms in only through the beat before
+// it, and the lease still holds 4s less 1ms after a 502ms delivery only through
+// the beat after it.
 func TestPulsedNotifierBeatsBeforeAndAfterEveryDelivery(t *testing.T) {
 	t.Parallel()
 	const senderLease = 4 * time.Second
-	for name, deliver := range map[string]func(context.Context, Notifier) error{
+	errDelivery := errors.New("discord down")
+	deliveries := map[string]func(context.Context, Notifier) error{
 		"missing":   func(ctx context.Context, n Notifier) error { return n.BeatMissing(ctx, "lease-probe", Transition{}) },
 		"recovered": func(ctx context.Context, n Notifier) error { return n.BeatRecovered(ctx, "lease-probe", Transition{}) },
 		"history":   func(ctx context.Context, n Notifier) error { return n.BeatOutageHistory(ctx, "lease-probe", nil) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				p := testPulses(t, time.Second)
-				probe := &leaseProbe{lease: p.Send}
-				n := pulsedNotifier{next: probe, pulse: p.Send}
-				p.Send.Beat()
-				time.Sleep(senderLease - time.Millisecond)
-				if err := deliver(t.Context(), n); err != nil {
-					t.Fatalf("delivery = %v, want nil", err)
-				}
-				if !probe.freshInside {
-					t.Error("sender lease stale 2ms into a delivery that started 1ms before it ran out: no beat before the delivery")
-				}
-				time.Sleep(senderLease - time.Millisecond)
-				if !p.Send.Healthy() {
-					t.Error("sender lease stale within its length after a delivery returned: no beat after the delivery")
-				}
+	}
+	outcomes := map[string]error{"delivered": nil, "failed": errDelivery}
+	for name, deliver := range deliveries {
+		for outcome, want := range outcomes {
+			t.Run(name+"_"+outcome, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					send := mustNew(t, nil, &fakeNotifier{}, time.Second, time.Now, time.Now()).Pulses().Send
+					probe := &leaseProbe{lease: send, err: want}
+					n := pulsedNotifier{next: probe, pulse: send}
+					send.Beat()
+					time.Sleep(senderLease - time.Millisecond)
+					if err := deliver(t.Context(), n); !errors.Is(err, want) {
+						t.Errorf("delivery = %v, want %v", err, want)
+					}
+					if !probe.freshInside {
+						t.Error("sender lease stale 2ms into a delivery that started 1ms before it ran out: no beat before the delivery")
+					}
+					time.Sleep(senderLease - time.Millisecond)
+					if !send.Healthy() {
+						t.Error("sender lease stale within its length after a delivery returned: no beat after the delivery")
+					}
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -776,13 +795,12 @@ func TestRunRefusesASecondCall(t *testing.T) {
 	w, _, _ := newTestWatcher(t, Beat{ID: "run-twice-probe", Deadline: 10 * time.Minute})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	w.Run(ctx)
-	defer func() {
-		if recover() == nil {
-			t.Error("a second Run returned, want a panic")
-		}
-	}()
-	w.Run(ctx)
+	if err := w.Run(ctx); err != nil {
+		t.Errorf("first Run = %v, want nil", err)
+	}
+	if err := w.Run(ctx); !errors.Is(err, errRunTwice) {
+		t.Errorf("second Run = %v, want %v", err, errRunTwice)
+	}
 }
 
 // failFirstNotifier fails the FIRST attempted missing send whichever beat it
@@ -820,11 +838,11 @@ func TestOneBeatsFailedSendDoesNotStarveTheOthers(t *testing.T) {
 	// failing -- the observers would go quiet about beats that are down.
 	clock := newFakeClock()
 	n := &failFirstNotifier{}
-	w := New([]Beat{
+	w := mustNew(t, []Beat{
 		{ID: "starve-probe-a", Deadline: 10 * time.Minute},
 		{ID: "starve-probe-b", Deadline: 10 * time.Minute},
 		{ID: "starve-probe-c", Deadline: 10 * time.Minute},
-	}, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	}, n, time.Hour, clock.Now, clock.Now())
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -872,7 +890,7 @@ func TestOneBeatsFailedHistorySendDoesNotStarveTheOthers(t *testing.T) {
 	beats := budgetProbeBeats("history-starve-probe", 3, deadline)
 	clock := newFakeClock()
 	n := &failFirstHistoryNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 
 	// Give every beat one outage that is already over when the sweep runs: a
 	// ping, a full deadline of silence, then a late ping. Every beat's queue
@@ -938,10 +956,10 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 		// Unique beat ids: the metric registry is package-global.
 		clock := newFakeClock()
 		n := &blockingNotifier{entered: make(chan struct{}, 8), release: make(chan struct{})}
-		w := New([]Beat{
+		w := mustNew(t, []Beat{
 			{ID: "blocked-sender-a", Deadline: 10 * time.Minute},
 			{ID: "blocked-sender-b", Deadline: 30 * time.Minute},
-		}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
+		}, n, 5*time.Millisecond, clock.Now, clock.Now())
 
 		// Beat a goes overdue before the loop starts; its missing send
 		// will block the sender loop indefinitely.
@@ -951,7 +969,9 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx)
+			if err := w.Run(ctx); err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
 		}()
 
 		time.Sleep(5 * time.Millisecond)
@@ -1511,7 +1531,7 @@ func TestEveryBeatCanQueueItsRecoveryWithoutADrop(t *testing.T) {
 	beats := budgetProbeBeats("recovery-queue-size-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 	// Checked BEFORE any ping, because Beat PANICS on a full queue: a mis-sized
 	// channel would otherwise take the every-beat ping loop below down with a stack
 	// trace out of the beat handler instead of naming the sizing this test pins.
@@ -1588,7 +1608,7 @@ func TestSweepStopsAtItsSendBudgetAndDefersTheRest(t *testing.T) {
 	beats := budgetProbeBeats("budget-cut-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 
 	wantSent := sendsBeforeBudgetCut(perSend)
 	if wantSent >= total {
@@ -1684,7 +1704,7 @@ func TestBudgetDeferredBeatsAreDeliveredOnALaterSweep(t *testing.T) {
 	beats := budgetProbeBeats("budget-defer-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	slowSends(n, clock, perSend)
@@ -1750,7 +1770,7 @@ func TestBudgetCutRotatesAttemptsAcrossContinuouslyDueBeats(t *testing.T) {
 	beats := budgetProbeBeats("budget-rotation-probe", total, 10*time.Minute)
 	clock := newFakeClock()
 	n := &slowFailNotifier{clock: clock, perSend: sweepSendBudget + time.Second}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 	clock.Advance(11 * time.Minute)
 
 	for sweep := 1; sweep <= 2*total; sweep++ {
@@ -1818,7 +1838,7 @@ func TestSweepStartsTheSendWhoseCheckLandsExactlyOnTheBudget(t *testing.T) {
 	beats := budgetProbeBeats("budget-boundary-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	// Every send burns the WHOLE budget, so the check after the first one sees
@@ -1848,7 +1868,7 @@ func newStormWatcher(t *testing.T, prefix, recoverID string, storm int, stormWin
 		[]Beat{{ID: recoverID, Deadline: time.Minute}},
 		budgetProbeBeats(prefix, storm, stormWindow)...,
 	)
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 	clock.Advance(2 * time.Minute)
 	w.sweep(t.Context())
 	if got := n.snapshot(); len(got) != 1 || got[0].kind != "missing" || got[0].id != recoverID {
