@@ -87,7 +87,7 @@ func fixedState() {
 	RecordAuthFailure(AuthThrottled)
 	RecordAuthFailure(AuthThrottled)
 	RecordBeatRecordedWhileThrottled("backup")
-	RecordHTTP(http.MethodPost, "/beat/{id}", http.StatusNoContent, 12*time.Millisecond)
+	RecordHTTP(http.MethodPost, "/api/beats/{id}/ping", http.StatusNoContent, 12*time.Millisecond)
 	RecordHTTP(http.MethodGet, "/metrics", http.StatusOK, 3*time.Millisecond)
 	RecordHTTP(http.MethodGet, "unmatched", http.StatusNotFound, 7500*time.Millisecond)
 	RecordAcceptError()

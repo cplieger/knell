@@ -12,7 +12,7 @@ import (
 // every accepted result respects the documented grammar and caps.
 //
 // The invariants are stated independently of beatIDPattern and minDeadline on
-// purpose. They describe what an id and a deadline are USED for — a /beat/{id}
+// purpose. They describe what an id and a deadline are USED for — a /api/beats/{id}/ping
 // path element, a Prometheus label, an alert cadence — so widening the
 // production pattern or lowering the production constant fails here instead of
 // relaxing the assertion along with the code.
@@ -83,7 +83,7 @@ func FuzzParseBeats(f *testing.F) {
 				}
 			}
 			if url.PathEscape(b.ID) != b.ID {
-				t.Fatalf("accepted id %q needs escaping to sit in the /beat/{id} route", b.ID)
+				t.Fatalf("accepted id %q needs escaping to sit in the /api/beats/{id}/ping route", b.ID)
 			}
 			if b.Deadline < 30*time.Second {
 				t.Fatalf("accepted deadline %s is below the documented 30s floor (a shorter deadline turns sender hiccups into alert spam)", b.Deadline)

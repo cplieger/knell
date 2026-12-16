@@ -24,7 +24,7 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 1. Another job on the same address sends a token knell does not have. The `401` access lines name the address. Fix that job's token.
 2. A client sharing the address keeps failing. Behind a reverse proxy, set `TRUSTED_PROXIES`, or every client behind it shares one address. Otherwise move the job off the shared address.
-3. A spray of wrong tokens from many addresses filled the global limit while the sender was not exempt, such as its first ping after knell restarted. Only a ping answered `200` makes an address exempt, so a sender answered `429` stays throttled until the spray ends. `KnellAuthFailures` fires too.
+3. A spray of wrong tokens from many addresses filled the global limit while the sender was not exempt, such as its first ping after knell restarted. Only a ping answered `204` makes an address exempt, so a sender answered `429` stays throttled until the spray ends. `KnellAuthFailures` fires too.
 4. Someone guessed a token. A throttled request is still checked, so a guesser replaying a list of candidates keeps a beat fresh once one is right, though it never learns which. `KnellAuthFailures` fires on a fast spray, and a slow one from one address shows only here, once a guess lands. Only tokens from `openssl rand -hex 16` rule this out, so replace a short or memorable token.
 
 ## `KnellExitedWithError`

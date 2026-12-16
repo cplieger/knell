@@ -1,0 +1,7 @@
+{
+  "roots": {
+    "patterns": [
+      "go://github.com/cplieger/knell/internal/webapi#beatID.Bytes"
+    ]
+  }
+}

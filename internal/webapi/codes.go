@@ -9,14 +9,30 @@ import (
 	"github.com/cplieger/knell/internal/obs"
 )
 
+const (
+	codeUnauthorized   errcode.Code = "unauthorized"
+	codeBeatNotAllowed errcode.Code = "beat_not_allowed"
+	codeUnknownBeat    errcode.Code = "unknown_beat"
+	codeShuttingDown   errcode.Code = "shutting_down"
+)
+
 // codeSpecs are the codes knell answers that no library lists;
 // httpservertest.CheckCodeSpecs holds them to the source. None of the refused requests recorded anything, so each
-// is safe to resend once fixed.
+// is safe to resend once fixed. The guard's codes are PreLookup, as httpwire
+// requires of every code a guard declares.
 var codeSpecs = map[errcode.Code]httpwire.Spec{
-	"unauthorized":     {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true},
-	"beat_not_allowed": {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true},
-	"unknown_beat":     {Status: http.StatusNotFound, Remediation: "Check the beat id against BEATS, and remove any extra path segment from the URL.", NoEffect: true},
-	"shutting_down":    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+	codeUnauthorized:   {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
+	codeBeatNotAllowed: {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
+	codeUnknownBeat:    {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
+	codeShuttingDown:   {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+}
+
+// GuardCodes are the codes the beat guard may answer for a row with Access a.
+func GuardCodes(a httpwire.Access) []errcode.Code {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return []errcode.Code{codeUnauthorized, codeBeatNotAllowed, codeUnknownBeat, httpwire.CodeTooManyAuthFailures}
 }
 
 const (
@@ -37,18 +53,19 @@ var catalog = func() *httpwire.Catalog {
 
 var respond = catalog.Responder()
 
-// Errors writes every refusal of both listeners through the catalog, which
-// sets each code's status and remediation. A refused Host, and a non-canonical
-// path in the /beat namespace before or after cleaning, are also counted by
-// reason.
+// Errors writes, through the catalog, the refusals the ping listener's
+// middleware answers before the API (a refused Host, a non-canonical path, a
+// recovered panic) and every refusal of the ops listener; the API writes its
+// own. A refused Host, and a non-canonical path in the beats namespace before
+// or after cleaning, are also counted by reason.
 func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	switch code {
 	case hostNotAllowed:
 		obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
 	case nonCanonicalPath:
-		// A request can enter /beat only after cleaning (//beat/api), so both
-		// the raw and the cleaned path are checked.
-		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatNamespace(r.URL.Path) || inBeatNamespace(clean) {
+		// A request can enter the namespace only after cleaning
+		// (//api/beats/a/ping), so both the raw and the cleaned path are checked.
+		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatsNamespace(r.URL.Path) || inBeatsNamespace(clean) {
 			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
 		}
 	}

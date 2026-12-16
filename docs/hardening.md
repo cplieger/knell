@@ -6,7 +6,8 @@ This page covers what knell exposes, how to put it behind a reverse proxy and ho
 
 knell listens on two ports and serves plain HTTP on both. Pings use `9190` (`LISTEN_ADDR`), and `/healthz`, `/readyz` and `/metrics` use `9191` (`OPS_LISTEN_ADDR`).
 
-- `POST /beat/<id>` needs a token from `BEAT_TOKENS` that names that beat. Without one, a stranger who can reach the port could send forged pings that keep a dead job looking alive.
+- `POST /api/beats/<id>/ping` needs a token from `BEAT_TOKENS` that names that beat. Without one, a stranger who can reach the port could send forged pings that keep a dead job looking alive.
+- `/api/openapi.json`, `/api/reference` and `/.well-known/api-catalog` need no token. They describe the API and hold no beat id, token or state.
 - `/healthz`, `/readyz` and `/metrics` need no token, so probes and scrapes keep working. `/metrics` publishes every beat id with its last ping and its state. Anyone who can reach port `9191` can list the beats and see which one is about to fire.
 
 The compose example maps `9190` on every host interface, so publish it to a trusted network only. It leaves `9191` unpublished. A scraper on the network it shares with knell reaches `knell:9191`. To probe from another host, publish `9191` to the address that host reaches, such as `"192.0.2.10:9191:9191"`, and never to the internet.
@@ -22,9 +23,9 @@ Each beat has its own token, so a leaked or replayed token keeps only the beats 
 knell limits failed tokens per client address, and counts an IPv6 address as its /64.
 
 - An address that sends 10 wrong tokens within 15 minutes is throttled.
-- All addresses together may send 60 wrong tokens within 15 minutes. Past that, every address is throttled except one whose ping was answered `200` recently and that has sent no wrong token in the last 15 minutes.
-- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. Behind that `429`, knell still checks the token and records a valid ping, so throttling never makes a beat look missing.
-- Only a ping answered `200` makes an address exempt. A sender answered `429` stays throttled until the limit it hit clears.
+- All addresses together may send 60 wrong tokens within 15 minutes. Past that, every address is throttled except one whose ping was answered `204` recently and that has sent no wrong token in the last 15 minutes.
+- A throttled address gets `429` with a `Retry-After` hint, whatever token it sends, so a guesser cannot tell a right token from a wrong one. Behind that `429`, knell still checks the token and records a valid ping within its token's request rate, so throttling never makes a beat look missing.
+- Only a ping answered `204` makes an address exempt. A sender answered `429` stays throttled until the limit it hit clears.
 - The limit stops a guesser from confirming a token, not from keeping a beat alive with a right one it sends blind. Only a token from `openssl rand -hex 16` rules that out.
 - A throttled request writes no `info` access line, so a guessing run cannot flood the log.
 

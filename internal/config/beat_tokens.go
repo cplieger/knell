@@ -12,10 +12,10 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// maxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
+// MaxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
 // maxBeats cap, so every beat can overlap an old and a new token during a
 // rotation. It also bounds the comparisons TokenSet.Match makes per ping.
-const maxBeatTokenEntries = 2 * maxBeats
+const MaxBeatTokenEntries = 2 * maxBeats
 
 // beatSetSeparator joins the beat ids one entry covers.
 const beatSetSeparator = "+"
@@ -104,7 +104,7 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 // with "+". Blank lines are skipped. A line break is the only separator,
 // because NewTokenSet drops a token holding CR or LF. A line with no colon, a
 // beat not in BEATS, a token under minTokenLength, a line past
-// maxBeatTokenEntries and every token NewTokenSet drops are left out by line
+// MaxBeatTokenEntries and every token NewTokenSet drops are left out by line
 // number, never a byte, since a line written token-first puts the secret where
 // the beat ids belong. Only a value with no entry at all is an error.
 func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
@@ -126,7 +126,7 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
 		}
 		entries = true
 		ids, token, ok := parseBeatTokenEntry(line, configured)
-		if !ok || len(tokens) == maxBeatTokenEntries {
+		if !ok || len(tokens) == MaxBeatTokenEntries {
 			drops.lines = append(drops.lines, n)
 			continue
 		}

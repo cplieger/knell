@@ -253,7 +253,7 @@ func servedSeries(t *testing.T) map[string][]string {
 	SetBuildInfo("v0.0.0-dashboard")
 	t.Cleanup(func() { buildInfo.Delete("v0.0.0-dashboard") })
 	SetBeatFresh("dashboard-beat", true)
-	RecordHTTP(http.MethodGet, "/beat/{id}", http.StatusOK, time.Millisecond)
+	RecordHTTP(http.MethodPost, "/api/beats/{id}/ping", http.StatusNoContent, time.Millisecond)
 	rec := httptest.NewRecorder()
 	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	served := map[string][]string{}

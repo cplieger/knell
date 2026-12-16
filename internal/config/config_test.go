@@ -75,7 +75,7 @@ func setValidLoadEnv(t *testing.T) {
 	t.Setenv("BEATS", "api:20m")
 	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/hook")
 	t.Setenv("NODE_NAME", "node-1")
-	// BEAT_TOKENS is required: the bearer gate is /beat/{id}'s only gate, so Load
+	// BEAT_TOKENS is required: the bearer gate is /api/beats/{id}/ping's only gate, so Load
 	// refuses to start without it and every variant test needs one.
 	t.Setenv("BEAT_TOKENS", "api:"+validBeatToken)
 }
@@ -483,7 +483,7 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 }
 
 // TestLoadRefusesWithoutABeatToken pins the required credential. The bearer
-// gate is /beat/{id}'s ONLY gate: with no token, any client that can reach the
+// gate is /api/beats/{id}/ping's ONLY gate: with no token, any client that can reach the
 // port keeps every beat reading fresh, so the switch is silently disarmed while
 // /healthz reports ready and nothing in the log says otherwise. A startup
 // refusal is the one signal that cannot be mistaken for a working observer, so
@@ -518,7 +518,7 @@ func TestLoadRefusesWithoutABeatToken(t *testing.T) {
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
-				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: an ungated /beat/{id} lets anything that reaches the port keep the switch armed", name)
+				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: an ungated /api/beats/{id}/ping lets anything that reaches the port keep the switch armed", name)
 			}
 			// The message has to name the variable and what to do next: this is
 			// the refusal a first deployment meets, and the container
@@ -919,7 +919,7 @@ func TestLoadNeverAdvisesUnsettingThePlainVarWrongly(t *testing.T) {
 		// The ordinary plain-variable-only deployment, which no other row reaches:
 		// src is not envx.SecretSourceFile, so dropping the src check tells that operator,
 		// on every startup, to unset the variable that is actually supplying the
-		// credential — advice that leaves /beat/{id} ungated and the next start
+		// credential — advice that leaves /api/beats/{id}/ping ungated and the next start
 		// failing on a missing credential entirely.
 		"plain vars only": {
 			setup: func(t *testing.T) {
@@ -1253,7 +1253,7 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 
 	_, err := Load(maxNodeNameBytes)
 	if err == nil {
-		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /beat/{id} with the plain BEAT_TOKENS, a credential the operator did not choose")
+		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /api/beats/{id}/ping with the plain BEAT_TOKENS, a credential the operator did not choose")
 	}
 	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE is set but empty") ||
 		!strings.Contains(err.Error(), "Unset BEAT_TOKENS_FILE to configure BEAT_TOKENS directly, or point it at a secret file") {
@@ -1948,7 +1948,7 @@ func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 	}
 	for key, value := range got {
 		if strings.Contains(value, secretHook) || strings.Contains(value, secretToken) {
-			t.Errorf("LogValue attr %s = %q carries a secret verbatim: logging a Config would publish the Discord credential and the /beat/{id} gate into the log store", key, value)
+			t.Errorf("LogValue attr %s = %q carries a secret verbatim: logging a Config would publish the Discord credential and the /api/beats/{id}/ping gate into the log store", key, value)
 		}
 	}
 	if got["webhook"] != string(envx.SecretSourceEnv) {
