@@ -1137,11 +1137,11 @@ func newShutdownHarness(t *testing.T, id string) (http.Handler, func(), *fakeClo
 	if err != nil {
 		t.Fatal(err)
 	}
-	pulses, err := watch.RegisterLoops(loops, time.Hour, time.Hour)
+	watcher, err := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, loops,
+		watch.Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	watcher := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, pulses, clock.Now, start)
 	h := surface(mustNew(watcher, depsFor(testBeatToken, id)), testOps(staticHealthz(http.StatusOK), nil))
 	return h, watcher.StopAccepting, clock, start
 }

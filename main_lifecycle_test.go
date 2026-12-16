@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -199,9 +201,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 
 	r := startLifecycleRun(t, logs)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
-	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusOK || body != `{"status":"ok"}`+"\n" || cache != "no-store" {
-		t.Errorf("/readyz on a serving switch = %d %q Cache-Control %q, want 200 {\"status\":\"ok\"} no-store: an orchestrator would hold back the pings knell is accepting, and a cached answer outlives the state it reports", status, body, cache)
-	}
+	// A 503 here would make an orchestrator hold back the pings knell accepts.
+	checkProbe(t, "/readyz on a serving switch", opsAddr, "/readyz")
 
 	// Hold one real request open across the shutdown so the interval between
 	// pre-drain and the deferred cleanup becomes observable.
@@ -222,9 +223,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 	if status, body := getHealthz(t, opsAddr); status != http.StatusServiceUnavailable || !strings.Contains(body, notServingReason) {
 		t.Errorf("/healthz on the ops port during the ping drain = %d %q, want 503 naming %q: the operations listener must stop only after the ping listener has drained", status, body, notServingReason)
 	}
-	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable || body != `{"status":"unhealthy","reasons":["`+wantNotServing+`"]}`+"\n" || cache != "no-store" {
-		t.Errorf("/readyz during the ping drain = %d %q Cache-Control %q, want 503 naming only %q, no-store: beat admission is closed, so a ping routed here now is refused", status, body, cache, wantNotServing)
-	}
+	// Beat admission is closed, so a ping routed here now is refused.
+	checkProbe(t, "/readyz during the ping drain", opsAddr, "/readyz", wantNotServing)
 
 	if err := conn.Close(); err != nil {
 		t.Fatalf("release slow beat request: %v", err)
@@ -877,6 +877,29 @@ func TestClassifyAbandonedWatchLoopDeniesACleanExitOverAnAbandonedLoop(t *testin
 	}
 }
 
+func TestWithWatchResultAddsOnlyAWatchLoopFailure(t *testing.T) {
+	t.Parallel()
+	serveErr := errors.New("serve failed")
+	watchErr := errors.New("watch failed")
+	result := func(err error) <-chan error {
+		ch := make(chan error, 1)
+		ch <- err
+		return ch
+	}
+	if got := withWatchResult(serveErr, result(nil)); !errors.Is(got, serveErr) || got.Error() != serveErr.Error() {
+		t.Errorf("a loop that returned nil = %v, want the serve error unchanged", got)
+	}
+	if got := withWatchResult(serveErr, make(chan error)); !errors.Is(got, serveErr) || got.Error() != serveErr.Error() {
+		t.Errorf("an abandoned loop = %v, want the serve error unchanged", got)
+	}
+	if got := withWatchResult(nil, result(watchErr)); !errors.Is(got, watchErr) {
+		t.Errorf("a loop that failed = %v, want its error", got)
+	}
+	if got := withWatchResult(serveErr, result(watchErr)); !errors.Is(got, serveErr) || !errors.Is(got, watchErr) {
+		t.Errorf("both failed = %v, want both errors", got)
+	}
+}
+
 // TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog pins
 // server wiring that is silent when dropped: the read and write bounds (else a
 // trickled body holds a goroutine), the MaxHeaderBytes cap (else one caller
@@ -945,9 +968,7 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	if status, _ := getHealthz(t, addr); status != http.StatusNotFound {
 		t.Errorf("GET /healthz on the ping port = %d, want 404: /healthz and /metrics are served only on OPS_LISTEN_ADDR", status)
 	}
-	if status, body := getHealthz(t, opsAddr); status != http.StatusOK || body != `{"status":"ok"}`+"\n" {
-		t.Errorf("/healthz on a serving switch = %d %q, want 200 {\"status\":\"ok\"}", status, body)
-	}
+	checkProbe(t, "/healthz on a serving switch", opsAddr, "/healthz")
 	if got := scrapeCounter(t, `knell_build_info{version="`+version+`"}`); got != 1 {
 		t.Errorf("knell_build_info{version=%q} = %v, want 1: a rule joining on it drops a running knell", version, got)
 	}
@@ -967,8 +988,6 @@ const (
 	wantObserverStop = "the loop that judges beats has stopped"
 )
 
-// gatedNotifier holds every delivery until release is closed, signalling
-// entered as each one starts.
 type gatedNotifier struct {
 	entered chan struct{}
 	release chan struct{}
@@ -997,8 +1016,9 @@ func (n *gatedNotifier) BeatOutageHistory(context.Context, string, []watch.Outag
 }
 
 // healthProbes is run()'s health wiring around a real Watcher, with fast ticks
-// for a synctest bubble: the owner sets the verdict every 100ms, both loops tick
-// every second, the observer's lease is 3s and the sender's 4s.
+// for a synctest bubble: the owner sets the verdict every 100ms, its own lease
+// is 300ms, both loops tick every second, the observer's lease is 3s and the
+// sender's 4s.
 type healthProbes struct {
 	st      *health.Status
 	loops   *health.Loops
@@ -1015,63 +1035,88 @@ func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthPro
 	if err != nil {
 		t.Fatal(err)
 	}
-	pulses, err := watch.RegisterLoops(loops, time.Second, time.Second)
+	w, err := watch.New([]watch.Beat{beat}, n, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &healthProbes{
-		st: st, loops: loops,
-		watcher: watch.New([]watch.Beat{beat}, n, pulses, time.Now, time.Now()),
-		healthz: healthzHandler(st, loops.Lease(), pulses),
+		st: st, loops: loops, watcher: w,
+		healthz: healthzHandler(st, loops.Lease(), w.Pulses()),
 		readyz:  readyzHandler(st, loops.Lease()),
 	}
 }
 
 // run starts the watcher and, under ownerCtx, the verdict's owner, and returns
 // a wait for the watcher's shutdown tally.
-func (p *healthProbes) run(ctx, ownerCtx context.Context) (wait func()) {
+func (p *healthProbes) run(t *testing.T, ctx, ownerCtx context.Context) (wait func()) {
 	go func() { _ = p.loops.Run(ownerCtx) }()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.watcher.Run(ctx)
+		if err := p.watcher.Run(ctx); err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
 	}()
 	return func() { <-done }
 }
 
-func (p *healthProbes) answer(t *testing.T, h http.Handler) (int, string) {
-	t.Helper()
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
-	return w.Code, w.Body.String()
-}
-
-// expect checks both probes against the reasons each should list, none meaning
-// 200 {"status":"ok"}.
 func (p *healthProbes) expect(t *testing.T, state string, healthz, readyz []string) {
 	t.Helper()
-	want := func(reasons []string) (int, string) {
-		if len(reasons) == 0 {
-			return http.StatusOK, `{"status":"ok"}` + "\n"
-		}
-		return http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["` + strings.Join(reasons, `","`) + `"]}` + "\n"
-	}
 	for _, probe := range []struct {
 		name    string
 		h       http.Handler
 		reasons []string
 	}{{"/healthz", p.healthz, healthz}, {"/readyz", p.readyz, readyz}} {
-		wantCode, wantBody := want(probe.reasons)
-		if code, body := p.answer(t, probe.h); code != wantCode || body != wantBody {
-			t.Errorf("%s %s = %d %q, want %d %q", probe.name, state, code, body, wantCode, wantBody)
-		}
+		w := httptest.NewRecorder()
+		probe.h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+		checkVerdict(t, probe.name+" "+state, w.Code, w.Header().Get("Cache-Control"), w.Body.String(), probe.reasons)
 	}
+}
+
+type probeVerdict struct {
+	Status  string   `json:"status"`
+	Reasons []string `json:"reasons"`
+}
+
+// checkVerdict checks one probe answer: no reasons means 200 "ok", any means 503
+// "unhealthy" listing exactly them, and neither may be cached.
+func checkVerdict(t *testing.T, where string, code int, cacheControl, body string, reasons []string) {
+	t.Helper()
+	wantCode, wantStatus := http.StatusOK, "ok"
+	if len(reasons) > 0 {
+		wantCode, wantStatus = http.StatusServiceUnavailable, "unhealthy"
+	}
+	if code != wantCode {
+		t.Errorf("%s = %d, want %d", where, code, wantCode)
+	}
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.DisallowUnknownFields()
+	var got probeVerdict
+	if err := dec.Decode(&got); err != nil {
+		t.Errorf("%s body %q is not a verdict: %v", where, body, err)
+	} else if err := dec.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		t.Errorf("%s body %q holds more than one verdict", where, body)
+	} else if got.Status != wantStatus || !slices.Equal(got.Reasons, reasons) {
+		t.Errorf("%s = %q %q, want %q %q", where, got.Status, got.Reasons, wantStatus, reasons)
+	}
+	if cacheControl != "no-store" {
+		t.Errorf("%s Cache-Control = %q, want no-store: a cached answer outlives the state it reports", where, cacheControl)
+	}
+}
+
+func checkProbe(t *testing.T, where, addr, path string, reasons ...string) {
+	t.Helper()
+	status, body, cacheControl := getOps(t, addr, path, "")
+	checkVerdict(t, where, status, cacheControl, body, reasons)
 }
 
 // TestHealthProbesFollowTheWatchLoops pins what /healthz and /readyz answer as a
 // real Watcher runs: unhealthy before anything runs, healthy while it idles past
 // both loop leases, a delivery held past the sender's lease named on /healthz
-// alone, and healthy again only once the owner samples the finished delivery.
+// at once, both probes unhealthy once the owner samples it (/readyz with only
+// its general reason), and healthy again only once the owner samples the
+// finished delivery. The owner starts 50ms after the
+// loops' tickers, so its samples fall between the lease's second boundaries.
 func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1085,7 +1130,8 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 		release := sync.OnceFunc(func() { close(n.release) })
 		defer cancel()
 		defer release()
-		wait := p.run(ctx, ctx)
+		time.Sleep(50 * time.Millisecond)
+		wait := p.run(t, ctx, ctx)
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
 		p.expect(t, "while the watcher idles past both leases", nil, nil)
@@ -1095,7 +1141,10 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 		case <-time.After(time.Minute):
 			t.Fatal("the beat's missing notice was never delivered")
 		}
-		time.Sleep(5 * time.Second)
+		time.Sleep(4*time.Second + 10*time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "just past the sender's lease, before the owner samples it", []string{wantSenderStop}, nil)
+		time.Sleep(50 * time.Millisecond)
 		synctest.Wait()
 		p.expect(t, "with a delivery held past the sender's lease", []string{wantNotServing, wantSenderStop}, []string{wantNotServing})
 
@@ -1117,7 +1166,7 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 
 // TestHealthProbesNameAStoppedVerdictOwner pins the freshness check: an owner
 // that stops setting a healthy verdict fails both probes on its own reason once
-// its lease of three owner ticks runs out, before any loop's lease does.
+// its 300ms lease runs out, before any loop's lease does.
 func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1125,73 +1174,60 @@ func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		ownerCtx, stopOwner := context.WithCancel(ctx)
-		wait := p.run(ctx, ownerCtx)
+		wait := p.run(t, ctx, ownerCtx)
 		synctest.Wait()
 		p.expect(t, "while the owner runs", nil, nil)
 
+		// The owner's last verdict is the one it set as it started, now.
 		stopOwner()
-		time.Sleep(400 * time.Millisecond)
+		time.Sleep(290 * time.Millisecond)
 		synctest.Wait()
-		p.expect(t, "after the owner stopped", []string{wantStaleVerdict}, []string{wantStaleVerdict})
+		p.expect(t, "inside the owner's lease after it stopped", nil, nil)
+		time.Sleep(20 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "past the owner's lease after it stopped", []string{wantStaleVerdict}, []string{wantStaleVerdict})
 		cancel()
 		wait()
 	})
 }
 
-// getReadyz probes the readiness endpoint of a serving knell, returning the
-// status, the body and the Cache-Control header.
-func getReadyz(t *testing.T, addr string) (status int, body, cacheControl string) {
+// getOps GETs path on a serving knell's ops listener, with host as the Host
+// header unless it is empty, and returns the status, the body and the
+// Cache-Control header.
+func getOps(t *testing.T, addr, path, host string) (status int, body, cacheControl string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/readyz", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+path, nil)
 	if err != nil {
-		t.Fatalf("building readyz request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("probe /readyz: %v", err)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if err != nil {
-		t.Fatalf("read /readyz body: %v", err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("close /readyz body: %v", err)
-	}
-	return resp.StatusCode, string(raw), resp.Header.Get("Cache-Control")
-}
-
-// getHealthz probes the liveness endpoint of a serving knell, returning the
-// status and the body a failure message should quote.
-func getHealthz(t *testing.T, addr string) (int, string) {
-	t.Helper()
-	return getHealthzAsHost(t, addr, "")
-}
-
-// getHealthzAsHost probes the liveness endpoint with an explicit Host header,
-// so the allowlist cases exercise the guard through the same bounded body read
-// and close check every other /healthz probe uses. An empty host leaves the
-// request's own Host untouched.
-func getHealthzAsHost(t *testing.T, addr, host string) (int, string) {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/healthz", nil)
-	if err != nil {
-		t.Fatalf("building healthz request: %v", err)
+		t.Fatalf("building %s request: %v", path, err)
 	}
 	if host != "" {
 		req.Host = host
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("probe /healthz: %v", err)
+		t.Fatalf("probe %s: %v", path, err)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close %s body: %v", path, err)
+		}
+	}()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
-		t.Fatalf("read /healthz body: %v", err)
+		t.Fatalf("read %s body: %v", path, err)
 	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("close /healthz body: %v", err)
-	}
-	return resp.StatusCode, string(body)
+	return resp.StatusCode, string(raw), resp.Header.Get("Cache-Control")
+}
+
+func getHealthz(t *testing.T, addr string) (int, string) {
+	t.Helper()
+	return getHealthzAsHost(t, addr, "")
+}
+
+func getHealthzAsHost(t *testing.T, addr, host string) (int, string) {
+	t.Helper()
+	status, body, _ := getOps(t, addr, "/healthz", host)
+	return status, body
 }
 
 // TestSignalBetweenTheBindsAndServingIsACleanStop pins the exit for a signal

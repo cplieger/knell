@@ -113,7 +113,7 @@ The image runs as the non-root user 65534 on `scratch`, and the webhook URL neve
 
 ## Troubleshooting
 
-Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and the `reasons` in the answer say which. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
+Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
 
 - A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
 - A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.
@@ -122,7 +122,7 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 - A `409` means the sender added a `Wire-Version` or `Account-Expect` header, which knell refuses.
 - A `429` with `too_many_auth_failures` means knell is throttling the sender's address. A valid ping is still recorded, within its token's request rate, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes. `rate_limited` means one token sent more than 600 pings at once, or more than 10 a second after that.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
-- While Discord is down, knell retries a missing notice every 15 seconds.
+- While Discord is down, knell retries a missing notice at each sweep, about every 15 seconds, while the beat stays missing.
 - `knell exited with error` naming a proxy variable means a malformed address, as [Outbound proxy](docs/configuration.md#outbound-proxy) explains.
 
 ## Monitoring

@@ -133,11 +133,11 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
-	pulses, err := watch.RegisterLoops(loops, watch.DefaultTick, notify.SendBudget)
+	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, loops,
+		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart)
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
-	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, pulses, time.Now, processStart)
 
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
@@ -171,7 +171,7 @@ func run(args []string, stderr io.Writer) error {
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
-		Healthz:    healthzHandler(st, loops.Lease(), pulses),
+		Healthz:    healthzHandler(st, loops.Lease(), watcher.Pulses()),
 		Readyz:     readyzHandler(st, loops.Lease()),
 		Errors:     webapi.Errors,
 		Setting:    "OPS_LISTEN_ADDR",
@@ -188,10 +188,11 @@ func run(args []string, stderr io.Writer) error {
 	// listeners are bound, and each loop's lease counts from here.
 	go func() { _ = loops.Run(ctx) }()
 
+	watchResult := make(chan error, 1)
 	watcherDone := make(chan struct{})
 	go func() {
 		defer close(watcherDone)
-		watcher.Run(ctx)
+		watchResult <- watcher.Run(ctx)
 	}()
 
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
@@ -227,9 +228,22 @@ func run(args []string, stderr io.Writer) error {
 	// and return nil or only a close failure, running none of the hooks above:
 	// no error carries the cancellation, so the ended ctx identifies this stop.
 	if !tornDown && ctx.Err() != nil {
-		return stopBeforeServing(st, watcher.StopAccepting, watcherDone, err)
+		return withWatchResult(stopBeforeServing(st, watcher.StopAccepting, watcherDone, err), watchResult)
 	}
-	return classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped)
+	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
+}
+
+// withWatchResult joins the watch loop's own error to err once the loop has
+// returned; an abandoned loop has none to add.
+func withWatchResult(err error, watchResult <-chan error) error {
+	select {
+	case watchErr := <-watchResult:
+		if watchErr != nil {
+			return errors.Join(err, watchErr)
+		}
+	default:
+	}
+	return err
 }
 
 // stopBeforeServing is the teardown for a stop that came before anything was
@@ -244,8 +258,6 @@ func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-c
 	return classifyAbandonedWatchLoop(serveErr, awaitWatchLoop(teardownCtx, watcherDone))
 }
 
-// healthzHandler reports the verdict, its owner's freshness (owner is the Loops
-// lease) and each watch loop by name.
 func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.Handler {
 	return health.CheckHandler(
 		health.Check{Signal: st, Reason: notServingReason},
@@ -255,8 +267,6 @@ func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.
 	)
 }
 
-// readyzHandler reports the verdict and its owner's freshness, never a loop by
-// name.
 func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
 	return health.CheckHandler(
 		health.Check{Signal: st, Reason: notServingReason},

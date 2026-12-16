@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/obs"
 )
@@ -100,10 +101,31 @@ func TestBeatFreshGaugeAtConstructionMeasuresTheBootSilence(t *testing.T) {
 	const id = "boot-silence-gauge-probe"
 	clock := newFakeClock()
 	start := clock.Now().Add(-11 * time.Minute)
-	New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, testPulses(t, time.Hour), clock.Now, start)
+	mustNew(t, []Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, time.Hour, clock.Now, start)
 
 	if got := labeledValue(t, "knell_beat_fresh", "beat", id); got != "0" {
 		t.Errorf("beat_fresh at construction = %s, want 0: 11m of process life had already passed with no ping", got)
+	}
+}
+
+func TestNewRefusesLoopsItCannotRegisterBeforePublishing(t *testing.T) {
+	t.Parallel()
+	const id = "refused-registration-probe"
+	loops := quietLoops(t)
+	if _, err := loops.Add("notice_sender", health.Lease{Interval: time.Hour, Cycles: 3}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, loops, Cadence{Tick: time.Hour, SendBudget: time.Hour}, time.Now, time.Now())
+	if err == nil || w != nil {
+		t.Fatalf("New on loops already holding notice_sender = %v, %v, want a nil Watcher and the registration error", w, err)
+	}
+	if _, err := loops.Add("beat_observer", health.Lease{Interval: time.Hour, Cycles: 3}); err != nil {
+		t.Errorf("beat_observer after a refused New: %v, want it still free: New registered one loop of two", err)
+	}
+	for _, name := range []string{"knell_beat_fresh", "knell_beats_received_total"} {
+		if v, ok := findLabeledValue(name, "beat", id); ok {
+			t.Errorf("%s = %s after a refused New, want no series", name, v)
+		}
 	}
 }
 
@@ -342,7 +364,9 @@ func TestBeatQueuesTheDroppedRecordLineForTheObservationLoop(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	w.Run(ctx)
+	if err := w.Run(ctx); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
 	if got := rec.CountLevel(slog.LevelWarn, "pending missing queue full"); got != 1 {
 		t.Errorf("queue-full warnings after a shutdown = %d, want 1: a dropped record queued at shutdown is still logged; %v", got, rec.Messages())
 	}
@@ -422,7 +446,7 @@ func TestQueueFullDropKeepsTimestampAttrsTyped(t *testing.T) {
 	const id = "missing-overflow-timestamp-probe"
 	zone := time.FixedZone("probe", -7*60*60)
 	clock := &fakeClock{now: time.Date(2026, 7, 23, 12, 0, 0, 123456789, zone)}
-	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, []Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, time.Hour, clock.Now, clock.Now())
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 
@@ -1039,7 +1063,7 @@ func TestBudgetCutIsLoggedOncePerSweepWithTheDeferredCount(t *testing.T) {
 	beats := budgetProbeBeats("budget-cut-log-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
+	w := mustNew(t, beats, n, time.Hour, clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	slowSends(n, clock, perSend)

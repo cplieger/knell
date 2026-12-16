@@ -40,8 +40,7 @@ const MaxNodeNameBytes = 256
 const maxAttempts = 3
 
 // SendBudget is the timeout of one delivery's retry context, which covers every
-// attempt and rate-limit wait once the notice is rendered. It is derived from the
-// per-attempt knobs so changing either cannot leave it stale.
+// attempt and rate-limit wait once the notice is rendered.
 const SendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
 
 // rateLimitMaxWait caps one rate-limited attempt's wait, and is the wait used
