@@ -958,107 +958,140 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
-// TestHealthzHandlerFollowsTheVerdict pins what /healthz answers as the
-// verdict's owner and the two watch loops run: unhealthy and naming both loops
-// before anything runs, healthy while both loops beat, only the verdict's reason
-// once shutdown begins, and the sender's own reason once that loop stops.
-func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
-	t.Parallel()
-	quiet := slog.New(slog.DiscardHandler)
-	st := health.NewStatus(health.WithLogger(quiet))
-	loops, err := health.NewLoops(st, health.LoopsOptions{Logger: quiet, Tick: 5 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pulses, err := watch.RegisterLoops(loops, 50*time.Millisecond, 50*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := healthzHandler(st, loops.Lease(), pulses)
-	answer := func() (int, string) {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
-		return w.Code, w.Body.String()
-	}
-	unhealthy := func(reasons ...string) string {
-		return `{"status":"unhealthy","reasons":["` + strings.Join(reasons, `","`) + `"]}` + "\n"
-	}
-	// waitFor polls, since the owner sets the verdict on its own tick.
-	waitFor := func(state string, code int, body string) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			gotCode, gotBody := answer()
-			if gotCode == code && gotBody == body {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s = %d %q, want %d %q", state, gotCode, gotBody, code, body)
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-	}
-
-	if code, body := answer(); code != http.StatusServiceUnavailable || body != unhealthy(notServingReason, observerStoppedReason, senderStoppedReason) {
-		t.Errorf("before the loops run = %d %q, want 503 naming the verdict and both loops", code, body)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	sendCtx, stopSender := context.WithCancel(ctx)
-	defer stopSender()
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer cancel()
-	turn := func(ctx context.Context, lp *health.Loop) {
-		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-lp.C():
-			}
-			lp.Beat()
-		}
-	}
-	wg.Add(3)
-	go func() { defer wg.Done(); _ = loops.Run(ctx) }()
-	go turn(ctx, pulses.Observe)
-	go turn(sendCtx, pulses.Send)
-
-	waitFor("both loops turning", http.StatusOK, `{"status":"ok"}`+"\n")
-	st.BeginDrain()
-	waitFor("after BeginDrain", http.StatusServiceUnavailable, unhealthy(notServingReason))
-	stopSender()
-	waitFor("after the sender stopped", http.StatusServiceUnavailable, unhealthy(notServingReason, senderStoppedReason))
+// healthProbes is the verdict, its owner and both watch loops as run() wires
+// them, with fast ticks, for a synctest bubble: the owner sets the verdict every
+// 100ms, both loops tick every second, and the sender's lease is 4s.
+type healthProbes struct {
+	st      *health.Status
+	loops   *health.Loops
+	pulses  watch.Pulses
+	healthz http.Handler
+	readyz  http.Handler
 }
 
-// TestReadyzHandlerFollowsTheVerdict pins what /readyz answers for each state
-// of the verdict run() keeps: not ready before the listeners bind, ready while
-// beat admission is open, and not ready for good once shutdown begins. A
-// readiness answer is never cached, and it never names a loop.
-func TestReadyzHandlerFollowsTheVerdict(t *testing.T) {
+func newHealthProbes(t *testing.T) *healthProbes {
+	t.Helper()
+	quiet := slog.New(slog.DiscardHandler)
+	st := health.NewStatus(health.WithLogger(quiet))
+	loops, err := health.NewLoops(st, health.LoopsOptions{Logger: quiet, Tick: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulses, err := watch.RegisterLoops(loops, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &healthProbes{
+		st: st, loops: loops, pulses: pulses,
+		healthz: healthzHandler(st, loops.Lease(), pulses),
+		readyz:  readyzHandler(st, loops.Lease()),
+	}
+}
+
+// answer is one GET of h: its status and body.
+func (p *healthProbes) answer(t *testing.T, h http.Handler) (int, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	return w.Code, w.Body.String()
+}
+
+// expect checks both probes against the reasons each should list, none meaning
+// 200 {"status":"ok"}.
+func (p *healthProbes) expect(t *testing.T, state string, healthz, readyz []string) {
+	t.Helper()
+	want := func(reasons []string) (int, string) {
+		if len(reasons) == 0 {
+			return http.StatusOK, `{"status":"ok"}` + "\n"
+		}
+		return http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["` + strings.Join(reasons, `","`) + `"]}` + "\n"
+	}
+	for _, probe := range []struct {
+		name    string
+		h       http.Handler
+		reasons []string
+	}{{"/healthz", p.healthz, healthz}, {"/readyz", p.readyz, readyz}} {
+		wantCode, wantBody := want(probe.reasons)
+		if code, body := p.answer(t, probe.h); code != wantCode || body != wantBody {
+			t.Errorf("%s %s = %d %q, want %d %q", probe.name, state, code, body, wantCode, wantBody)
+		}
+	}
+}
+
+// turn beats lp after every tick of its C until ctx ends, as both watch loops do
+// when idle.
+func turn(ctx context.Context, lp *health.Loop) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-lp.C():
+		}
+		lp.Beat()
+	}
+}
+
+// TestHealthzHandlerFollowsTheVerdict pins what /healthz and /readyz answer as
+// the owner and the watch loops run: unhealthy before anything runs, healthy
+// while both loops turn, a stopped sender named on /healthz alone, healthy again
+// once it turns, and only the verdict's reason once shutdown begins.
+func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
 	t.Parallel()
-	const unhealthy = `{"status":"unhealthy","reasons":["` + notServingReason + `"]}` + "\n"
-	st := health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler)))
-	h := readyzHandler(st)
-	answer := func() (int, string, string) {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
-		return w.Code, w.Body.String(), w.Header().Get("Cache-Control")
-	}
-	if code, body, cc := answer(); code != http.StatusServiceUnavailable || body != unhealthy || cc != "no-store" {
-		t.Errorf("before Set(true) = %d %q Cache-Control %q, want 503 %q, no-store", code, body, cc, unhealthy)
-	}
-	st.Set(true)
-	if code, body, cc := answer(); code != http.StatusOK || body != `{"status":"ok"}`+"\n" || cc != "no-store" {
-		t.Errorf("serving = %d %q Cache-Control %q, want 200 {\"status\":\"ok\"}, no-store", code, body, cc)
-	}
-	st.BeginDrain()
-	st.Set(true)
-	if code, body, _ := answer(); code != http.StatusServiceUnavailable || body != unhealthy {
-		t.Errorf("after BeginDrain = %d %q, want 503 %q", code, body, unhealthy)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := newHealthProbes(t)
+		p.expect(t, "before the loops run", []string{notServingReason, observerStoppedReason, senderStoppedReason}, []string{notServingReason})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _ = p.loops.Run(ctx) }()
+		go turn(ctx, p.pulses.Observe)
+		sendCtx, stopSender := context.WithCancel(ctx)
+		go turn(sendCtx, p.pulses.Send)
+		synctest.Wait()
+		p.expect(t, "while both loops turn", nil, nil)
+
+		stopSender()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		p.expect(t, "after the sender stopped", []string{notServingReason, senderStoppedReason}, []string{notServingReason})
+
+		go turn(ctx, p.pulses.Send)
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "once the sender turns again", nil, nil)
+
+		p.st.BeginDrain()
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after BeginDrain", []string{notServingReason}, []string{notServingReason})
+		cancel()
+		synctest.Wait()
+	})
+}
+
+// TestHealthProbesNameAStoppedVerdictOwner pins the freshness check: an owner
+// that stops setting a healthy verdict fails both probes on its own reason once
+// its lease of three owner ticks runs out, before any loop's lease does.
+func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := newHealthProbes(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ownerCtx, stopOwner := context.WithCancel(ctx)
+		go func() { _ = p.loops.Run(ownerCtx) }()
+		go turn(ctx, p.pulses.Observe)
+		go turn(ctx, p.pulses.Send)
+		synctest.Wait()
+		p.expect(t, "while the owner runs", nil, nil)
+
+		stopOwner()
+		time.Sleep(400 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after the owner stopped", []string{staleVerdictReason}, []string{staleVerdictReason})
+		cancel()
+		synctest.Wait()
+	})
 }
 
 // getReadyz probes the readiness endpoint of a serving knell.

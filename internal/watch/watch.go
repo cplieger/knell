@@ -395,6 +395,9 @@ type Watcher struct {
 	now        func() time.Time
 	beats      map[string]*beatState
 	recoveries chan recoveryEvent
+	// sendPulse is the sender loop's beat, set by Run before its loop starts and
+	// read only by the sender goroutine; nil outside Run.
+	sendPulse *health.Loop
 	// droppedEnded holds the ended-outage records Beat discarded, guarded by
 	// mu, until the observation loop logs them.
 	droppedEnded []overdueBeat
@@ -548,9 +551,9 @@ type Pulses struct {
 	// Observe is the observation loop's: it ticks every tick and holds a lease of
 	// three ticks.
 	Observe *health.Loop
-	// Send is the sender loop's. Its lease adds two sendBudget spans to three
-	// ticks, the most one wake spends: a queued recovery's delivery, then a sweep
-	// that starts sends for sweepSendBudget and finishes the last one.
+	// Send is the sender loop's. It beats after every wake and after every
+	// delivery, so the longest gap between beats is one wait for a tick plus one
+	// delivery, and its lease is three ticks plus one sendBudget.
 	Send *health.Loop
 }
 
@@ -559,7 +562,7 @@ type Pulses struct {
 func RegisterLoops(loops *health.Loops, tick, sendBudget time.Duration) (Pulses, error) {
 	registered, err := loops.AddAll(
 		health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: tick, Cycles: 3}},
-		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: tick, Cycles: 3, Timeout: sendBudget, Attempts: 2}},
+		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: tick, Cycles: 3, Timeout: sendBudget, Attempts: 1}},
 	)
 	if err != nil {
 		return Pulses{}, err
@@ -569,8 +572,10 @@ func RegisterLoops(loops *health.Loops, tick, sendBudget time.Duration) (Pulses,
 
 // Run drives the watch loop until ctx is cancelled: a sweep on every tick of
 // p.Send plus immediate delivery of queued recovered transitions. It is the only
-// goroutine that calls the notifier. Each loop beats its pulse after every wake.
+// goroutine that calls the notifier. Each loop beats its pulse after every wake,
+// and the sender also after every delivery.
 func (w *Watcher) Run(ctx context.Context, p Pulses) {
+	w.sendPulse = p.Send
 	// Observation runs in its own loop: one overdue send can block the sender
 	// loop for tens of seconds (3x10s attempts + backoff, or 30s rate-limit
 	// waits), and neither the fresh gauge nor a deadline crossing may wait on
@@ -611,6 +616,14 @@ func (w *Watcher) Run(ctx context.Context, p Pulses) {
 			w.handleTick(ctx)
 		}
 		p.Send.Beat()
+	}
+}
+
+// pulseSent beats the sender's pulse once a delivery returns, whatever its
+// outcome: one wake can make several deliveries, each bounded by its own budget.
+func (w *Watcher) pulseSent() {
+	if w.sendPulse != nil {
+		w.sendPulse.Beat()
 	}
 }
 
@@ -1037,7 +1050,9 @@ func collectBeatDue(id string, st *beatState, now time.Time) (live *overdueBeat,
 // past-tense notice must point at the webhook. Cancellation is exempt: a shutdown
 // is not a delivery failure.
 func (w *Watcher) sendMissing(ctx context.Context, beat *overdueBeat) bool {
-	if err := w.notifier.BeatMissing(ctx, beat.id, beat.silence); err != nil {
+	err := w.notifier.BeatMissing(ctx, beat.id, beat.silence)
+	w.pulseSent()
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			slog.Info("missing notification abandoned, shutting down",
 				"beat", beat.id, "retryable", false)
@@ -1064,7 +1079,9 @@ func (w *Watcher) sendMissing(ctx context.Context, beat *overdueBeat) bool {
 // nor a cancellation logs retryable=false: the channel already holds a notice
 // for this outage, so nothing it lacks is lost.
 func (w *Watcher) sendReminder(ctx context.Context, beat *overdueBeat) bool {
-	if err := w.notifier.BeatMissing(ctx, beat.id, beat.silence); err != nil {
+	err := w.notifier.BeatMissing(ctx, beat.id, beat.silence)
+	w.pulseSent()
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			slog.Info("missing reminder abandoned, shutting down",
 				"beat", beat.id, "retryable", true)
@@ -1100,7 +1117,9 @@ func (w *Watcher) markReminded(id string) {
 // sweep, and the notice states the outages are over, so no recovered notification
 // follows. A real failure also marks the queued records it covered undelivered.
 func (w *Watcher) sendHistory(ctx context.Context, past beatOutages) bool {
-	if err := w.notifier.BeatOutageHistory(ctx, past.id, past.outages); err != nil {
+	err := w.notifier.BeatOutageHistory(ctx, past.id, past.outages)
+	w.pulseSent()
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			slog.Info("outage history notification abandoned, shutting down",
 				"beat", past.id, "retryable", false)
@@ -1184,7 +1203,9 @@ func (w *Watcher) finishRecovery(id string) {
 // in no counter and no tally either, so the Info line below is its ONLY trace.
 func (w *Watcher) sendRecovered(ctx context.Context, ev recoveryEvent) {
 	defer w.finishRecovery(ev.id)
-	if err := w.notifier.BeatRecovered(ctx, ev.id, ev.silence); err != nil {
+	err := w.notifier.BeatRecovered(ctx, ev.id, ev.silence)
+	w.pulseSent()
+	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			slog.Info("recovered notification abandoned, shutting down, nothing retries it so no notice for this recovery will ever arrive",
 				"beat", ev.id, "down_for", ev.silence.DownFor().String(), "retryable", false)

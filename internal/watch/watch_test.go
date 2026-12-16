@@ -646,6 +646,60 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 	})
 }
 
+// slowNotifier takes d of the bubble's time for every missing notice.
+type slowNotifier struct{ d time.Duration }
+
+func (n slowNotifier) BeatMissing(context.Context, string, Transition) error {
+	time.Sleep(n.d)
+	return nil
+}
+
+func (slowNotifier) BeatRecovered(context.Context, string, Transition) error { return nil }
+
+func (slowNotifier) BeatOutageHistory(context.Context, string, []Outage) error { return nil }
+
+// TestSenderPulseHoldsThroughASweepLongerThanItsLease pins the beat after every
+// delivery: one sweep makes three 3s deliveries, 9s in all, while the sender's
+// lease is 6s (three 1s ticks plus one 3s send budget). Beating only after each
+// wake would read the sender stalled in the middle of the sweep.
+func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		clock := newFakeClock()
+		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}, {ID: "slow-c", Deadline: time.Minute}}
+		w := New(beats, slowNotifier{d: 3 * time.Second}, clock.Now, clock.Now())
+		for _, b := range beats {
+			w.Beat(b.ID)
+		}
+		clock.Advance(2 * time.Minute)
+		loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := RegisterLoops(loops, time.Second, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Run(ctx, p)
+		}()
+		// The sweep starts at the first tick, 1s: its deliveries end at 4s, 7s and
+		// 10s, so 8.5s is inside the third one.
+		time.Sleep(8500 * time.Millisecond)
+		if !p.Send.Healthy() {
+			t.Error("sender pulse stale in the middle of a sweep whose every delivery fits the send budget")
+		}
+		time.Sleep(2 * time.Second)
+		cancel()
+		<-done
+	})
+}
+
 // failFirstNotifier fails the FIRST attempted missing send whichever beat it
 // is for, and counts every attempt. Which beat comes first is deliberately
 // irrelevant: Watcher stores beats in a map and therefore promises no

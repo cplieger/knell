@@ -172,7 +172,7 @@ func run(args []string, stderr io.Writer) error {
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
 		Healthz:    healthzHandler(st, loops.Lease(), pulses),
-		Readyz:     readyzHandler(st),
+		Readyz:     readyzHandler(st, loops.Lease()),
 		Errors:     webapi.Errors,
 		Setting:    "OPS_LISTEN_ADDR",
 		Addr:       cfg.OpsListenAddr,
@@ -255,11 +255,15 @@ func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.
 	)
 }
 
-// readyzHandler reports the verdict alone. Every teardown closes beat admission
-// and drains st; on a serve exit httpserver has already drained the ping listener
-// by then, so the 503 follows that drain.
-func readyzHandler(st *health.Status) http.Handler {
-	return health.CheckHandler(health.Check{Signal: st, Reason: notServingReason})
+// readyzHandler reports the verdict and its owner's freshness, never a loop by
+// name. Every teardown closes beat admission and drains st; on a serve exit
+// httpserver has already drained the ping listener by then, so the 503 follows
+// that drain.
+func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
+	return health.CheckHandler(
+		health.Check{Signal: st, Reason: notServingReason},
+		health.Check{Signal: st.Fresh(owner.Duration()), Reason: staleVerdictReason},
+	)
 }
 
 // newServer builds knell's HTTP server in one place a test can build without a
