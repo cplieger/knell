@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,10 +41,7 @@ func covering(tokens BeatTokens, token string) []string {
 func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 	t.Parallel()
 	raw := "\n  backup + offsite :" + tokenA + "\n\n watchdog:" + tokenB + ",with:comma\n"
-	tokens, drops, err := parseBeatTokens(raw, tokenBeats)
-	if err != nil {
-		t.Fatalf("parseBeatTokens: %v", err)
-	}
+	tokens, drops := parseBeatTokens(raw, tokenBeats)
 	if len(drops.lines) > 0 || len(drops.uncovered) > 0 {
 		t.Errorf("drops = %+v, want none", drops)
 	}
@@ -101,10 +97,7 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			tokens, drops, err := parseBeatTokens(tc.raw, tokenBeats)
-			if err != nil {
-				t.Fatalf("parseBeatTokens: %v, want the bad lines dropped and the rest loaded", err)
-			}
+			tokens, drops := parseBeatTokens(tc.raw, tokenBeats)
 			if !slices.Equal(drops.lines, tc.lines) {
 				t.Errorf("dropped lines %v, want %v", drops.lines, tc.lines)
 			}
@@ -117,16 +110,6 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestParseBeatTokensRefusesOnlyAValueWithNoEntry pins the one parse error
-// left: a value of blank lines holds no entry at all.
-func TestParseBeatTokensRefusesOnlyAValueWithNoEntry(t *testing.T) {
-	t.Parallel()
-	_, _, err := parseBeatTokens("\n \n\t\n", tokenBeats)
-	if !errors.Is(err, errBeatTokensSetButEmpty) {
-		t.Errorf("parseBeatTokens(blanks) = %v, want errBeatTokensSetButEmpty", err)
 	}
 }
 
@@ -205,13 +188,7 @@ func FuzzParseBeatTokens(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
-		tokens, drops, err := parseBeatTokens(raw, tokenBeats)
-		if err != nil {
-			if !errors.Is(err, errBeatTokensSetButEmpty) {
-				t.Fatalf("parseBeatTokens = %v, want only errBeatTokensSetButEmpty", err)
-			}
-			return
-		}
+		tokens, drops := parseBeatTokens(raw, tokenBeats)
 		if !slices.IsSorted(drops.lines) || len(slices.Compact(slices.Clone(drops.lines))) != len(drops.lines) {
 			t.Fatalf("dropped lines %v are not ascending and unique", drops.lines)
 		}

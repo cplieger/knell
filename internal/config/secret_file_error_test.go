@@ -54,7 +54,7 @@ func envxSecretFileError(t *testing.T, filePath string, open func(string) (fs.Fi
 		},
 		Open: open,
 	}
-	_, _, _, err := src.SecretWithSource("DISCORD_WEBHOOK_URL")
+	_, _, err := src.SecretWithSource("DISCORD_WEBHOOK_URL")
 	if err == nil {
 		t.Fatal("envx accepted the staged secret file; the fixture no longer reaches the class it names")
 	}
@@ -122,7 +122,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		"a blank file": {
 			err:      envxSecretFileError(t, cleanPath, serve(3, []byte(" \t\n"))),
 			wantText: "points to a blank secret file",
-			wantIs:   []error{envx.ErrBlankSecretFile},
+			wantIs:   []error{envx.ErrBlankSecret},
 		},
 		"unreadable, no such file": {
 			err:       envxSecretFileError(t, cleanPath, openErr(syscall.ENOENT)),
@@ -138,7 +138,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		},
 		"unreadable for another reason": {
 			err:       envxSecretFileError(t, cleanPath, openErr(syscall.ENOTDIR)),
-			wantText:  "could not be read (secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE: secret file could not be read: open: " + syscall.ENOTDIR.Error() + ")",
+			wantText:  "could not be read (secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE: secret file could not be read: open: " + syscall.ENOTDIR.Error(),
 			wantIs:    []error{envx.ErrSecretFileUnreadable},
 			wantErrno: syscall.ENOTDIR,
 		},

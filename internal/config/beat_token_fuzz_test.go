@@ -45,8 +45,8 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 		if strings.Contains(token, "\n") {
 			return // a line break ends the entry
 		}
-		tokens, _, err := parseBeatTokens("api:"+token, []Beat{{ID: "api", Deadline: time.Hour}})
-		if err != nil || tokens.Set.Len() == 0 {
+		tokens, _ := parseBeatTokens("api:"+token, []Beat{{ID: "api", Deadline: time.Hour}})
+		if tokens.Set.Len() == 0 {
 			return
 		}
 		if token == "" {

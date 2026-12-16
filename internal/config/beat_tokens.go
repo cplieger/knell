@@ -37,11 +37,12 @@ type tokenDrops struct {
 	uncovered []string
 }
 
-// errBeatTokensSetButEmpty and errBeatTokensRequired are the two diagnoses an
-// absent BEAT_TOKENS gets, kept apart because the operator's next move differs.
+// errBeatTokensBlank and errBeatTokensRequired are the two diagnoses a
+// BEAT_TOKENS with no token gets, kept apart because the operator's next move
+// differs: a blank value came from somewhere, an unset or empty one did not.
 var (
-	errBeatTokensSetButEmpty = errors.New("BEAT_TOKENS is set but empty. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
-	errBeatTokensRequired    = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
+	errBeatTokensBlank    = errors.New("BEAT_TOKENS holds no visible character. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
+	errBeatTokensRequired = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
 )
 
 // removedBeatTokenVars are v3's shared-token settings, which v4 no longer
@@ -59,25 +60,22 @@ func removedBeatTokenSet() bool {
 
 // loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and
 // parses it against the configured beats.
-func loadBeatTokens(beats []Beat) (BeatTokens, secretRead, error) {
-	raw, read, err := resolveSecret("BEAT_TOKENS", errBeatTokensSetButEmpty, errBeatTokensRequired)
+func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
+	raw, src, err := resolveSecret("BEAT_TOKENS", errBeatTokensBlank, errBeatTokensRequired)
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
-		if read.src == envx.SecretSourceNone && removedBeatTokenSet() {
+		if src == envx.SecretSourceNone && removedBeatTokenSet() {
 			err = fmt.Errorf("%w. BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
-		return BeatTokens{}, read, err
+		return BeatTokens{}, src, err
 	}
-	tokens, drops, err := parseBeatTokens(raw, beats)
-	if err != nil {
-		return BeatTokens{}, read, fileSourcedValueError("BEAT_TOKENS", read.src, err)
-	}
-	warnBeatTokenDrops(tokens, drops, read.src)
+	tokens, drops := parseBeatTokens(raw, beats)
+	warnBeatTokenDrops(tokens, drops, src)
 	if removedBeatTokenSet() {
 		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored. Unset it to keep the old credential out of the process environment",
 			"variables", strings.Join(removedBeatTokenVars, ","))
 	}
-	return tokens, read, nil
+	return tokens, src, nil
 }
 
 // warnBeatTokenDrops logs, once at start, the numbers of the first four lines
@@ -106,25 +104,23 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 // beat not in BEATS, a token under minTokenLength, a line past
 // MaxBeatTokenEntries and every token NewTokenSet drops are left out by line
 // number, never a byte, since a line written token-first puts the secret where
-// the beat ids belong. Only a value with no entry at all is an error.
-func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
+// the beat ids belong.
+func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 	configured := make(map[string]bool, len(beats))
 	for _, b := range beats {
 		configured[b.ID] = true
 	}
 	var (
-		tokens  []string
-		lines   []int
-		out     BeatTokens
-		drops   tokenDrops
-		entries bool
+		tokens []string
+		lines  []int
+		out    BeatTokens
+		drops  tokenDrops
 	)
 	for i, line := range strings.Split(raw, "\n") {
 		n := i + 1
 		if strings.Trim(line, asciiWhitespace) == "" {
 			continue
 		}
-		entries = true
 		ids, token, ok := parseBeatTokenEntry(line, configured)
 		if !ok || len(tokens) == MaxBeatTokenEntries {
 			drops.lines = append(drops.lines, n)
@@ -133,9 +129,6 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
 		tokens = append(tokens, token)
 		lines = append(lines, n)
 		out.Covers = append(out.Covers, ids)
-	}
-	if !entries {
-		return BeatTokens{}, tokenDrops{}, errBeatTokensSetButEmpty
 	}
 	set, refused := httpserver.NewTokenSet(tokens)
 	covered := make(map[string]bool, len(beats))
@@ -153,7 +146,7 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops, error) {
 	slices.Sort(drops.lines)
 	drops.uncovered = uncoveredBeats(beats, covered)
 	out.Set = set
-	return out, drops, nil
+	return out, drops
 }
 
 // parseBeatTokenEntry parses one <beats>:<token> line into its beat ids and its

@@ -92,10 +92,11 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 
 `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
 
-- A `_FILE` variable that is set but empty, names a missing or unreadable file, or names an empty file stops startup. Only an unset `_FILE` falls back to the plain variable.
+- A `_FILE` variable that is set but empty, names a missing or unreadable file, or names a file holding only spaces or invisible characters stops startup. Only an unset `_FILE` falls back to the plain variable.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. One trailing line ending is removed.
-- When the file supplies the value and the plain variable is also set, even to an empty value, the file wins. knell logs a warning that names the plain variable to unset.
+- When both the `_FILE` variable and the plain variable are set to a value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
+- With the `_FILE` variable unset, a plain variable set to an empty value counts as unset, and one holding only spaces or invisible characters stops startup.
 
 ## Node name
 
