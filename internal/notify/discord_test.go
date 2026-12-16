@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
@@ -791,7 +792,7 @@ func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.Run(ctx, 10*time.Millisecond)
+		w.Run(ctx, testPulses(t, 10*time.Millisecond))
 	}()
 	const failed = "missing notification failed"
 	var logged string
@@ -1169,19 +1170,19 @@ func TestRateLimitWaitIsCappedByKnellsOwnCeiling(t *testing.T) {
 	if d.rateLimitMaxWait != rateLimitMaxWait {
 		t.Fatalf("New() rateLimitMaxWait = %s, want %s: httpclient falls back to its own 60s cap for a non-positive ceiling", d.rateLimitMaxWait, rateLimitMaxWait)
 	}
-	if d.sendBudget != sendBudget {
-		t.Fatalf("New() sendBudget = %s, want %s: a non-positive budget is ContextWithDefaultTimeout's pass-through path, so the delivery keeps whatever the caller brought -- for watch's ctx, no deadline at all", d.sendBudget, sendBudget)
+	if d.sendBudget != SendBudget {
+		t.Fatalf("New() sendBudget = %s, want %s: a non-positive budget is ContextWithDefaultTimeout's pass-through path, so the delivery keeps whatever the caller brought -- for watch's ctx, no deadline at all", d.sendBudget, SendBudget)
 	}
-	if rateLimitMaxWait <= 0 || sendBudget > 4*watch.DefaultTick {
-		t.Errorf("rateLimitMaxWait = %s gives sendBudget = %s, want a positive ceiling whose delivery budget stays within four %s sweep ticks: the sweep is the single sender, so the budget is what holds every other beat's notice", rateLimitMaxWait, sendBudget, watch.DefaultTick)
+	if rateLimitMaxWait <= 0 || SendBudget > 4*watch.DefaultTick {
+		t.Errorf("rateLimitMaxWait = %s gives sendBudget = %s, want a positive ceiling whose delivery budget stays within four %s sweep ticks: the sweep is the single sender, so the budget is what holds every other beat's notice", rateLimitMaxWait, SendBudget, watch.DefaultTick)
 	}
 	// The budget has a floor: httpclient parks up to rateLimitMaxWait before a
 	// retry and then spends up to attemptTimeout on it, so a budget below one park
 	// plus one attempt makes maxAttempts behave as 1 behind a header-less 429. A
 	// non-positive budget is worse: ContextWithDefaultTimeout passes it through,
 	// leaving the delivery and the sweep's single sender with no deadline.
-	if sendBudget <= rateLimitMaxWait+attemptTimeout {
-		t.Errorf("sendBudget = %s, want more than one %s rate-limit park plus one %s attempt: a budget the retry schedule cannot fit inside is spent on attempt one, so the other %d never run", sendBudget, rateLimitMaxWait, attemptTimeout, maxAttempts-1)
+	if SendBudget <= rateLimitMaxWait+attemptTimeout {
+		t.Errorf("SendBudget = %s, want more than one %s rate-limit park plus one %s attempt: a budget the retry schedule cannot fit inside is spent on attempt one, so the other %d never run", SendBudget, rateLimitMaxWait, attemptTimeout, maxAttempts-1)
 	}
 	// Shorten only this notifier's ceiling: the branch under test cares that
 	// knell's own ceiling bounds the wait, not how long the production one is.
@@ -2299,4 +2300,19 @@ func refuseSOCKS5Login(c net.Conn) {
 		return
 	}
 	_, _ = c.Write([]byte{1, 1})
+}
+
+// testPulses registers the watch loops on a health.Loops that never runs: their
+// beat ticks still arrive every tick, and nothing reads the verdict.
+func testPulses(t *testing.T, tick time.Duration) watch.Pulses {
+	t.Helper()
+	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := watch.RegisterLoops(loops, tick, tick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

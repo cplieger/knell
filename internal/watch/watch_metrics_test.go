@@ -342,7 +342,7 @@ func TestBeatQueuesTheDroppedRecordLineForTheObservationLoop(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	w.Run(ctx, time.Hour)
+	w.Run(ctx, testPulses(t, time.Hour))
 	if got := rec.CountLevel(slog.LevelWarn, "pending missing queue full"); got != 1 {
 		t.Errorf("queue-full warnings after a shutdown = %d, want 1: a dropped record queued at shutdown is still logged; %v", got, rec.Messages())
 	}

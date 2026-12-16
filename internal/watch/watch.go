@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/knell/internal/obs"
 )
 
@@ -541,30 +542,52 @@ func (w *Watcher) StopAccepting() {
 	w.mu.Unlock()
 }
 
-// Run drives the watch loop until ctx is cancelled: a sweep every tick plus
-// immediate delivery of queued recovered transitions. It is the only
-// goroutine that calls the notifier.
-func (w *Watcher) Run(ctx context.Context, tick time.Duration) {
-	// Observation runs on its own ticker: one overdue send can block the
-	// sender loop for tens of seconds (3x10s attempts + backoff, or 30s
-	// rate-limit waits), and neither the fresh gauge nor a deadline crossing
-	// may wait on the very path whose failure is what parked the sender.
+// Pulses are the watch loops' beats on the app's health.Loops, so /healthz names
+// the loop that stopped.
+type Pulses struct {
+	// Observe is the observation loop's: it ticks every tick and holds a lease of
+	// three ticks.
+	Observe *health.Loop
+	// Send is the sender loop's. Its lease adds two sendBudget spans to three
+	// ticks, the most one wake spends: a queued recovery's delivery, then a sweep
+	// that starts sends for sweepSendBudget and finishes the last one.
+	Send *health.Loop
+}
+
+// RegisterLoops adds the observation and sender loops to loops. sendBudget is the
+// longest one delivery may take.
+func RegisterLoops(loops *health.Loops, tick, sendBudget time.Duration) (Pulses, error) {
+	registered, err := loops.AddAll(
+		health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: tick, Cycles: 3}},
+		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: tick, Cycles: 3, Timeout: sendBudget, Attempts: 2}},
+	)
+	if err != nil {
+		return Pulses{}, err
+	}
+	return Pulses{Observe: registered[0], Send: registered[1]}, nil
+}
+
+// Run drives the watch loop until ctx is cancelled: a sweep on every tick of
+// p.Send plus immediate delivery of queued recovered transitions. It is the only
+// goroutine that calls the notifier. Each loop beats its pulse after every wake.
+func (w *Watcher) Run(ctx context.Context, p Pulses) {
+	// Observation runs in its own loop: one overdue send can block the sender
+	// loop for tens of seconds (3x10s attempts + backoff, or 30s rate-limit
+	// waits), and neither the fresh gauge nor a deadline crossing may wait on
+	// the very path whose failure is what parked the sender.
 	observationDone := make(chan struct{})
 	go func() {
 		defer close(observationDone)
-		observations := time.NewTicker(tick)
-		defer observations.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-observations.C:
+			case <-p.Observe.C():
 				w.observeBeats()
 			}
+			p.Observe.Beat()
 		}
 	}()
-	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -584,9 +607,10 @@ func (w *Watcher) Run(ctx context.Context, tick time.Duration) {
 			return
 		case ev := <-w.recoveries:
 			w.sendRecovered(ctx, ev)
-		case <-ticker.C:
+		case <-p.Send.C():
 			w.handleTick(ctx)
 		}
+		p.Send.Beat()
 	}
 }
 

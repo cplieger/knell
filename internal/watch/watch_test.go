@@ -11,8 +11,24 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/slogx/capture"
 )
+
+// testPulses registers the watch loops on a health.Loops that never runs: their
+// beat ticks still arrive every tick, and nothing reads the verdict.
+func testPulses(t *testing.T, tick time.Duration) Pulses {
+	t.Helper()
+	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := RegisterLoops(loops, tick, tick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 // fakeClock is a mutable test clock, safe for concurrent reads.
 type fakeClock struct {
@@ -289,7 +305,7 @@ func TestAdmissionClosedBeforeRunExitsStillTalliesUndeliveredWork(t *testing.T) 
 	// which closes admission a SECOND time and then tallies.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	w.Run(ctx, time.Minute)
+	w.Run(ctx, testPulses(t, time.Minute))
 
 	if !rec.HasAttr("watch loop stopped", "undelivered_records", "2") {
 		t.Errorf("shutdown summary does not count both queued records after a double close: %v", rec.Records())
@@ -385,7 +401,7 @@ func TestRunJoinsTheObservationGoroutineBeforeTallying(t *testing.T) {
 	runReturned := make(chan struct{})
 	go func() {
 		defer close(runReturned)
-		w.Run(ctx, 5*time.Millisecond)
+		w.Run(ctx, testPulses(t, 5*time.Millisecond))
 	}()
 
 	awaitSignal(t, sending, "the sweep never reached the history send")
@@ -603,7 +619,7 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx, 5*time.Millisecond)
+			w.Run(ctx, testPulses(t, 5*time.Millisecond))
 		}()
 
 		synctest.Wait()
@@ -796,7 +812,7 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx, 5*time.Millisecond)
+			w.Run(ctx, testPulses(t, 5*time.Millisecond))
 		}()
 
 		time.Sleep(5 * time.Millisecond)

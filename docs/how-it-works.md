@@ -56,8 +56,8 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
 | `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
 | `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
-| `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving, `503 {"status":"unhealthy","reasons":[...]}` while knell shuts down. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
-| `GET /readyz` | `9191` | Readiness: `200` with no body while knell accepts pings, `503` before that and from the start of a shutdown. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
+| `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving and both its watch loops turn, `503 {"status":"unhealthy","reasons":[...]}` while a loop has stopped or knell shuts down. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
+| `GET /readyz` | `9191` | Readiness: `200 {"status":"ok"}` while knell accepts pings and both its watch loops turn, `503 {"status":"unhealthy","reasons":[...]}` before that, while a loop has stopped, and from the start of a shutdown. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
 | `GET /metrics` | `9191` | Prometheus metrics |
 
 ### Answers a ping can get
@@ -89,7 +89,7 @@ Headers are limited the other way round, because knell must read them before it 
 
 ### Probe logging
 
-`/healthz`, `/readyz` and `/metrics` are logged as machine probes, at `debug` whatever the status. Set `LOG_LEVEL=debug` to confirm a probe or scrape reaches knell. knell logs `health state changed` once each time its health verdict changes, and a failed scrape shows as `up` 0 in Prometheus. A scrape that never reaches knell produces no request log.
+`/healthz`, `/readyz` and `/metrics` are logged as machine probes, at `debug` whatever the status. Set `LOG_LEVEL=debug` to confirm a probe or scrape reaches knell. knell logs `health state changed` once each time its health verdict changes, `health.loop.stalled` at `warn` with a `loop_id` when a watch loop stops turning, and `health.loop.resumed` when it turns again, and a failed scrape shows as `up` 0 in Prometheus. A scrape that never reaches knell produces no request log.
 
 ## Several instances
 
