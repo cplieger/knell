@@ -95,13 +95,9 @@ func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.
 	client := httpclient.New(attemptTimeout+5*time.Second, httpclient.WithProxy(proxy))
 	// Follow only a same-origin hop, never one net/http would rewrite to another
 	// method: the webhook POST must not be replayed as a bodyless GET, nor sent
-	// with its credential path to another port. Referer is deleted because
-	// net/http writes the previous request's full URL, the credential, there.
-	policy := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithPreserveMethod(true))
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		req.Header.Del("Referer")
-		return policy(req, via)
-	}
+	// with its credential path to another port. The policy also keeps that path
+	// out of each hop's Referer.
+	client.CheckRedirect = httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithPreserveMethod(true))
 	return &Discord{
 		client:           client,
 		url:              webhookURL,
