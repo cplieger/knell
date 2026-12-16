@@ -223,7 +223,7 @@ func TestRunEnforcesTheNodeNameCapNotifyOwns(t *testing.T) {
 	t.Setenv("NODE_NAME", strings.Repeat("n", notify.MaxNodeNameBytes+1))
 	capture.Default(t)
 
-	err = run(nil)
+	err = run(nil, os.Stderr)
 	if err == nil {
 		t.Fatal("run() = nil, want a NODE_NAME over notify's cap to fail the boot; a name past the cap renders notices over Discord's content limit, so the switch arms and every notice is refused")
 	}
@@ -248,7 +248,7 @@ func TestRunRefusesAnInvalidProxyAtStart(t *testing.T) {
 	t.Setenv("https_proxy", "socks4://knell:"+password+"@proxy.internal:1080")
 	capture.Default(t)
 
-	err := run(nil)
+	err := run(nil, os.Stderr)
 	if err == nil || !strings.HasPrefix(err.Error(), "configuration: ") || !strings.Contains(err.Error(), "https_proxy") {
 		t.Fatalf("run() = %v, want the configuration gate to refuse https_proxy by name", err)
 	}
@@ -269,7 +269,7 @@ func TestRunFailsFastWhenTheListenAddressIsAlreadyBound(t *testing.T) {
 	installRunEnv(t, "api:20m", occupied.Addr().String())
 	capture.Default(t)
 
-	err = run(nil)
+	err = run(nil, os.Stderr)
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error; an address already in use must fail the boot instead of leaving the watcher alerting behind a listener nothing can reach")
 	}
@@ -299,7 +299,7 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	installRunEnvOps(t, "api:20m", "127.0.0.1:0", occupied.Addr().String())
 	capture.Default(t)
 
-	err = run(nil)
+	err = run(nil, os.Stderr)
 	if err == nil {
 		t.Fatal("run() = nil, want a bind error for the operations port")
 	}

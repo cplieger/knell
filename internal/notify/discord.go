@@ -39,9 +39,10 @@ const MaxNodeNameBytes = 256
 // semantics: total, including the first).
 const maxAttempts = 3
 
-// sendBudget is the total wall time one delivery may spend, derived from the
+// SendBudget is the timeout of one delivery's retry context, which covers every
+// attempt and rate-limit wait once the notice is rendered. It is derived from the
 // per-attempt knobs so changing either cannot leave it stale.
-const sendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
+const SendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
 
 // rateLimitMaxWait caps one rate-limited attempt's wait, and is the wait used
 // whenever a 429 carries no positive Retry-After header.
@@ -108,7 +109,7 @@ func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.
 		node:             escapeMarkdown(node),
 		attemptTimeout:   attemptTimeout,
 		rateLimitMaxWait: rateLimitMaxWait,
-		sendBudget:       sendBudget,
+		sendBudget:       SendBudget,
 	}
 }
 
