@@ -441,11 +441,8 @@ func TestUnfollowedRedirectIsNotDelivery(t *testing.T) {
 	if got := rec.hits.Load(); got != 1 {
 		t.Errorf("attempts = %d, want 1 (non-transient status, no per-attempt retry)", got)
 	}
-	// The diagnosis must stay factual for THIS case: a bare 300 with no
-	// Location involves no hop and no policy refusal, so the message may not
-	// blame a cross-origin or method-changing redirect (that shape never
-	// reaches this branch — CheckRedirect's error surfaces on the transport
-	// path). TestMethodChangingRedirectIsNotDelivery pins the policy itself.
+	// A bare 300 with no Location gives the client no hop to judge, so the
+	// message may not blame a cross-origin or method-changing redirect.
 	if !strings.Contains(err.Error(), "nothing was delivered") {
 		t.Errorf("err = %v, want it to say nothing was delivered (a bare \"HTTP 300\" reads like a webhook-side rejection)", err)
 	}
@@ -574,8 +571,8 @@ func unwrapAll(err error) []error {
 // TestSafeTransportErrorKeepsTheClassificationsCallersRead pins what survives
 // the reduction: cancellation and deadline for watch and httpclient's
 // terminal-context check, the transient verdict for httpclient's retry, and
-// httpclient's redirect refusal, whose Error renders an origin only. Every
-// error the chain reaches is checked for the credential.
+// httpclient's redirect refusal with an empty Origin. Every error the chain
+// reaches is checked for the credential.
 func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
 	t.Parallel()
 
@@ -1526,10 +1523,7 @@ func TestMethodChangingRedirectIsNotDelivery(t *testing.T) {
 
 	// A same-host 302 is a hop net/http would follow as a bodyless GET.
 	// The client's redirect policy must refuse it, surfacing the 302, which
-	// is not a delivery. This is also the only test pinning that New
-	// installs a redirect policy at all: with none, net/http would follow
-	// the hop, /finish would answer 204, and the send would look delivered
-	// even though the payload never reached the webhook.
+	// is not a delivery: the redirected path must see no request.
 	var postHits, redirectedHits atomic.Int64
 	mux := http.NewServeMux()
 	mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
@@ -1744,12 +1738,9 @@ func TestZoneChangingRedirectIsNotDelivery(t *testing.T) {
 func TestSameOriginRedirectIsFollowedAndDelivers(t *testing.T) {
 	t.Parallel()
 
-	// The other half of the redirect contract: the policy must still FOLLOW
-	// the webhook's own same-origin, method-preserving hop. Nothing else in
-	// this package pins that -- dropping WithSameOrigin turns the policy into
-	// "refuse every redirect" (httpclient returns a refuse-all policy when no host
-	// is allowed), which every other test here passes while a redirecting
-	// webhook silently stops receiving notices.
+	// The other half of the redirect contract: the webhook's own same-origin,
+	// method-preserving hop is followed, delivers the POST payload, and carries
+	// no Referer.
 	var finishHits atomic.Int64
 	var finishBody atomic.Value
 	mux := http.NewServeMux()
@@ -1761,8 +1752,8 @@ func TestSameOriginRedirectIsFollowedAndDelivers(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Errorf("followed hop method = %s, want POST (body must survive the hop)", r.Method)
 		}
-		if ref := r.Header.Get("Referer"); ref != "" {
-			t.Errorf("followed hop Referer = %q, want none: net/http writes the previous request's full URL there, and for a webhook that path IS the credential", ref)
+		if ref, ok := r.Header["Referer"]; ok {
+			t.Errorf("followed hop Referer = %q, want no Referer header: net/http writes the previous request's full URL there, and for a webhook that path IS the credential", ref)
 		}
 		// io.ReadAll, not a single Read: one Read may return a short prefix of
 		// the replayed body and the payload assertion below would flake.
