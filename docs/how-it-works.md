@@ -56,8 +56,8 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
 | `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
 | `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
-| `GET /healthz` | `9191` | Liveness: `200 {"status":"ok"}` while knell is serving and both its watch loops turn, `503 {"status":"unhealthy","reasons":[...]}` while a loop has stopped or knell shuts down. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
-| `GET /readyz` | `9191` | Readiness: `200 {"status":"ok"}` while knell accepts pings and both its watch loops turn, `503 {"status":"unhealthy","reasons":[...]}` before that, while a loop has stopped, and from the start of a shutdown. See [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) |
+| `GET /healthz` | `9191` | Liveness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
+| `GET /readyz` | `9191` | Readiness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
 | `GET /metrics` | `9191` | Prometheus metrics |
 
 ### Answers a ping can get

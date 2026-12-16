@@ -199,8 +199,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 
 	r := startLifecycleRun(t, logs)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
-	if status := getReadyz(t, opsAddr); status != http.StatusOK {
-		t.Errorf("/readyz on a serving switch = %d, want 200: an orchestrator would hold back the pings knell is accepting", status)
+	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusOK || body != `{"status":"ok"}`+"\n" || cache != "no-store" {
+		t.Errorf("/readyz on a serving switch = %d %q Cache-Control %q, want 200 {\"status\":\"ok\"} no-store: an orchestrator would hold back the pings knell is accepting, and a cached answer outlives the state it reports", status, body, cache)
 	}
 
 	// Hold one real request open across the shutdown so the interval between
@@ -222,8 +222,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 	if status, body := getHealthz(t, opsAddr); status != http.StatusServiceUnavailable || !strings.Contains(body, notServingReason) {
 		t.Errorf("/healthz on the ops port during the ping drain = %d %q, want 503 naming %q: the operations listener must stop only after the ping listener has drained", status, body, notServingReason)
 	}
-	if status := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable {
-		t.Errorf("/readyz during the ping drain = %d, want 503: beat admission is closed, so a ping routed here now is refused", status)
+	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable || body != `{"status":"unhealthy","reasons":["`+wantNotServing+`"]}`+"\n" || cache != "no-store" {
+		t.Errorf("/readyz during the ping drain = %d %q Cache-Control %q, want 503 naming only %q, no-store: beat admission is closed, so a ping routed here now is refused", status, body, cache, wantNotServing)
 	}
 
 	if err := conn.Close(); err != nil {
@@ -958,18 +958,56 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
-// healthProbes is the verdict, its owner and both watch loops as run() wires
-// them, with fast ticks, for a synctest bubble: the owner sets the verdict every
-// 100ms, both loops tick every second, and the sender's lease is 4s.
+// The reasons as an operator reads them in a probe body, written out here so a
+// changed constant fails these tests.
+const (
+	wantNotServing   = "knell is starting, shutting down or not running all its loops"
+	wantStaleVerdict = "knell's health verdict has stopped refreshing"
+	wantSenderStop   = "the loop that sends notices has stopped"
+	wantObserverStop = "the loop that judges beats has stopped"
+)
+
+// gatedNotifier holds every delivery until release is closed, signalling
+// entered as each one starts.
+type gatedNotifier struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func newGatedNotifier() *gatedNotifier {
+	return &gatedNotifier{entered: make(chan struct{}, 8), release: make(chan struct{})}
+}
+
+func (n *gatedNotifier) hold() error {
+	n.entered <- struct{}{}
+	<-n.release
+	return nil
+}
+
+func (n *gatedNotifier) BeatMissing(context.Context, string, watch.Transition) error {
+	return n.hold()
+}
+
+func (n *gatedNotifier) BeatRecovered(context.Context, string, watch.Transition) error {
+	return n.hold()
+}
+
+func (n *gatedNotifier) BeatOutageHistory(context.Context, string, []watch.Outage) error {
+	return n.hold()
+}
+
+// healthProbes is run()'s health wiring around a real Watcher, with fast ticks
+// for a synctest bubble: the owner sets the verdict every 100ms, both loops tick
+// every second, the observer's lease is 3s and the sender's 4s.
 type healthProbes struct {
 	st      *health.Status
 	loops   *health.Loops
-	pulses  watch.Pulses
+	watcher *watch.Watcher
 	healthz http.Handler
 	readyz  http.Handler
 }
 
-func newHealthProbes(t *testing.T) *healthProbes {
+func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthProbes {
 	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
 	st := health.NewStatus(health.WithLogger(quiet))
@@ -982,13 +1020,25 @@ func newHealthProbes(t *testing.T) *healthProbes {
 		t.Fatal(err)
 	}
 	return &healthProbes{
-		st: st, loops: loops, pulses: pulses,
+		st: st, loops: loops,
+		watcher: watch.New([]watch.Beat{beat}, n, pulses, time.Now, time.Now()),
 		healthz: healthzHandler(st, loops.Lease(), pulses),
 		readyz:  readyzHandler(st, loops.Lease()),
 	}
 }
 
-// answer is one GET of h: its status and body.
+// run starts the watcher and, under ownerCtx, the verdict's owner, and returns
+// a wait for the watcher's shutdown tally.
+func (p *healthProbes) run(ctx, ownerCtx context.Context) (wait func()) {
+	go func() { _ = p.loops.Run(ownerCtx) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.watcher.Run(ctx)
+	}()
+	return func() { <-done }
+}
+
 func (p *healthProbes) answer(t *testing.T, h http.Handler) (int, string) {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -1018,54 +1068,50 @@ func (p *healthProbes) expect(t *testing.T, state string, healthz, readyz []stri
 	}
 }
 
-// turn beats lp after every tick of its C until ctx ends, as both watch loops do
-// when idle.
-func turn(ctx context.Context, lp *health.Loop) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-lp.C():
-		}
-		lp.Beat()
-	}
-}
-
-// TestHealthzHandlerFollowsTheVerdict pins what /healthz and /readyz answer as
-// the owner and the watch loops run: unhealthy before anything runs, healthy
-// while both loops turn, a stopped sender named on /healthz alone, healthy again
-// once it turns, and only the verdict's reason once shutdown begins.
-func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
+// TestHealthProbesFollowTheWatchLoops pins what /healthz and /readyz answer as a
+// real Watcher runs: unhealthy before anything runs, healthy while it idles past
+// both loop leases, a delivery held past the sender's lease named on /healthz
+// alone, and healthy again only once the owner samples the finished delivery.
+func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		p := newHealthProbes(t)
-		p.expect(t, "before the loops run", []string{notServingReason, observerStoppedReason, senderStoppedReason}, []string{notServingReason})
+		n := newGatedNotifier()
+		p := newHealthProbes(t, n, watch.Beat{ID: "probe-held-delivery", Deadline: 20 * time.Second})
+		p.expect(t, "before the loops run", []string{wantNotServing, wantObserverStop, wantSenderStop}, []string{wantNotServing})
 
 		ctx, cancel := context.WithCancel(t.Context())
+		// A failed check below must still stop the run: the release lets a held
+		// delivery return, and the cancel ends both loops.
+		release := sync.OnceFunc(func() { close(n.release) })
 		defer cancel()
-		go func() { _ = p.loops.Run(ctx) }()
-		go turn(ctx, p.pulses.Observe)
-		sendCtx, stopSender := context.WithCancel(ctx)
-		go turn(sendCtx, p.pulses.Send)
+		defer release()
+		wait := p.run(ctx, ctx)
+		time.Sleep(10 * time.Second)
 		synctest.Wait()
-		p.expect(t, "while both loops turn", nil, nil)
+		p.expect(t, "while the watcher idles past both leases", nil, nil)
 
-		stopSender()
+		select {
+		case <-n.entered:
+		case <-time.After(time.Minute):
+			t.Fatal("the beat's missing notice was never delivered")
+		}
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
-		p.expect(t, "after the sender stopped", []string{notServingReason, senderStoppedReason}, []string{notServingReason})
+		p.expect(t, "with a delivery held past the sender's lease", []string{wantNotServing, wantSenderStop}, []string{wantNotServing})
 
-		go turn(ctx, p.pulses.Send)
-		time.Sleep(1500 * time.Millisecond)
+		release()
 		synctest.Wait()
-		p.expect(t, "once the sender turns again", nil, nil)
+		p.expect(t, "once the delivery returns, before the owner samples it", []string{wantNotServing}, []string{wantNotServing})
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after the owner samples the finished delivery", nil, nil)
 
 		p.st.BeginDrain()
 		time.Sleep(200 * time.Millisecond)
 		synctest.Wait()
-		p.expect(t, "after BeginDrain", []string{notServingReason}, []string{notServingReason})
+		p.expect(t, "after BeginDrain", []string{wantNotServing}, []string{wantNotServing})
 		cancel()
-		synctest.Wait()
+		wait()
 	})
 }
 
@@ -1075,27 +1121,26 @@ func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
 func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		p := newHealthProbes(t)
+		p := newHealthProbes(t, newGatedNotifier(), watch.Beat{ID: "probe-stopped-owner", Deadline: time.Hour})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		ownerCtx, stopOwner := context.WithCancel(ctx)
-		go func() { _ = p.loops.Run(ownerCtx) }()
-		go turn(ctx, p.pulses.Observe)
-		go turn(ctx, p.pulses.Send)
+		wait := p.run(ctx, ownerCtx)
 		synctest.Wait()
 		p.expect(t, "while the owner runs", nil, nil)
 
 		stopOwner()
 		time.Sleep(400 * time.Millisecond)
 		synctest.Wait()
-		p.expect(t, "after the owner stopped", []string{staleVerdictReason}, []string{staleVerdictReason})
+		p.expect(t, "after the owner stopped", []string{wantStaleVerdict}, []string{wantStaleVerdict})
 		cancel()
-		synctest.Wait()
+		wait()
 	})
 }
 
-// getReadyz probes the readiness endpoint of a serving knell.
-func getReadyz(t *testing.T, addr string) int {
+// getReadyz probes the readiness endpoint of a serving knell, returning the
+// status, the body and the Cache-Control header.
+func getReadyz(t *testing.T, addr string) (status int, body, cacheControl string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/readyz", nil)
 	if err != nil {
@@ -1105,10 +1150,14 @@ func getReadyz(t *testing.T, addr string) int {
 	if err != nil {
 		t.Fatalf("probe /readyz: %v", err)
 	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		t.Fatalf("read /readyz body: %v", err)
+	}
 	if err := resp.Body.Close(); err != nil {
 		t.Fatalf("close /readyz body: %v", err)
 	}
-	return resp.StatusCode
+	return resp.StatusCode, string(raw), resp.Header.Get("Cache-Control")
 }
 
 // getHealthz probes the liveness endpoint of a serving knell, returning the

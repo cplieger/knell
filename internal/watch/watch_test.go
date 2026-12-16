@@ -188,10 +188,13 @@ func historyPayloads(n *fakeNotifier) [][]Outage {
 	return out
 }
 
-func newTestWatcher(beats ...Beat) (*Watcher, *fakeClock, *fakeNotifier) {
+// newTestWatcher builds a Watcher on a fake clock whose loops tick hourly, so no
+// tick reaches a test that drives the sweep itself.
+func newTestWatcher(t *testing.T, beats ...Beat) (*Watcher, *fakeClock, *fakeNotifier) {
+	t.Helper()
 	clock := newFakeClock()
 	notifier := &fakeNotifier{}
-	return New(beats, notifier, clock.Now, clock.Now()), clock, notifier
+	return New(beats, notifier, testPulses(t, time.Hour), clock.Now, clock.Now()), clock, notifier
 }
 
 // recordedBeat pings id and reports only whether it was RECORDED, for the
@@ -227,7 +230,7 @@ func TestBeatAfterAdmissionClosedRecordsNothing(t *testing.T) {
 	// Unique beat id: the metric registry is package-global, so a label value
 	// no other test uses keeps this test's series isolated under t.Parallel.
 	const id = "admission-closed-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 	// Drive the beat into a DELIVERED missing state first: a ping there is the
 	// damaging one, because it would also queue a recovered notification onto
@@ -281,7 +284,7 @@ func TestAdmissionClosedBeforeRunExitsStillTalliesUndeliveredWork(t *testing.T) 
 	// Serial (no t.Parallel): capture.Default swaps the process-global slog
 	// default.
 	const id = "double-close-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 	// A queue with something to lose: one ENDED record (a permanent loss) and
 	// one ongoing outage behind it, so a dropped or truncated tally is visible
@@ -305,7 +308,7 @@ func TestAdmissionClosedBeforeRunExitsStillTalliesUndeliveredWork(t *testing.T) 
 	// which closes admission a SECOND time and then tallies.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	w.Run(ctx, testPulses(t, time.Minute))
+	w.Run(ctx)
 
 	if !rec.HasAttr("watch loop stopped", "undelivered_records", "2") {
 		t.Errorf("shutdown summary does not count both queued records after a double close: %v", rec.Records())
@@ -350,7 +353,9 @@ func TestRunJoinsTheObservationGoroutineBeforeTallying(t *testing.T) {
 	// Serial (no t.Parallel): the parking handler is installed as the process
 	// slog default.
 	const id = "observation-join-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	clock := newFakeClock()
+	n := &fakeNotifier{}
+	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
 
 	// Fill the queue to its bound through the production paths: an observation
 	// detects each crossing, the ping that follows seals that record, and
@@ -401,7 +406,7 @@ func TestRunJoinsTheObservationGoroutineBeforeTallying(t *testing.T) {
 	runReturned := make(chan struct{})
 	go func() {
 		defer close(runReturned)
-		w.Run(ctx, testPulses(t, 5*time.Millisecond))
+		w.Run(ctx)
 	}()
 
 	awaitSignal(t, sending, "the sweep never reached the history send")
@@ -442,7 +447,7 @@ func awaitSignal[T any](t *testing.T, ch <-chan T, what string) {
 func TestMissingFiresOncePerOutage(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 
 	clock.Advance(11 * time.Minute)
@@ -475,7 +480,7 @@ func TestFirstDeadlineCountsFromProcessStartNotConstruction(t *testing.T) {
 	clock := newFakeClock()
 	n := &fakeNotifier{}
 	start := clock.Now().Add(-9 * time.Minute)
-	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, n, clock.Now, start)
+	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, n, testPulses(t, time.Hour), clock.Now, start)
 
 	clock.Advance(2 * time.Minute)
 	w.sweep(t.Context())
@@ -492,7 +497,7 @@ func TestFirstDeadlineCountsFromProcessStartNotConstruction(t *testing.T) {
 func TestRecoveryAfterMissing(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 
 	clock.Advance(30 * time.Minute)
@@ -523,7 +528,7 @@ func TestRecoveryAfterMissing(t *testing.T) {
 func TestFailedMissingRetriesNextSweep(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 	clock.Advance(11 * time.Minute)
 
@@ -551,7 +556,7 @@ func TestFailedMissingRetriesNextSweep(t *testing.T) {
 func TestPingRacingDeliveredMissingEmitsRecoveryAndRearms(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 
 	// The ping lands while the missing notification is in flight: Beat sees
@@ -591,7 +596,7 @@ func TestPingRacingDeliveredMissingEmitsRecoveryAndRearms(t *testing.T) {
 func TestBeatsAreIndependent(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(
+	w, clock, n := newTestWatcher(t,
 		Beat{ID: "fast", Deadline: time.Minute},
 		Beat{ID: "slow", Deadline: time.Hour},
 	)
@@ -611,7 +616,9 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: time.Minute})
+		clock := newFakeClock()
+		n := &fakeNotifier{}
+		w := New([]Beat{{ID: "api", Deadline: time.Minute}}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
 		w.Beat("api")
 		clock.Advance(2 * time.Minute)
 
@@ -619,7 +626,7 @@ func TestRunLoopDeliversSweepAndRecovery(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx, testPulses(t, 5*time.Millisecond))
+			w.Run(ctx)
 		}()
 
 		synctest.Wait()
@@ -658,21 +665,16 @@ func (slowNotifier) BeatRecovered(context.Context, string, Transition) error { r
 
 func (slowNotifier) BeatOutageHistory(context.Context, string, []Outage) error { return nil }
 
-// TestSenderPulseHoldsThroughASweepLongerThanItsLease pins the beat around every
-// delivery: one sweep makes two 3s deliveries, both started inside the 5s sweep
-// budget, 6s in all from the first tick, while the sender's lease is 6s (three 1s
-// ticks plus one 3s send budget). Beating only after each wake would read the
-// sender stalled in the middle of the second delivery.
+// TestSenderPulseHoldsThroughASweepLongerThanItsLease pins that Run's deliveries
+// go through the beating notifier: one sweep makes two 3s deliveries, both
+// started inside the 5s sweep budget, from the first tick at 1s to 7s, while the
+// sender's lease is 6s (three 1s ticks plus one 3s send budget). Beating only
+// after each wake would read the sender stalled in the middle of the second
+// delivery.
 func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}}
-		w := New(beats, slowNotifier{d: 3 * time.Second}, time.Now, time.Now())
-		for _, b := range beats {
-			w.Beat(b.ID)
-		}
-		time.Sleep(2 * time.Minute)
 		loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
@@ -681,13 +683,19 @@ func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}}
+		w := New(beats, slowNotifier{d: 3 * time.Second}, p, time.Now, time.Now())
+		for _, b := range beats {
+			w.Beat(b.ID)
+		}
+		time.Sleep(2 * time.Minute)
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { _ = loops.Run(ctx) }()
 		go func() {
 			defer close(done)
-			w.Run(ctx, p)
+			w.Run(ctx)
 		}()
 		// The sweep starts at the first tick, 1s: the deliveries run 1s-4s and
 		// 4s-7s, so 6.5s is inside the second one and past the lease counted from
@@ -701,6 +709,80 @@ func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 		<-done
 		synctest.Wait()
 	})
+}
+
+// leaseProbe is a Notifier whose every delivery reads its lease 2ms in and then
+// takes 3s of the bubble's time.
+type leaseProbe struct {
+	lease       *health.Loop
+	freshInside bool
+}
+
+func (p *leaseProbe) deliver() error {
+	time.Sleep(2 * time.Millisecond)
+	p.freshInside = p.lease.Healthy()
+	time.Sleep(3 * time.Second)
+	return nil
+}
+
+func (p *leaseProbe) BeatMissing(context.Context, string, Transition) error { return p.deliver() }
+
+func (p *leaseProbe) BeatRecovered(context.Context, string, Transition) error { return p.deliver() }
+
+func (p *leaseProbe) BeatOutageHistory(context.Context, string, []Outage) error {
+	return p.deliver()
+}
+
+// TestPulsedNotifierBeatsBeforeAndAfterEveryDelivery pins each of the two beats
+// on every Notifier method, with a sender lease of 4s (three 1s ticks plus one 1s
+// budget). A delivery that starts 1ms before the lease runs out is still fresh
+// 2ms in only through the beat before it, and the lease still holds 4s less 1ms
+// after a 3s delivery only through the beat after it.
+func TestPulsedNotifierBeatsBeforeAndAfterEveryDelivery(t *testing.T) {
+	t.Parallel()
+	const senderLease = 4 * time.Second
+	for name, deliver := range map[string]func(context.Context, Notifier) error{
+		"missing":   func(ctx context.Context, n Notifier) error { return n.BeatMissing(ctx, "lease-probe", Transition{}) },
+		"recovered": func(ctx context.Context, n Notifier) error { return n.BeatRecovered(ctx, "lease-probe", Transition{}) },
+		"history":   func(ctx context.Context, n Notifier) error { return n.BeatOutageHistory(ctx, "lease-probe", nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				p := testPulses(t, time.Second)
+				probe := &leaseProbe{lease: p.Send}
+				n := pulsedNotifier{next: probe, pulse: p.Send}
+				p.Send.Beat()
+				time.Sleep(senderLease - time.Millisecond)
+				if err := deliver(t.Context(), n); err != nil {
+					t.Fatalf("delivery = %v, want nil", err)
+				}
+				if !probe.freshInside {
+					t.Error("sender lease stale 2ms into a delivery that started 1ms before it ran out: no beat before the delivery")
+				}
+				time.Sleep(senderLease - time.Millisecond)
+				if !p.Send.Healthy() {
+					t.Error("sender lease stale within its length after a delivery returned: no beat after the delivery")
+				}
+			})
+		})
+	}
+}
+
+// TestRunRefusesASecondCall pins Run as single-use: a second Run would be a
+// second sender.
+func TestRunRefusesASecondCall(t *testing.T) {
+	t.Parallel()
+	w, _, _ := newTestWatcher(t, Beat{ID: "run-twice-probe", Deadline: 10 * time.Minute})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w.Run(ctx)
+	defer func() {
+		if recover() == nil {
+			t.Error("a second Run returned, want a panic")
+		}
+	}()
+	w.Run(ctx)
 }
 
 // failFirstNotifier fails the FIRST attempted missing send whichever beat it
@@ -742,7 +824,7 @@ func TestOneBeatsFailedSendDoesNotStarveTheOthers(t *testing.T) {
 		{ID: "starve-probe-a", Deadline: 10 * time.Minute},
 		{ID: "starve-probe-b", Deadline: 10 * time.Minute},
 		{ID: "starve-probe-c", Deadline: 10 * time.Minute},
-	}, n, clock.Now, clock.Now())
+	}, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -790,7 +872,7 @@ func TestOneBeatsFailedHistorySendDoesNotStarveTheOthers(t *testing.T) {
 	beats := budgetProbeBeats("history-starve-probe", 3, deadline)
 	clock := newFakeClock()
 	n := &failFirstHistoryNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	// Give every beat one outage that is already over when the sweep runs: a
 	// ping, a full deadline of silence, then a late ping. Every beat's queue
@@ -859,7 +941,7 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 		w := New([]Beat{
 			{ID: "blocked-sender-a", Deadline: 10 * time.Minute},
 			{ID: "blocked-sender-b", Deadline: 30 * time.Minute},
-		}, n, clock.Now, clock.Now())
+		}, n, testPulses(t, 5*time.Millisecond), clock.Now, clock.Now())
 
 		// Beat a goes overdue before the loop starts; its missing send
 		// will block the sender loop indefinitely.
@@ -869,7 +951,7 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx, testPulses(t, 5*time.Millisecond))
+			w.Run(ctx)
 		}()
 
 		time.Sleep(5 * time.Millisecond)
@@ -902,7 +984,7 @@ func TestFreshnessGaugeUpdatesWhileSenderBlocked(t *testing.T) {
 func TestLatePingBeforeSweepPreservesOutage(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 	start := clock.Now()
 	clock.Advance(11 * time.Minute)
@@ -940,7 +1022,7 @@ func TestLatePingBeforeSweepPreservesOutage(t *testing.T) {
 func TestLatePingDuringPendingRecoveryPreservesSecondOutage(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 
 	// First outage: missing delivered, then a ping queues the recovery,
@@ -989,7 +1071,7 @@ func TestLatePingDuringPendingRecoveryPreservesSecondOutage(t *testing.T) {
 func TestThreeOutagesQueueWhileNoticesAreUndelivered(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "api", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "api", Deadline: 10 * time.Minute})
 	w.Beat("api")
 	n.setFail(errors.New("discord down"))
 
@@ -1046,7 +1128,7 @@ func TestFailedHistoryDeliveryKeepsRecordsAndRetries(t *testing.T) {
 	t.Parallel()
 
 	const id = "history-retry-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	n.setFail(errors.New("discord down"))
 
@@ -1136,7 +1218,7 @@ func TestFailedHistorySendBlamesDeliveryForEveryRecordItCovered(t *testing.T) {
 		deadline = 10 * time.Minute
 		outages  = 3
 	)
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: deadline})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: deadline})
 	if !recordedBeat(w, id) {
 		t.Fatalf("Beat(%s) = false", id)
 	}
@@ -1181,7 +1263,7 @@ func TestCanceledHistorySendDoesNotBlameDelivery(t *testing.T) {
 	// keep the reason it was recorded with; rewriting it would turn a shutdown
 	// into a webhook incident that never happened.
 	const id = "history-cancel-reason-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	queueOutageNoSweepEverSaw(t, w, clock, id)
 
@@ -1204,7 +1286,7 @@ func TestPendingMissingQueueOverflowIsAccountedNotSilent(t *testing.T) {
 	// Serial (no t.Parallel): it asserts deltas on the package-global
 	// notification counters, which the parallel tests also move.
 	const id = "missing-overflow-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 
 	// Fill the queue to its bound: every late ping past the deadline
@@ -1276,7 +1358,7 @@ func TestPendingMissingQueueOverflowIsAccountedNotSilent(t *testing.T) {
 func TestRecoveryPointIsTheFirstPingAfterTheOutage(t *testing.T) {
 	t.Parallel()
 
-	w, clock, n := newTestWatcher(Beat{ID: "downfor-first-ping", Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: "downfor-first-ping", Deadline: 10 * time.Minute})
 	w.Beat("downfor-first-ping")
 	start := clock.Now()
 
@@ -1322,7 +1404,7 @@ func TestOutageDetectedWhileTheQueueWasFullDoesNotBlameTheWebhook(t *testing.T) 
 	// has no support, since no send ever existed and the queue fills from knell's
 	// own back-pressure too. So the record stays unblamed.
 	const id = "overflow-reason-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 
 	// Fill the queue with outages no sweep ever sees.
@@ -1361,7 +1443,7 @@ func TestQueuedOngoingOutageReportsLiveSilenceWhenPromoted(t *testing.T) {
 	t.Parallel()
 
 	const id = "queued-ongoing-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	n.setFail(errors.New("discord down"))
 
@@ -1429,7 +1511,7 @@ func TestEveryBeatCanQueueItsRecoveryWithoutADrop(t *testing.T) {
 	beats := budgetProbeBeats("recovery-queue-size-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 	// Checked BEFORE any ping, because Beat PANICS on a full queue: a mis-sized
 	// channel would otherwise take the every-beat ping loop below down with a stack
 	// trace out of the beat handler instead of naming the sizing this test pins.
@@ -1506,7 +1588,7 @@ func TestSweepStopsAtItsSendBudgetAndDefersTheRest(t *testing.T) {
 	beats := budgetProbeBeats("budget-cut-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	wantSent := sendsBeforeBudgetCut(perSend)
 	if wantSent >= total {
@@ -1602,7 +1684,7 @@ func TestBudgetDeferredBeatsAreDeliveredOnALaterSweep(t *testing.T) {
 	beats := budgetProbeBeats("budget-defer-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	slowSends(n, clock, perSend)
@@ -1668,7 +1750,7 @@ func TestBudgetCutRotatesAttemptsAcrossContinuouslyDueBeats(t *testing.T) {
 	beats := budgetProbeBeats("budget-rotation-probe", total, 10*time.Minute)
 	clock := newFakeClock()
 	n := &slowFailNotifier{clock: clock, perSend: sweepSendBudget + time.Second}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 	clock.Advance(11 * time.Minute)
 
 	for sweep := 1; sweep <= 2*total; sweep++ {
@@ -1736,7 +1818,7 @@ func TestSweepStartsTheSendWhoseCheckLandsExactlyOnTheBudget(t *testing.T) {
 	beats := budgetProbeBeats("budget-boundary-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	// Every send burns the WHOLE budget, so the check after the first one sees
@@ -1766,7 +1848,7 @@ func newStormWatcher(t *testing.T, prefix, recoverID string, storm int, stormWin
 		[]Beat{{ID: recoverID, Deadline: time.Minute}},
 		budgetProbeBeats(prefix, storm, stormWindow)...,
 	)
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 	clock.Advance(2 * time.Minute)
 	w.sweep(t.Context())
 	if got := n.snapshot(); len(got) != 1 || got[0].kind != "missing" || got[0].id != recoverID {
@@ -1837,7 +1919,7 @@ func TestHandleTickSkipsTheSweepOnAnAlreadyCancelledContext(t *testing.T) {
 	// deadline again. Every other handleTick and Run test passes a live
 	// context, and the skipped branch has no statement of its own.
 	const id = "tick-cancelled-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	clock.Advance(11 * time.Minute)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1944,7 +2026,7 @@ func TestObservationDetectsACrossingWhileTheSenderIsParked(t *testing.T) {
 		sender   = "parked-sender-probe"
 		observed = "parked-observed-probe"
 	)
-	w, clock, n := newTestWatcher(
+	w, clock, n := newTestWatcher(t,
 		Beat{ID: sender, Deadline: 10 * time.Minute},
 		Beat{ID: observed, Deadline: 30 * time.Minute},
 	)

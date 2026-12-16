@@ -787,12 +787,12 @@ func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
 
 	// Started an hour ago with a one-minute deadline, so the first sweep finds
 	// the beat missing.
-	w := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, time.Now, time.Now().Add(-time.Hour))
+	w := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, testPulses(t, 10*time.Millisecond), time.Now, time.Now().Add(-time.Hour))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.Run(ctx, testPulses(t, 10*time.Millisecond))
+		w.Run(ctx)
 	}()
 	const failed = "missing notification failed"
 	var logged string

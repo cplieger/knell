@@ -128,7 +128,6 @@ func run(args []string, stderr io.Writer) error {
 	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
 	defer notifier.Close()
 
-	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, time.Now, processStart)
 	st := health.NewStatus()
 	loops, err := health.NewLoops(st, health.LoopsOptions{})
 	if err != nil {
@@ -138,6 +137,7 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
+	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, pulses, time.Now, processStart)
 
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
@@ -191,7 +191,7 @@ func run(args []string, stderr io.Writer) error {
 	watcherDone := make(chan struct{})
 	go func() {
 		defer close(watcherDone)
-		watcher.Run(ctx, pulses)
+		watcher.Run(ctx)
 	}()
 
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
@@ -245,7 +245,7 @@ func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-c
 }
 
 // healthzHandler reports the verdict, its owner's freshness (owner is the Loops
-// lease) and each watch loop, so a 503 names the loop that stopped.
+// lease) and each watch loop by name.
 func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.Handler {
 	return health.CheckHandler(
 		health.Check{Signal: st, Reason: notServingReason},
@@ -256,9 +256,7 @@ func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.
 }
 
 // readyzHandler reports the verdict and its owner's freshness, never a loop by
-// name. Every teardown closes beat admission and drains st; on a serve exit
-// httpserver has already drained the ping listener by then, so the 503 follows
-// that drain.
+// name.
 func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
 	return health.CheckHandler(
 		health.Check{Signal: st, Reason: notServingReason},

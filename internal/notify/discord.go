@@ -39,9 +39,9 @@ const MaxNodeNameBytes = 256
 // semantics: total, including the first).
 const maxAttempts = 3
 
-// SendBudget is the total wall time one delivery may spend, derived from the
-// per-attempt knobs so changing either cannot leave it stale. The watch loops'
-// sender lease is built from it.
+// SendBudget is the timeout of one delivery's retry context, which covers every
+// attempt and rate-limit wait once the notice is rendered. It is derived from the
+// per-attempt knobs so changing either cannot leave it stale.
 const SendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
 
 // rateLimitMaxWait caps one rate-limited attempt's wait, and is the wait used

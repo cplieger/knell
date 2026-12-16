@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/obs"
@@ -1132,7 +1133,15 @@ func newShutdownHarness(t *testing.T, id string) (http.Handler, func(), *fakeClo
 	capture.Default(t)
 	start := time.Unix(1_700_000_000, 0).UTC()
 	clock := &fakeClock{now: start}
-	watcher := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, clock.Now, start)
+	loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulses, err := watch.RegisterLoops(loops, time.Hour, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watcher := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, pulses, clock.Now, start)
 	h := surface(mustNew(watcher, depsFor(testBeatToken, id)), testOps(staticHealthz(http.StatusOK), nil))
 	return h, watcher.StopAccepting, clock, start
 }
