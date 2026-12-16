@@ -113,7 +113,7 @@ The image runs as the non-root user 65534 on `scratch`, and the webhook URL neve
 
 ## Troubleshooting
 
-Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is running but not answering, as happens while it shuts down. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody, and [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) shows how to hear that knell stopped.
+Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and the `reasons` in the answer say which. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
 
 - A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
 - A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.

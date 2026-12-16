@@ -24,6 +24,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
+	"github.com/cplieger/knell/internal/watch"
 )
 
 // stillRunningWarn is the message awaitWatchLoop logs when the watch loop
@@ -94,16 +95,17 @@ type lifecycleRun struct {
 	stopped bool
 }
 
-// startLifecycleRun boots run() in the background and registers the guard
+// startLifecycleRun boots run() in the background, logging to stderr, and
+// registers the guard
 // every full-lifecycle test needs: a t.Fatalf between the boot and the test's
 // own SIGTERM leaves run() serving, and a surviving run reacts to the NEXT
 // test's self-signal too, so one real failure makes a later test's oracle
 // attributable to the wrong process. Both registrations receive a process-wide SIGTERM, so a surviving
 // run steals nothing; the damage is the interference.
-func startLifecycleRun(t *testing.T) *lifecycleRun {
+func startLifecycleRun(t *testing.T, stderr io.Writer) *lifecycleRun {
 	t.Helper()
 	r := &lifecycleRun{done: make(chan error, 1)}
-	go func() { r.done <- run(nil) }()
+	go func() { r.done <- run(nil, stderr) }()
 	t.Cleanup(func() {
 		if r.stopped {
 			return
@@ -190,15 +192,15 @@ func startHeldBeatRequest(t *testing.T, addr, beat string) net.Conn {
 // container healthy for the whole stop window), and a SIGTERM returns run()
 // with a nil error so the container exits 0 instead of looking crashed.
 func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv, a process-global slog default and
-	// os.Stderr, and a process-wide signal.
+	// Serial (no t.Parallel): t.Setenv, a process-global slog default
+	// and a process-wide signal.
 	addr, opsAddr := prepareLifecycleRun(t, "api")
-	logs := captureRunLog(t)
+	logs := &runLog{}
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, logs)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
-	if status := getReadyz(t, opsAddr); status != http.StatusOK {
-		t.Errorf("/readyz on a serving switch = %d, want 200: an orchestrator would hold back the pings knell is accepting", status)
+	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusOK || body != `{"status":"ok"}`+"\n" || cache != "no-store" {
+		t.Errorf("/readyz on a serving switch = %d %q Cache-Control %q, want 200 {\"status\":\"ok\"} no-store: an orchestrator would hold back the pings knell is accepting, and a cached answer outlives the state it reports", status, body, cache)
 	}
 
 	// Hold one real request open across the shutdown so the interval between
@@ -220,8 +222,8 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 	if status, body := getHealthz(t, opsAddr); status != http.StatusServiceUnavailable || !strings.Contains(body, notServingReason) {
 		t.Errorf("/healthz on the ops port during the ping drain = %d %q, want 503 naming %q: the operations listener must stop only after the ping listener has drained", status, body, notServingReason)
 	}
-	if status := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable {
-		t.Errorf("/readyz during the ping drain = %d, want 503: beat admission is closed, so a ping routed here now is refused", status)
+	if status, body, cache := getReadyz(t, opsAddr); status != http.StatusServiceUnavailable || body != `{"status":"unhealthy","reasons":["`+wantNotServing+`"]}`+"\n" || cache != "no-store" {
+		t.Errorf("/readyz during the ping drain = %d %q Cache-Control %q, want 503 naming only %q, no-store: beat admission is closed, so a ping routed here now is refused", status, body, cache, wantNotServing)
 	}
 
 	if err := conn.Close(); err != nil {
@@ -253,7 +255,7 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	}
 	t.Cleanup(func() { loadConfig = realLoad })
 	bootFloor := time.Now().Add(-2 * time.Second)
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, os.Stderr)
 	// Registered after startLifecycleRun so it runs first: a held load would
 	// keep run() from ever reaching the signal that cleanup sends.
 	t.Cleanup(release)
@@ -368,7 +370,7 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 	// with the value under test.
 	t.Setenv("BEAT_TOKENS", beat+":"+token)
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, os.Stderr)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
 	url := "http://" + addr + "/api/beats/" + beat + "/ping"
@@ -415,7 +417,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	// the variable under test.
 	t.Setenv("ALLOWED_HOSTS", "knell.internal")
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, os.Stderr)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
 	blockedStatus, blockedBody := getHealthzAsHost(t, opsAddr, "attacker.example")
@@ -477,11 +479,9 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 			// a process-wide signal.
 			addr, opsAddr := prepareLifecycleRun(t, "host-gate")
 			t.Setenv("ALLOWED_HOSTS", tt.raw)
-			// Installed before the boot: slogx.Setup resolves its output
-			// writer when run() calls it.
-			logs := captureRunLog(t)
+			logs := &runLog{}
 
-			r := startLifecycleRun(t)
+			r := startLifecycleRun(t, logs)
 			// The probe is a loopback peer sending a loopback Host, which the
 			// gate admits unlisted.
 			waitForHealthyWithin(t, opsAddr, 10*time.Second)
@@ -528,11 +528,11 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 // field main wires. Dropped, TRUSTED_PROXIES is still parsed and reported at
 // startup while every access line names the proxy instead of an address an
 // operator can block. client_ip is visible only in the access line, and run()
-// replaces the capture prepareLifecycleRun installs, so captureRunLog redirects
-// the writer slogx.Setup resolves.
+// replaces the capture prepareLifecycleRun installs, so the test reads the
+// writer it hands run().
 func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv, a process-global slog default and
-	// os.Stderr, and a process-wide signal.
+	// Serial (no t.Parallel): t.Setenv, a process-global slog default
+	// and a process-wide signal.
 	//
 	// A beat id no other test in this package pings, since the metrics registry
 	// is a package-level singleton shared by the whole test binary.
@@ -542,11 +542,9 @@ func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
 	// the trusted set has to contain the PEER for a forwarded header to be
 	// consulted at all. Every other lifecycle boot leaves the variable unset.
 	t.Setenv("TRUSTED_PROXIES", "127.0.0.1")
-	// Installed before the boot: slogx.Setup resolves its output writer when
-	// run() calls it, so a later swap would not be seen.
-	logs := captureRunLog(t)
+	logs := &runLog{}
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, logs)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/api/beats/"+beat+"/ping", nil)
@@ -589,8 +587,9 @@ func TestRunResolvesClientIPThroughConfiguredTrustedProxies(t *testing.T) {
 // loopback socket peer so the two possible client_ip values cannot be confused.
 const forwardedSender = "203.0.113.7"
 
-// runLog collects what run() logs. Writes come from run()'s own goroutines
-// while the test body reads, so the buffer is mutex-guarded.
+// runLog collects what run() logs: a test hands it to startLifecycleRun as
+// run()'s stderr. Writes come from run()'s own goroutines while the test body
+// reads, so the buffer is mutex-guarded.
 type runLog struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -606,40 +605,6 @@ func (l *runLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.buf.String()
-}
-
-// captureRunLog redirects os.Stderr to a pipe for the test and returns what is
-// written to it: run() calls slogx.Setup, whose handler replaces
-// prepareLifecycleRun's capture and resolves os.Stderr when it is built. The pipe
-// is drained continuously, since a full 64 KiB buffer would block run() in a log
-// write and hang the shutdown the test waits for.
-func captureRunLog(t *testing.T) *runLog {
-	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("opening a pipe for run's log output: %v", err)
-	}
-	original := os.Stderr
-	os.Stderr = w
-	out := &runLog{}
-	drained := make(chan struct{})
-	go func() {
-		defer close(drained)
-		_, _ = io.Copy(out, r)
-	}()
-	t.Cleanup(func() {
-		os.Stderr = original
-		// Close the write end first: io.Copy returns on EOF, which cannot
-		// arrive while this process still holds the writer open.
-		if err := w.Close(); err != nil {
-			t.Errorf("closing the log pipe writer: %v", err)
-		}
-		<-drained
-		if err := r.Close(); err != nil {
-			t.Errorf("closing the log pipe reader: %v", err)
-		}
-	})
-	return out
 }
 
 // beatResponse is one ping answer: the status and the body a failure message
@@ -974,7 +939,7 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	// registry is a package-level singleton shared by the whole test binary.
 	addr, opsAddr := prepareLifecycleRun(t, "healthz-probe")
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, os.Stderr)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
 
 	if status, _ := getHealthz(t, addr); status != http.StatusNotFound {
@@ -993,62 +958,189 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
-// TestHealthzHandlerFollowsTheVerdict pins what /healthz answers for each
-// state of the verdict run() keeps: unhealthy before the listener is up,
-// healthy once it serves, and unhealthy for good once shutdown begins.
-func TestHealthzHandlerFollowsTheVerdict(t *testing.T) {
-	t.Parallel()
-	const unhealthy = `{"status":"unhealthy","reasons":["` + notServingReason + `"]}` + "\n"
-	st := health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler)))
-	h := healthzHandler(st)
-	answer := func() (int, string) {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
-		return w.Code, w.Body.String()
+// The reasons as an operator reads them in a probe body, written out here so a
+// changed constant fails these tests.
+const (
+	wantNotServing   = "knell is starting, shutting down or not running all its loops"
+	wantStaleVerdict = "knell's health verdict has stopped refreshing"
+	wantSenderStop   = "the loop that sends notices has stopped"
+	wantObserverStop = "the loop that judges beats has stopped"
+)
+
+// gatedNotifier holds every delivery until release is closed, signalling
+// entered as each one starts.
+type gatedNotifier struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func newGatedNotifier() *gatedNotifier {
+	return &gatedNotifier{entered: make(chan struct{}, 8), release: make(chan struct{})}
+}
+
+func (n *gatedNotifier) hold() error {
+	n.entered <- struct{}{}
+	<-n.release
+	return nil
+}
+
+func (n *gatedNotifier) BeatMissing(context.Context, string, watch.Transition) error {
+	return n.hold()
+}
+
+func (n *gatedNotifier) BeatRecovered(context.Context, string, watch.Transition) error {
+	return n.hold()
+}
+
+func (n *gatedNotifier) BeatOutageHistory(context.Context, string, []watch.Outage) error {
+	return n.hold()
+}
+
+// healthProbes is run()'s health wiring around a real Watcher, with fast ticks
+// for a synctest bubble: the owner sets the verdict every 100ms, both loops tick
+// every second, the observer's lease is 3s and the sender's 4s.
+type healthProbes struct {
+	st      *health.Status
+	loops   *health.Loops
+	watcher *watch.Watcher
+	healthz http.Handler
+	readyz  http.Handler
+}
+
+func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthProbes {
+	t.Helper()
+	quiet := slog.New(slog.DiscardHandler)
+	st := health.NewStatus(health.WithLogger(quiet))
+	loops, err := health.NewLoops(st, health.LoopsOptions{Logger: quiet, Tick: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code, body := answer(); code != http.StatusServiceUnavailable || body != unhealthy {
-		t.Errorf("before Set(true) = %d %q, want 503 %q", code, body, unhealthy)
+	pulses, err := watch.RegisterLoops(loops, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	st.Set(true)
-	if code, body := answer(); code != http.StatusOK || body != `{"status":"ok"}`+"\n" {
-		t.Errorf("serving = %d %q, want 200 {\"status\":\"ok\"}", code, body)
-	}
-	st.BeginDrain()
-	st.Set(true)
-	if code, body := answer(); code != http.StatusServiceUnavailable || body != unhealthy {
-		t.Errorf("after BeginDrain = %d %q, want 503 %q", code, body, unhealthy)
+	return &healthProbes{
+		st: st, loops: loops,
+		watcher: watch.New([]watch.Beat{beat}, n, pulses, time.Now, time.Now()),
+		healthz: healthzHandler(st, loops.Lease(), pulses),
+		readyz:  readyzHandler(st, loops.Lease()),
 	}
 }
 
-// TestReadyzHandlerFollowsTheVerdict pins what /readyz answers for each state
-// of the verdict run() keeps: not ready before the listeners bind, ready while
-// beat admission is open, and not ready for good once shutdown begins. A
-// readiness answer is never cached.
-func TestReadyzHandlerFollowsTheVerdict(t *testing.T) {
-	t.Parallel()
-	st := health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler)))
-	h := readyzHandler(st)
-	answer := func() (int, string, string) {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
-		return w.Code, w.Body.String(), w.Header().Get("Cache-Control")
+// run starts the watcher and, under ownerCtx, the verdict's owner, and returns
+// a wait for the watcher's shutdown tally.
+func (p *healthProbes) run(ctx, ownerCtx context.Context) (wait func()) {
+	go func() { _ = p.loops.Run(ownerCtx) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.watcher.Run(ctx)
+	}()
+	return func() { <-done }
+}
+
+func (p *healthProbes) answer(t *testing.T, h http.Handler) (int, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	return w.Code, w.Body.String()
+}
+
+// expect checks both probes against the reasons each should list, none meaning
+// 200 {"status":"ok"}.
+func (p *healthProbes) expect(t *testing.T, state string, healthz, readyz []string) {
+	t.Helper()
+	want := func(reasons []string) (int, string) {
+		if len(reasons) == 0 {
+			return http.StatusOK, `{"status":"ok"}` + "\n"
+		}
+		return http.StatusServiceUnavailable, `{"status":"unhealthy","reasons":["` + strings.Join(reasons, `","`) + `"]}` + "\n"
 	}
-	if code, body, cc := answer(); code != http.StatusServiceUnavailable || body != "" || cc != "no-store" {
-		t.Errorf("before Set(true) = %d %q Cache-Control %q, want 503, no body, no-store", code, body, cc)
-	}
-	st.Set(true)
-	if code, body, cc := answer(); code != http.StatusOK || body != "" || cc != "no-store" {
-		t.Errorf("serving = %d %q Cache-Control %q, want 200, no body, no-store", code, body, cc)
-	}
-	st.BeginDrain()
-	st.Set(true)
-	if code, _, _ := answer(); code != http.StatusServiceUnavailable {
-		t.Errorf("after BeginDrain = %d, want 503", code)
+	for _, probe := range []struct {
+		name    string
+		h       http.Handler
+		reasons []string
+	}{{"/healthz", p.healthz, healthz}, {"/readyz", p.readyz, readyz}} {
+		wantCode, wantBody := want(probe.reasons)
+		if code, body := p.answer(t, probe.h); code != wantCode || body != wantBody {
+			t.Errorf("%s %s = %d %q, want %d %q", probe.name, state, code, body, wantCode, wantBody)
+		}
 	}
 }
 
-// getReadyz probes the readiness endpoint of a serving knell.
-func getReadyz(t *testing.T, addr string) int {
+// TestHealthProbesFollowTheWatchLoops pins what /healthz and /readyz answer as a
+// real Watcher runs: unhealthy before anything runs, healthy while it idles past
+// both loop leases, a delivery held past the sender's lease named on /healthz
+// alone, and healthy again only once the owner samples the finished delivery.
+func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		n := newGatedNotifier()
+		p := newHealthProbes(t, n, watch.Beat{ID: "probe-held-delivery", Deadline: 20 * time.Second})
+		p.expect(t, "before the loops run", []string{wantNotServing, wantObserverStop, wantSenderStop}, []string{wantNotServing})
+
+		ctx, cancel := context.WithCancel(t.Context())
+		// A failed check below must still stop the run: the release lets a held
+		// delivery return, and the cancel ends both loops.
+		release := sync.OnceFunc(func() { close(n.release) })
+		defer cancel()
+		defer release()
+		wait := p.run(ctx, ctx)
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		p.expect(t, "while the watcher idles past both leases", nil, nil)
+
+		select {
+		case <-n.entered:
+		case <-time.After(time.Minute):
+			t.Fatal("the beat's missing notice was never delivered")
+		}
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		p.expect(t, "with a delivery held past the sender's lease", []string{wantNotServing, wantSenderStop}, []string{wantNotServing})
+
+		release()
+		synctest.Wait()
+		p.expect(t, "once the delivery returns, before the owner samples it", []string{wantNotServing}, []string{wantNotServing})
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after the owner samples the finished delivery", nil, nil)
+
+		p.st.BeginDrain()
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after BeginDrain", []string{wantNotServing}, []string{wantNotServing})
+		cancel()
+		wait()
+	})
+}
+
+// TestHealthProbesNameAStoppedVerdictOwner pins the freshness check: an owner
+// that stops setting a healthy verdict fails both probes on its own reason once
+// its lease of three owner ticks runs out, before any loop's lease does.
+func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := newHealthProbes(t, newGatedNotifier(), watch.Beat{ID: "probe-stopped-owner", Deadline: time.Hour})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ownerCtx, stopOwner := context.WithCancel(ctx)
+		wait := p.run(ctx, ownerCtx)
+		synctest.Wait()
+		p.expect(t, "while the owner runs", nil, nil)
+
+		stopOwner()
+		time.Sleep(400 * time.Millisecond)
+		synctest.Wait()
+		p.expect(t, "after the owner stopped", []string{wantStaleVerdict}, []string{wantStaleVerdict})
+		cancel()
+		wait()
+	})
+}
+
+// getReadyz probes the readiness endpoint of a serving knell, returning the
+// status, the body and the Cache-Control header.
+func getReadyz(t *testing.T, addr string) (status int, body, cacheControl string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/readyz", nil)
 	if err != nil {
@@ -1058,10 +1150,14 @@ func getReadyz(t *testing.T, addr string) int {
 	if err != nil {
 		t.Fatalf("probe /readyz: %v", err)
 	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		t.Fatalf("read /readyz body: %v", err)
+	}
 	if err := resp.Body.Close(); err != nil {
 		t.Fatalf("close /readyz body: %v", err)
 	}
-	return resp.StatusCode
+	return resp.StatusCode, string(raw), resp.Header.Get("Cache-Control")
 }
 
 // getHealthz probes the liveness endpoint of a serving knell, returning the
@@ -1103,10 +1199,10 @@ func getHealthzAsHost(t *testing.T, addr, host string) (int, string) {
 // refuses to serve, runs no hook and returns nil, and run() must still tear
 // down and return nil rather than call the unserved watch loop abandoned.
 func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv, a process-global slog default and
-	// os.Stderr, a process-wide signal and the beforeServe seam.
+	// Serial (no t.Parallel): t.Setenv, a process-global slog default,
+	// a process-wide signal and the beforeServe seam.
 	prepareLifecycleRun(t, "api")
-	logs := captureRunLog(t)
+	logs := &runLog{}
 	realBeforeServe := beforeServe
 	beforeServe = func(ctx context.Context) {
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
@@ -1116,7 +1212,7 @@ func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
 	}
 	t.Cleanup(func() { beforeServe = realBeforeServe })
 
-	r := startLifecycleRun(t)
+	r := startLifecycleRun(t, logs)
 	r.waitForReturn(t, 5*time.Second, "after a signal that landed before serving")
 	// The first line proves the signal hit the pre-serve window; without it a
 	// run that served anyway would pass too.

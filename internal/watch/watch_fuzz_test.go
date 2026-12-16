@@ -135,7 +135,7 @@ func FuzzMissingQueue(f *testing.F) {
 			id       = "fuzz-queue-probe"
 			deadline = 10 * time.Minute
 		)
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: deadline})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: deadline})
 		// A missing or history notice that cannot go out stays queued and is retried,
 		// so knell_notifications_dropped_total must not move for either kind on any
 		// interleaving; otherwise KnellNotifyFailing sends an operator to reconstruct a
@@ -236,7 +236,7 @@ func FuzzBeatIDMintsNoSeriesForUnconfiguredID(f *testing.F) {
 	f.Add(strings.Repeat("x", 300))
 	f.Add(`knell_beat_fresh{beat="injected"} 1`)
 	f.Fuzz(func(t *testing.T, id string) {
-		w, _, _ := newTestWatcher(Beat{ID: probe, Deadline: 10 * time.Minute})
+		w, _, _ := newTestWatcher(t, Beat{ID: probe, Deadline: 10 * time.Minute})
 		before := beatFreshSeriesCount()
 		if got, want := recordedBeat(w, id), id == probe; got != want {
 			t.Fatalf("Beat(%q) = %v, want %v (only a configured id may be accepted)", id, got, want)

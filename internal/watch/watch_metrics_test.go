@@ -52,14 +52,14 @@ func TestBeatFreshGaugeTracksOverdueAndRecovery(t *testing.T) {
 	const id = "metrics-quorum-probe"
 
 	t.Run("fresh at boot", func(t *testing.T) {
-		newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		if got := labeledValue(t, "knell_beat_fresh", "beat", id); got != "1" {
 			t.Errorf("beat_fresh = %s, want 1", got)
 		}
 	})
 
 	t.Run("overdue past the deadline", func(t *testing.T) {
-		w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		clock.Advance(11 * time.Minute)
 		w.sweep(t.Context())
 		if got := labeledValue(t, "knell_beat_fresh", "beat", id); got != "0" {
@@ -68,7 +68,7 @@ func TestBeatFreshGaugeTracksOverdueAndRecovery(t *testing.T) {
 	})
 
 	t.Run("fresh again after a ping", func(t *testing.T) {
-		w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		bootSeen := labeledValue(t, "knell_beat_last_seen_timestamp_seconds", "beat", id)
 
 		clock.Advance(11 * time.Minute)
@@ -100,7 +100,7 @@ func TestBeatFreshGaugeAtConstructionMeasuresTheBootSilence(t *testing.T) {
 	const id = "boot-silence-gauge-probe"
 	clock := newFakeClock()
 	start := clock.Now().Add(-11 * time.Minute)
-	New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, clock.Now, start)
+	New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, testPulses(t, time.Hour), clock.Now, start)
 
 	if got := labeledValue(t, "knell_beat_fresh", "beat", id); got != "0" {
 		t.Errorf("beat_fresh at construction = %s, want 0: 11m of process life had already passed with no ping", got)
@@ -117,7 +117,7 @@ func TestCanceledNotificationsAreNotCountedAsFailed(t *testing.T) {
 	// window by hand). That holds even for recovered, whose non-cancellation
 	// failures DO count as dropped.
 	const id = "cancel-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	clock.Advance(11 * time.Minute)
 
@@ -169,7 +169,7 @@ func TestSweepExactDeadlineBoundaryIsFresh(t *testing.T) {
 	// fact about that case alone, so either case can be selected with -run
 	// and neither hides the other.
 	t.Run("at silence == deadline", func(t *testing.T) {
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 		clock.Advance(10 * time.Minute)
 		w.sweep(t.Context())
@@ -182,7 +182,7 @@ func TestSweepExactDeadlineBoundaryIsFresh(t *testing.T) {
 	})
 
 	t.Run("one nanosecond past the deadline", func(t *testing.T) {
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 		// The inclusive sweep first, so this case pins the CROSSING rather
 		// than a cold sweep that happens to start overdue.
@@ -228,7 +228,7 @@ func TestDeliveredNotificationsIncrementSentCounters(t *testing.T) {
 	// Serial (no t.Parallel): asserts deltas on the package-global sent
 	// counters, which the parallel tests also increment.
 	const id = "sent-counter-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	clock.Advance(11 * time.Minute)
 
@@ -254,7 +254,7 @@ func TestFailedMissingNotificationIncrementsFailedCounter(t *testing.T) {
 	// queued and the next 15s sweep retries it, so the notice is late rather
 	// than lost and the operator has nothing to reconstruct.
 	const id = "failed-counter-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	clock.Advance(11 * time.Minute)
 
@@ -286,7 +286,7 @@ func TestQueueFullDropIsLoggedAsAWarning(t *testing.T) {
 	// Serial (no t.Parallel): capture.Default swaps the process-global slog
 	// default, which every other test writes through.
 	const id = "missing-overflow-log-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 
@@ -329,7 +329,7 @@ func TestQueueFullDropIsLoggedAsAWarning(t *testing.T) {
 func TestBeatQueuesTheDroppedRecordLineForTheObservationLoop(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
 	const id = "missing-overflow-deferred-log-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 	rec := capture.Default(t)
@@ -342,7 +342,7 @@ func TestBeatQueuesTheDroppedRecordLineForTheObservationLoop(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	w.Run(ctx, time.Hour)
+	w.Run(ctx)
 	if got := rec.CountLevel(slog.LevelWarn, "pending missing queue full"); got != 1 {
 		t.Errorf("queue-full warnings after a shutdown = %d, want 1: a dropped record queued at shutdown is still logged; %v", got, rec.Messages())
 	}
@@ -357,7 +357,7 @@ func TestBeatQueuesTheDroppedRecordLineForTheObservationLoop(t *testing.T) {
 func TestQueueFullLogsAreEmittedWithTheWatcherMutexReleased(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
 	const id = "missing-overflow-mutex-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 
@@ -422,7 +422,7 @@ func TestQueueFullDropKeepsTimestampAttrsTyped(t *testing.T) {
 	const id = "missing-overflow-timestamp-probe"
 	zone := time.FixedZone("probe", -7*60*60)
 	clock := &fakeClock{now: time.Date(2026, 7, 23, 12, 0, 0, 123456789, zone)}
-	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, clock.Now, clock.Now())
+	w := New([]Beat{{ID: id, Deadline: 10 * time.Minute}}, &fakeNotifier{}, testPulses(t, time.Hour), clock.Now, clock.Now())
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 
@@ -461,7 +461,7 @@ func TestQueueFullOverflowIsAccountedOncePerAffectedOutage(t *testing.T) {
 	// sweep re-detects the same still-unqueued crossing, and re-reporting it
 	// would present a single outage as dozens of events.
 	const id = "missing-overflow-cadence-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	fillMissingQueue(t, w, clock, id)
 
@@ -573,7 +573,7 @@ func TestFailedRecoveredSendIsCountedAsDroppedNotFailed(t *testing.T) {
 	// dropped counter's meaning, not failed's "it retries". The second half proves
 	// the premise: once the notifier heals, nothing re-sends.
 	const id = "recovered-send-failure-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 
 	// Deliver the missing notice so the beat is alerted and the next ping
@@ -659,7 +659,7 @@ func TestUndeliveredNoticeLogsCarryTheirRetryability(t *testing.T) {
 
 	t.Run("a failed missing send is retryable", func(t *testing.T) {
 		// Its record stays queued and the next sweep sends it again.
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		w.Beat(id)
 		clock.Advance(11 * time.Minute)
 		n.setFail(errors.New("discord down"))
@@ -677,7 +677,7 @@ func TestUndeliveredNoticeLogsCarryTheirRetryability(t *testing.T) {
 		// Same shape as the missing failure: its whole run stays queued. The
 		// undelivered missing notice is the setup, so the capture starts after
 		// it and holds only the history attempt.
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		w.Beat(id)
 		clock.Advance(11 * time.Minute)
 		n.setFail(errors.New("discord down"))
@@ -701,7 +701,7 @@ func TestUndeliveredNoticeLogsCarryTheirRetryability(t *testing.T) {
 		// notice for that recovery will ever arrive -- and this site moves no
 		// counter, which makes the log line its only trace and the field its
 		// only loss signal.
-		w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 		w.Beat(id)
 		// A delivered missing notice, so the beat is alerted and the next ping
 		// queues a real recovered transition.
@@ -731,7 +731,7 @@ func TestUndeliveredNoticeLogsCarryTheirRetryability(t *testing.T) {
 
 	t.Run("a shutdown-abandoned missing notice is not retryable", func(t *testing.T) {
 		const canceledMissingID = "retryability-canceled-missing-probe"
-		cm, cmClock, cmNotifier := newTestWatcher(Beat{ID: canceledMissingID, Deadline: 10 * time.Minute})
+		cm, cmClock, cmNotifier := newTestWatcher(t, Beat{ID: canceledMissingID, Deadline: 10 * time.Minute})
 		cm.Beat(canceledMissingID)
 		cmClock.Advance(11 * time.Minute)
 		cmNotifier.setFail(context.Canceled)
@@ -747,7 +747,7 @@ func TestUndeliveredNoticeLogsCarryTheirRetryability(t *testing.T) {
 
 	t.Run("a shutdown-abandoned history notice is not retryable", func(t *testing.T) {
 		const canceledHistoryID = "retryability-canceled-history-probe"
-		ch, chClock, chNotifier := newTestWatcher(Beat{ID: canceledHistoryID, Deadline: 10 * time.Minute})
+		ch, chClock, chNotifier := newTestWatcher(t, Beat{ID: canceledHistoryID, Deadline: 10 * time.Minute})
 		ch.Beat(canceledHistoryID)
 		chClock.Advance(11 * time.Minute)
 		if !recordedBeat(ch, canceledHistoryID) {
@@ -769,7 +769,7 @@ func TestHistoryNoticeCountsOncePerMessageWhileOutagesCountEach(t *testing.T) {
 	// Serial (no t.Parallel): it asserts deltas on the package-global
 	// notification counters, which the parallel tests also move.
 	const id = "history-counter-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 	w.Beat(id)
 	// Baseline, not zero: the registry is package-global and survives every
 	// test in this binary, so `go test -count=N` re-enters this test with the
@@ -826,7 +826,7 @@ func TestLogUndeliveredClassifiesOnlyEndedRecordsAsPermanentLoss(t *testing.T) {
 	// Inverting that classification either pages for an outage that will be
 	// re-detected or stays quiet about one that is gone for good.
 	const id = "shutdown-loss-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 	// The first late ping creates an already-ended record. A second silence
 	// then creates an ongoing outage behind it without delivering either.
@@ -867,7 +867,7 @@ func TestLogUndeliveredReportsAnOngoingOutageWithoutTheLossWarning(t *testing.T)
 	// arrive" for an outage the restart re-detects; without the Info line, the beat
 	// whose notice depends on the outage outliving the next deadline goes unnamed.
 	const id = "shutdown-ongoing-only-probe"
-	w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 	// One silence, never closed by a ping and never delivered: the queue holds
 	// exactly the open tail.
@@ -910,7 +910,7 @@ func TestShutdownWarnsAboutQueuedRecoveredNotifications(t *testing.T) {
 	// own watcher (so either is selectable with -run) and takes capture.Default
 	// itself, which scopes the process-global slog restore to that case.
 	t.Run("an empty queue stays quiet", func(t *testing.T) {
-		w, _, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, _, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 		quiet := capture.Default(t)
 		w.logUndelivered()
@@ -923,7 +923,7 @@ func TestShutdownWarnsAboutQueuedRecoveredNotifications(t *testing.T) {
 	})
 
 	t.Run("a queued recovery is named as lost", func(t *testing.T) {
-		w, clock, _ := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+		w, clock, _ := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 		// Alert the beat, then ping it: the recovered transition is queued and
 		// never drained, exactly as it sits when cancellation arrives.
@@ -964,7 +964,7 @@ func TestLogUndeliveredCountsAnUnqueuedOngoingOutage(t *testing.T) {
 	// detected outage this process is abandoning -- and reports nothing at
 	// all once a history drain has emptied the slice.
 	const id = "shutdown-overflow-ongoing-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute})
 
 	// Fill the queue with missingQueueSize already-ended records: each late
 	// ping closes an outage and queues its record, none are delivered.
@@ -1039,7 +1039,7 @@ func TestBudgetCutIsLoggedOncePerSweepWithTheDeferredCount(t *testing.T) {
 	beats := budgetProbeBeats("budget-cut-log-probe", total, deadline)
 	clock := newFakeClock()
 	n := &fakeNotifier{}
-	w := New(beats, n, clock.Now, clock.Now())
+	w := New(beats, n, testPulses(t, time.Hour), clock.Now, clock.Now())
 
 	clock.Advance(deadline + time.Minute)
 	slowSends(n, clock, perSend)

@@ -15,7 +15,7 @@ func TestMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 	t.Parallel()
 
 	const id = "reminder-cadence-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute, Repeat: 6 * time.Hour})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute, Repeat: 6 * time.Hour})
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -44,7 +44,7 @@ func TestPingEndsTheRemindersAndTheNextOutageRestartsTheCadence(t *testing.T) {
 	t.Parallel()
 
 	const id = "reminder-recovery-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -82,7 +82,7 @@ func TestPingDuringAReminderSendStillDeliversTheRecovery(t *testing.T) {
 	t.Parallel()
 
 	const id = "reminder-race-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -108,7 +108,7 @@ func TestFailedReminderRetriesNextSweepAndCountsAsAFailedMissingSend(t *testing.
 	// Serial (no t.Parallel): asserts deltas on the package-global notification
 	// counters, which the parallel tests also increment.
 	const id = "reminder-failure-probe"
-	w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
+	w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
 
 	clock.Advance(11 * time.Minute)
 	w.sweep(t.Context())
@@ -170,7 +170,7 @@ func TestReminderLogsCarryTheirRetryability(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			w, clock, n := newTestWatcher(Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
+			w, clock, n := newTestWatcher(t, Beat{ID: id, Deadline: 10 * time.Minute, Repeat: time.Hour})
 			clock.Advance(11 * time.Minute)
 			w.sweep(t.Context())
 			clock.Advance(time.Hour)

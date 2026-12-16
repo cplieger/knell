@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -61,7 +62,7 @@ func main() {
 		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), healthProbeTimeout))
 	}
 
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:], os.Stderr); err != nil {
 		slog.Error("knell exited with error", "error", err)
 		os.Exit(exitCode(err))
 	}
@@ -74,9 +75,15 @@ func main() {
 // a hung listener fails the check with a written reason instead of a kill.
 const healthProbeTimeout = 4 * time.Second
 
-// notServingReason is what /healthz reports while the verdict is unhealthy:
-// before the listeners are bound and from the start of a shutdown.
-const notServingReason = "knell is starting or shutting down"
+// The reasons /healthz and /readyz list for each failing check. notServingReason
+// is the verdict's: before the listeners are bound, from the start of a
+// shutdown, and while a watch loop has stopped.
+const (
+	notServingReason      = "knell is starting, shutting down or not running all its loops"
+	staleVerdictReason    = "knell's health verdict has stopped refreshing"
+	observerStoppedReason = "the loop that judges beats has stopped"
+	senderStoppedReason   = "the loop that sends notices has stopped"
+)
 
 // errUnknownCommand is the usage error main exits 2 for; every other failure
 // exits 1.
@@ -92,7 +99,7 @@ func exitCode(err error) int {
 // run wires the app and blocks until a shutdown signal or a serve error.
 // It returns nil on a clean signal-driven shutdown. args are the command-line
 // arguments after the program name; any argument is an unknown command.
-func run(args []string) error {
+func run(args []string, stderr io.Writer) error {
 	// The boot-armed clock's baseline is process start: mounted-secret reads
 	// delay the point watch.New is reached, and every beat's first deadline
 	// must count from here.
@@ -100,7 +107,7 @@ func run(args []string) error {
 
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
-	levelVar := slogx.Setup(slogx.Options{})
+	levelVar := slogx.Setup(slogx.Options{Output: stderr})
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.
@@ -121,8 +128,16 @@ func run(args []string) error {
 	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
 	defer notifier.Close()
 
-	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, time.Now, processStart)
 	st := health.NewStatus()
+	loops, err := health.NewLoops(st, health.LoopsOptions{})
+	if err != nil {
+		return fmt.Errorf("health: %w", err)
+	}
+	pulses, err := watch.RegisterLoops(loops, watch.DefaultTick, notify.SendBudget)
+	if err != nil {
+		return fmt.Errorf("health: %w", err)
+	}
+	watcher := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, pulses, time.Now, processStart)
 
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
@@ -156,8 +171,8 @@ func run(args []string) error {
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
-		Healthz:    healthzHandler(st),
-		Readyz:     readyzHandler(st),
+		Healthz:    healthzHandler(st, loops.Lease(), pulses),
+		Readyz:     readyzHandler(st, loops.Lease()),
 		Errors:     webapi.Errors,
 		Setting:    "OPS_LISTEN_ADDR",
 		Addr:       cfg.OpsListenAddr,
@@ -169,12 +184,14 @@ func run(args []string) error {
 	}
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
-	st.Set(true)
+	// The verdict's owner starts only now, so knell reads unhealthy until both
+	// listeners are bound, and each loop's lease counts from here.
+	go func() { _ = loops.Run(ctx) }()
 
 	watcherDone := make(chan struct{})
 	go func() {
 		defer close(watcherDone)
-		watcher.Run(ctx, watch.DefaultTick)
+		watcher.Run(ctx)
 	}()
 
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
@@ -227,21 +244,24 @@ func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-c
 	return classifyAbandonedWatchLoop(serveErr, awaitWatchLoop(teardownCtx, watcherDone))
 }
 
-func healthzHandler(st *health.Status) http.Handler {
-	return health.CheckHandler(health.Check{Signal: st, Reason: notServingReason})
+// healthzHandler reports the verdict, its owner's freshness (owner is the Loops
+// lease) and each watch loop by name.
+func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.Handler {
+	return health.CheckHandler(
+		health.Check{Signal: st, Reason: notServingReason},
+		health.Check{Signal: st.Fresh(owner.Duration()), Reason: staleVerdictReason},
+		health.Check{Signal: p.Observe, Reason: observerStoppedReason},
+		health.Check{Signal: p.Send, Reason: senderStoppedReason},
+	)
 }
 
-// readyzHandler answers 200 with no body while st is healthy, and 503
-// otherwise. Every teardown closes beat admission and drains st; on a serve
-// exit httpserver has already drained the ping listener by then, so the 503
-// follows that drain.
-func readyzHandler(st *health.Status) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if !st.Healthy() {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	})
+// readyzHandler reports the verdict and its owner's freshness, never a loop by
+// name.
+func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
+	return health.CheckHandler(
+		health.Check{Signal: st, Reason: notServingReason},
+		health.Check{Signal: st.Fresh(owner.Duration()), Reason: staleVerdictReason},
+	)
 }
 
 // newServer builds knell's HTTP server in one place a test can build without a
