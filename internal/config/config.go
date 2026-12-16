@@ -232,11 +232,9 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 // disables the reminder; anything else must be a Go duration of at least
 // minRepeat, and a bad value fails startup like a bad deadline does.
 func missingRepeat() (time.Duration, error) {
-	raw := strings.TrimSpace(os.Getenv("MISSING_REPEAT"))
-	if raw == "" {
-		return 0, nil
-	}
-	repeat, err := time.ParseDuration(raw)
+	// envx's own error names the accepted form; knell's names the units and
+	// the off switch an operator needs here, and neither quotes the value.
+	repeat, _, err := envx.DurationStrict("MISSING_REPEAT")
 	if err != nil {
 		return 0, errors.New("MISSING_REPEAT is not a Go duration. Use an explicit unit of m or h, " +
 			"for example 6h, or 0 to send one missing notice per outage")
