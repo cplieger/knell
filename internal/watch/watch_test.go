@@ -658,22 +658,22 @@ func (slowNotifier) BeatRecovered(context.Context, string, Transition) error { r
 
 func (slowNotifier) BeatOutageHistory(context.Context, string, []Outage) error { return nil }
 
-// TestSenderPulseHoldsThroughASweepLongerThanItsLease pins the beat after every
-// delivery: one sweep makes three 3s deliveries, 9s in all, while the sender's
-// lease is 6s (three 1s ticks plus one 3s send budget). Beating only after each
-// wake would read the sender stalled in the middle of the sweep.
+// TestSenderPulseHoldsThroughASweepLongerThanItsLease pins the beat around every
+// delivery: one sweep makes two 3s deliveries, both started inside the 5s sweep
+// budget, 6s in all from the first tick, while the sender's lease is 6s (three 1s
+// ticks plus one 3s send budget). Beating only after each wake would read the
+// sender stalled in the middle of the second delivery.
 func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		clock := newFakeClock()
-		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}, {ID: "slow-c", Deadline: time.Minute}}
-		w := New(beats, slowNotifier{d: 3 * time.Second}, clock.Now, clock.Now())
+		beats := []Beat{{ID: "slow-a", Deadline: time.Minute}, {ID: "slow-b", Deadline: time.Minute}}
+		w := New(beats, slowNotifier{d: 3 * time.Second}, time.Now, time.Now())
 		for _, b := range beats {
 			w.Beat(b.ID)
 		}
-		clock.Advance(2 * time.Minute)
-		loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
+		time.Sleep(2 * time.Minute)
+		loops, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -684,19 +684,22 @@ func TestSenderPulseHoldsThroughASweepLongerThanItsLease(t *testing.T) {
 
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
+		go func() { _ = loops.Run(ctx) }()
 		go func() {
 			defer close(done)
 			w.Run(ctx, p)
 		}()
-		// The sweep starts at the first tick, 1s: its deliveries end at 4s, 7s and
-		// 10s, so 8.5s is inside the third one.
-		time.Sleep(8500 * time.Millisecond)
+		// The sweep starts at the first tick, 1s: the deliveries run 1s-4s and
+		// 4s-7s, so 6.5s is inside the second one and past the lease counted from
+		// the owner's start.
+		time.Sleep(6500 * time.Millisecond)
 		if !p.Send.Healthy() {
 			t.Error("sender pulse stale in the middle of a sweep whose every delivery fits the send budget")
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(time.Second)
 		cancel()
 		<-done
+		synctest.Wait()
 	})
 }
 
