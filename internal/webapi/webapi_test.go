@@ -231,10 +231,11 @@ func TestBeatEndpoint(t *testing.T) {
 		{name: "nested path rejected", path: "/api/beats/api/ping/extra", wantStatus: http.StatusNotFound, wantCode: "not_found"},
 		// The decoded path segment reaches the state machine verbatim, so these
 		// pin what an arbitrary request path can do to a metric label. An escaped
-		// slash stays inside the {id} segment, and a control character or quote
-		// is refused by the configured-id lookup rather than sanitized here. A
-		// percent-encoded spelling of a configured id is the same id.
-		{name: "escaped slash in id rejected", path: "/api/beats/a%2Fb/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
+		// slash is refused before routing as non-canonical, and a control
+		// character or quote is refused by the configured-id lookup rather than
+		// sanitized here. A percent-encoded spelling of a configured id is the
+		// same id.
+		{name: "escaped slash in id rejected", path: "/api/beats/a%2Fb/ping", wantStatus: http.StatusBadRequest, wantCode: "non_canonical_path"},
 		{name: "nul byte in id rejected", path: "/api/beats/api%00/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
 		{name: "newline in id rejected", path: "/api/beats/api%0Ax/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
 		{name: "quote in id rejected", path: "/api/beats/api%22x/ping", wantStatus: http.StatusNotFound, wantCode: "unknown_beat"},
@@ -392,19 +393,19 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 
 // TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins the spellings
 // whose decoded and escaped views disagree about the beats namespace:
-// /api/beats%2Fapi/ping decodes to a beat path but matches no row, since
-// ServeMux matches escaped segments. CanonicalPaths finds no empty or dot
-// segment in it and passes it, so the API answers not_found.
+// /api/beats%2Fapi/ping decodes to a beat path that ServeMux, matching escaped
+// segments, would not route. CanonicalPaths refuses a segment that decodes to
+// a separator, so each answers non_canonical_path before any row is chosen.
 func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
-	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping"} {
+	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping"} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
 
 			rec := beatRequest(t, h, http.MethodPost, target)
 
-			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"not_found"`) {
-				t.Errorf("POST %s = %d %s, want 404 not_found", target, rec.Code, rec.Body.String())
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"non_canonical_path"`) {
+				t.Errorf("POST %s = %d %s, want 400 non_canonical_path", target, rec.Code, rec.Body.String())
 			}
 			if loc := rec.Header().Get("Location"); loc != "" {
 				t.Errorf("POST %s answered Location %q: a redirect is a success to `curl -fsS`", target, loc)
@@ -413,6 +414,32 @@ func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 				t.Errorf("POST %s recorded %v, want nothing: the escaped view must not re-arm the switch under a decoded id", target, b.seen)
 			}
 		})
+	}
+}
+
+// TestEscapedSeparatorRefusalDrawsNoFailedAuthToken pins that a refusal
+// before routing never reaches the guard: a flood of wrong tokens on a
+// separator spelling leaves the client's failure window untouched.
+func TestEscapedSeparatorRefusalDrawsNoFailedAuthToken(t *testing.T) {
+	b := &fakeBeater{known: map[string]bool{"api": true}}
+	h := newTestHandler(b, testBeatToken)
+	send := func(target string) int {
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(""))
+		req.Header.Set("Authorization", "Bearer wrong")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := range failuresPerKey * 3 {
+		if got := send("/api/beats/a%2Fb/ping"); got != http.StatusBadRequest {
+			t.Fatalf("attempt %d = %d, want 400", i+1, got)
+		}
+	}
+	if got := send("/api/beats/api/ping"); got != http.StatusUnauthorized {
+		t.Errorf("first wrong token on the canonical path = %d, want 401: the refused spellings drew from the failure window", got)
+	}
+	if len(b.seen) != 0 {
+		t.Errorf("recorded %v, want nothing", b.seen)
 	}
 }
 
@@ -1882,9 +1909,8 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 // (matched after unescaping it), and both at once.
 func TestFailedAuthDrawsATokenForEverySpellingTheGateAnswers(t *testing.T) {
 	for _, target := range []string{
-		"/api/beats/api/ping", "/api/beats/%61pi/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%2F/ping",
-		"/api/%62eats/api/ping", "/%61pi/beats/api/%70ing",
-		"/api/%62eats/a%2Fb/ping", "/api/%62eats/ghost%2F/ping",
+		"/api/beats/api/ping", "/api/beats/%61pi/ping", "/api/beats/gh%6Fst/ping",
+		"/api/%62eats/api/ping", "/%61pi/beats/api/%70ing", "/api/%62eats/%61pi/ping",
 	} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
