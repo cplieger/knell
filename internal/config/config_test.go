@@ -84,9 +84,8 @@ func setValidLoadEnv(t *testing.T) {
 // restore of the original value, so the following os.Unsetenv leaves the
 // variable absent inside the test and restored afterwards. A plain
 // t.Setenv(key, "") would leave it present-but-empty, which is not equivalent
-// for the keys this helper serves: a `_FILE` key rejects a broken mount with its
-// own message, and BEAT_TOKENS distinguishes "you set it to nothing" from "you
-// set nothing at all" — both fail startup, with different remedies.
+// for a `_FILE` key: a present-but-empty one fails startup with its own
+// blank-path message, where an unset one falls back to the plain variable.
 func unsetEnv(t *testing.T, key string) {
 	t.Helper()
 	t.Setenv(key, "")
@@ -317,8 +316,13 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 
 	t.Setenv("BEATS", "api:20m")
 	t.Setenv("DISCORD_WEBHOOK_URL", "")
-	if _, err := Load(maxNodeNameBytes); err == nil || !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is set but empty") {
-		t.Errorf("Load() with a present-but-empty DISCORD_WEBHOOK_URL error = %v, want the set-but-empty diagnosis: the operator DID set the variable, so \"is required\" sends them to look for a missing key instead of the secret pipeline that delivered nothing", err)
+	if _, err := Load(maxNodeNameBytes); err == nil || !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is required") {
+		t.Errorf("Load() with an empty DISCORD_WEBHOOK_URL error = %v, want the is-required diagnosis: envx reads an empty secret variable as unset", err)
+	}
+
+	t.Setenv("DISCORD_WEBHOOK_URL", " \t")
+	if _, err := Load(maxNodeNameBytes); err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) {
+		t.Errorf("Load() with a DISCORD_WEBHOOK_URL of only whitespace error = %v, want errWebhookBlank over envx.ErrBlankSecret: a value came from somewhere, so the refusal points at what delivered it", err)
 	}
 
 	t.Setenv("DISCORD_WEBHOOK_URL", "not-a-url")
@@ -331,14 +335,12 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesWithoutAWebhook pins the required webhook for the truly-ABSENT
-// case, the half TestLoadDefaultsAndFailures does not cover (it pins
-// present-but-empty). With neither DISCORD_WEBHOOK_URL nor
-// DISCORD_WEBHOOK_URL_FILE set, Load must refuse startup with the is-required
-// diagnosis: a regression that returned an empty webhook instead would start a
-// switch that can never ring while /healthz reports ready, and the
-// set-but-empty wording would send a fresh deployment hunting a secret
-// pipeline it never configured.
+// TestLoadRefusesWithoutAWebhook pins the required webhook for the unset case.
+// With neither DISCORD_WEBHOOK_URL nor DISCORD_WEBHOOK_URL_FILE set, Load must
+// refuse startup with the is-required diagnosis: a regression that returned an
+// empty webhook instead would start a switch that can never ring while /healthz
+// reports ready, and the blank-value wording would send a fresh deployment
+// hunting a secret pipeline it never configured.
 func TestLoadRefusesWithoutAWebhook(t *testing.T) {
 	setValidLoadEnv(t)
 	unsetEnv(t, "DISCORD_WEBHOOK_URL")
@@ -351,8 +353,8 @@ func TestLoadRefusesWithoutAWebhook(t *testing.T) {
 	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is required") {
 		t.Errorf("error = %q, want the is-required diagnosis: the operator has to supply a webhook, and any other wording sends them to the wrong next move", err)
 	}
-	if strings.Contains(err.Error(), "set but empty") {
-		t.Errorf("error = %q uses the set-but-empty diagnosis for an unset variable; the two refusals deliberately ask for different next moves (supply a value vs fix the pipeline that delivered nothing)", err)
+	if errors.Is(err, errWebhookBlank) {
+		t.Errorf("error = %q uses the blank-value diagnosis for an unset variable; the two refusals deliberately ask for different next moves (supply a value vs fix the pipeline that delivered nothing)", err)
 	}
 }
 
@@ -482,13 +484,11 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesWithoutABeatToken pins the required credential. The bearer
-// gate is /api/beats/{id}/ping's ONLY gate: with no token, any client that can reach the
-// port keeps every beat reading fresh, so the switch is silently disarmed while
-// /healthz reports ready and nothing in the log says otherwise. A startup
-// refusal is the one signal that cannot be mistaken for a working observer, so
-// neither an absent variable nor a present-but-empty one may start.
-func TestLoadRefusesWithoutABeatToken(t *testing.T) {
+// TestLoadRejectsMissingOrBlankBeatTokensSetting pins the required credential:
+// a BEAT_TOKENS that is unset, empty or holds nothing visible stops startup,
+// each with the diagnosis that names the operator's next move, since a knell
+// with no token would refuse every ping and report every beat missing.
+func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 	tests := map[string]struct {
 		setup     func(t *testing.T)
 		want      error
@@ -507,8 +507,24 @@ func TestLoadRefusesWithoutABeatToken(t *testing.T) {
 				t.Setenv("BEAT_TOKENS", "")
 				unsetEnv(t, "BEAT_TOKENS_FILE")
 			},
-			want:      errBeatTokensSetButEmpty,
-			diagnosis: "BEAT_TOKENS is set but empty.",
+			want:      errBeatTokensRequired,
+			diagnosis: "BEAT_TOKENS is required.",
+		},
+		"only whitespace": {
+			setup: func(t *testing.T) {
+				t.Setenv("BEAT_TOKENS", " \n\t")
+				unsetEnv(t, "BEAT_TOKENS_FILE")
+			},
+			want:      errBeatTokensBlank,
+			diagnosis: "BEAT_TOKENS holds no visible character.",
+		},
+		"only a zero-width space": {
+			setup: func(t *testing.T) {
+				t.Setenv("BEAT_TOKENS", "\u200b")
+				unsetEnv(t, "BEAT_TOKENS_FILE")
+			},
+			want:      errBeatTokensBlank,
+			diagnosis: "BEAT_TOKENS holds no visible character.",
 		},
 	}
 	for name, tt := range tests {
@@ -524,7 +540,10 @@ func TestLoadRefusesWithoutABeatToken(t *testing.T) {
 			// the refusal a first deployment meets, and the container
 			// crash-loops on it.
 			if !errors.Is(err, tt.want) {
-				t.Errorf("Load() error = %q, want %q: an unset variable and one set to nothing get different next moves", err, tt.want)
+				t.Errorf("Load() error = %q, want %q: an unset or empty variable and one holding nothing visible get different next moves", err, tt.want)
+			}
+			if errors.Is(tt.want, errBeatTokensBlank) && !errors.Is(err, envx.ErrBlankSecret) {
+				t.Errorf("Load() error = %q, want envx.ErrBlankSecret kept under knell's diagnosis", err)
 			}
 			if !strings.Contains(err.Error(), tt.diagnosis) {
 				t.Errorf("Load() error = %q, want the diagnosis %q", err, tt.diagnosis)
@@ -648,7 +667,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 
 func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 	// Serial (t.Setenv forbids t.Parallel anyway): swaps the process-global
-	// slog default to assert the both-channels-set warning.
+	// slog default to assert envx's both-channels-set warning.
 	tokenFile := filepath.Join(t.TempDir(), "beat-token")
 	if err := os.WriteFile(tokenFile, []byte("api:file-borne-beat-token\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -663,11 +682,11 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
-	if !hasToken(cfg, "file-borne-beat-token") {
-		t.Errorf("BeatToken = %q, want the file-borne token: BEAT_TOKENS_FILE wins over BEAT_TOKENS, so a rotated secret file must not be shadowed by a stale plain variable that would 401 every sender", tokenSummary(cfg))
+	if !hasToken(cfg, "file-borne-beat-token") || hasToken(cfg, "stale-env-beat-token") {
+		t.Errorf("BeatToken = %q, want only the file-borne token: BEAT_TOKENS_FILE wins over BEAT_TOKENS, so a rotated secret file must not be shadowed by a stale plain variable that would 401 every sender", tokenSummary(cfg))
 	}
-	if !rec.Contains("the plain variable is ignored") || !rec.HasAttr("", "variable", "BEAT_TOKENS") {
-		t.Errorf("log output %v missing the both-channels-set warning that tells the operator the plain variable is ignored, carrying the ignored variable as a queryable attribute", rec.Messages())
+	if !rec.HasAttr("envx.secret.key_ignored", "key", "BEAT_TOKENS") || !rec.HasAttr("envx.secret.key_ignored", "file_key", "BEAT_TOKENS_FILE") {
+		t.Errorf("log output %v missing envx's warning that the plain variable is ignored for its _FILE, naming both variables", rec.Messages())
 	}
 	if rec.Contains("stale-env-beat-token") || rec.AttrContains("", "", "stale-env-beat-token") ||
 		rec.Contains("file-borne-beat-token") || rec.AttrContains("", "", "file-borne-beat-token") {
@@ -677,7 +696,7 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 
 func TestLoadWebhookFileWinsOverPlainVar(t *testing.T) {
 	// Serial (t.Setenv forbids t.Parallel anyway): swaps the process-global
-	// slog default to assert the both-channels-set warning.
+	// slog default to assert envx's both-channels-set warning.
 	hookFile := filepath.Join(t.TempDir(), "webhook-url")
 	if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -695,102 +714,12 @@ func TestLoadWebhookFileWinsOverPlainVar(t *testing.T) {
 	if cfg.WebhookURL.Reveal() != "https://discord.example/file-borne-hook" {
 		t.Errorf("WebhookURL = %q, want the file-borne URL: DISCORD_WEBHOOK_URL_FILE wins, so a rotated webhook must not be shadowed by a stale plain variable every notice would 404 against", cfg.WebhookURL.Reveal())
 	}
-	if !rec.Contains("the plain variable is ignored") || !rec.HasAttr("", "variable", "DISCORD_WEBHOOK_URL") {
-		t.Errorf("log output %v missing the both-channels-set warning that tells the operator the plain variable is ignored, carrying the ignored variable as a queryable attribute", rec.Messages())
+	if !rec.HasAttr("envx.secret.key_ignored", "key", "DISCORD_WEBHOOK_URL") || !rec.HasAttr("envx.secret.key_ignored", "file_key", "DISCORD_WEBHOOK_URL_FILE") {
+		t.Errorf("log output %v missing envx's warning that the plain variable is ignored for its _FILE, naming both variables", rec.Messages())
 	}
 	if rec.Contains("stale-env-hook") || rec.AttrContains("", "", "stale-env-hook") ||
 		rec.Contains("file-borne-hook") || rec.AttrContains("", "", "file-borne-hook") {
 		t.Errorf("log output leaks a webhook URL: %v", rec.Messages())
-	}
-}
-
-// TestLoadWarnsWhenAFileWinsOverAnyPresentPlainVar pins the advisory's
-// trigger as envx's keySet: with a valid _FILE, a plain variable present even
-// empty is one to unset, and an absent one is not.
-func TestLoadWarnsWhenAFileWinsOverAnyPresentPlainVar(t *testing.T) {
-	// Serial: capture.Default swaps the process-global slog default.
-	for _, key := range []string{"BEAT_TOKENS", "DISCORD_WEBHOOK_URL"} {
-		for name, tc := range map[string]struct {
-			plain    *string
-			wantWarn bool
-		}{
-			"plain absent":   {plain: nil, wantWarn: false},
-			"plain empty":    {plain: new(""), wantWarn: true},
-			"plain nonempty": {plain: new("stale-plain-value"), wantWarn: true},
-		} {
-			t.Run(key+" "+name, func(t *testing.T) {
-				const dirMarker, tokenMarker, hookMarker = "knelldirmarker", "knelltokenfilemarker", "knellhookfilemarker"
-				dir := filepath.Join(t.TempDir(), dirMarker)
-				if err := os.Mkdir(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				tokenFile := filepath.Join(dir, tokenMarker)
-				hookFile := filepath.Join(dir, hookMarker)
-				if err := os.WriteFile(tokenFile, []byte("api:file-borne-beat-token\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				setValidLoadEnv(t)
-				unsetEnv(t, "BEAT_TOKENS")
-				unsetEnv(t, "DISCORD_WEBHOOK_URL")
-				t.Setenv("BEAT_TOKENS_FILE", tokenFile)
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-				if tc.plain != nil {
-					t.Setenv(key, *tc.plain)
-				}
-				rec := capture.Default(t)
-
-				if _, err := Load(maxNodeNameBytes); err != nil {
-					t.Fatalf("Load() error: %v", err)
-				}
-				if got := rec.HasAttr("the plain variable is ignored", "variable", key); got != tc.wantWarn {
-					t.Errorf("advisory naming %s = %v, want %v; log %v", key, got, tc.wantWarn, rec.Messages())
-				}
-				if rec.Count("the plain variable is ignored") > 1 {
-					t.Errorf("advisory fired for a credential whose plain variable is absent; log %v", rec.Messages())
-				}
-				if tc.wantWarn && !rec.HasAttr("the plain variable is ignored", "file_variable", key+"_FILE") {
-					t.Errorf("advisory for %s lacks file_variable=%s_FILE; log %v", key, key, rec.Messages())
-				}
-				for _, marker := range []string{dirMarker, tokenMarker, hookMarker} {
-					if rec.Contains(marker) || rec.AttrContains("", "", marker) {
-						t.Errorf("log %v carries %q from a _FILE path", rec.Messages(), marker)
-					}
-				}
-			})
-		}
-	}
-}
-
-// TestWarnPlainVarIgnoredTrustsTheSavedKeySet pins the advisory to the keySet
-// envx reported with the read: the environment is set up opposite to it, so a
-// second os.LookupEnv in place of the saved flag fails both directions.
-func TestWarnPlainVarIgnoredTrustsTheSavedKeySet(t *testing.T) {
-	// Serial: capture.Default swaps the process-global slog default.
-	const msg = "the plain variable is ignored"
-	for _, key := range []string{"BEAT_TOKENS", "DISCORD_WEBHOOK_URL"} {
-		for _, keySet := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s keySet=%v", key, keySet), func(t *testing.T) {
-				if keySet {
-					unsetEnv(t, key)
-				} else {
-					t.Setenv(key, "present-plain-value")
-				}
-				rec := capture.Default(t)
-
-				warnPlainVarIgnored(key, "credential", envx.SecretSourceFile, keySet)
-
-				want := 0
-				if keySet {
-					want = 1
-				}
-				if got := rec.CountLevel(slog.LevelWarn, msg); got != want || rec.Len() != want {
-					t.Errorf("WARN advisories = %d of %d records, want exactly %d; log %v", got, rec.Len(), want, rec.Messages())
-				}
-			})
-		}
 	}
 }
 
@@ -821,139 +750,6 @@ func TestLoadRejectsUnreadableWebhookFile(t *testing.T) {
 	}
 }
 
-// TestLoadNeverAdvisesUnsettingThePlainVarWrongly pins both of
-// warnPlainVarIgnored's guards and its position after validation: the advisory
-// means "a _FILE channel supplied this secret, so the plain variable you also
-// set was ignored", so it must stay silent whenever that is not what happened —
-// including on every startup that then fails, where the advice would tell the
-// operator to delete the only credential left in the environment for a
-// configuration that never ran.
-func TestLoadNeverAdvisesUnsettingThePlainVarWrongly(t *testing.T) {
-	// Serial (no t.Parallel): capture.Default swaps the process-global slog
-	// default, and t.Setenv forbids parallel tests anyway.
-	for name, tc := range map[string]struct {
-		setup   func(t *testing.T)
-		wantErr bool
-		check   func(t *testing.T, cfg Config)
-	}{
-		// envx reports SecretSourceFile together with its error on a failed file read,
-		// so a call made before the loader's error gate warns "the file wins and
-		// the plain variable is ignored" on a startup that is aborting because the
-		// file supplied nothing. Both loaders are pinned because they are
-		// structurally identical uses of the same helper, and the fatal-path
-		// warning is invisible to every other test in this file (the two
-		// FileWinsOverPlainVar tests supply a readable file, and the
-		// RejectsUnreadable* tests capture no log).
-		"webhook file unreadable": {
-			setup: func(t *testing.T) {
-				t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/fallback")
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", filepath.Join(t.TempDir(), "missing-webhook"))
-			},
-			wantErr: true,
-		},
-		"beat token file unreadable": {
-			setup: func(t *testing.T) {
-				t.Setenv("BEAT_TOKENS", "api:"+"fallback-beat-token")
-				t.Setenv("BEAT_TOKENS_FILE", filepath.Join(t.TempDir(), "missing-beat-token"))
-			},
-			wantErr: true,
-		},
-		// The post-VALIDATION pin. Moving warnPlainVarIgnored
-		// above loadWebhook's shape check reintroduces exactly this with every
-		// other test green: TestLoadRejectsPlainHTTPWebhookFromFile captures no
-		// log, so it cannot see the advisory.
-		"plain-http webhook file": {
-			setup: func(t *testing.T) {
-				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte("http://discord.example/file-borne-hook\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/fallback")
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			},
-			wantErr: true,
-		},
-		// The CROSS-loader path, which no row above reaches: the webhook's own
-		// channels are both fine, so its advisory fires on a startup a LATER
-		// refusal aborts. Only a position past every refusal keeps it silent.
-		"webhook file wins, BEAT_TOKENS missing": {
-			setup: func(t *testing.T) {
-				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/fallback")
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-				unsetEnv(t, "BEAT_TOKENS")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
-			},
-			wantErr: true,
-		},
-		// The _FILE-only deployment: no plain variable is being shadowed, so there
-		// is nothing to report. Without this row, dropping warnPlainVarIgnored's
-		// plain-variable guard tells every _FILE-only operator to unset a variable
-		// they never set, on the one startup line that is supposed to mean a
-		// rotated secret is being ignored.
-		"_FILE channels only": {
-			setup: func(t *testing.T) {
-				dir := t.TempDir()
-				tokenFile := filepath.Join(dir, "beat-token")
-				if err := os.WriteFile(tokenFile, []byte("api:file-borne-beat-token\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				hookFile := filepath.Join(dir, "webhook-url")
-				if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				unsetEnv(t, "BEAT_TOKENS")
-				unsetEnv(t, "DISCORD_WEBHOOK_URL")
-				t.Setenv("BEAT_TOKENS_FILE", tokenFile)
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			},
-			check: func(t *testing.T, cfg Config) {
-				if !hasToken(cfg, "file-borne-beat-token") || cfg.WebhookURL.Reveal() != "https://discord.example/file-borne-hook" {
-					t.Fatalf("BeatToken = %q, WebhookURL = %q, want both from their _FILE channels", tokenSummary(cfg), cfg.WebhookURL.Reveal())
-				}
-			},
-		},
-		// The ordinary plain-variable-only deployment, which no other row reaches:
-		// src is not envx.SecretSourceFile, so dropping the src check tells that operator,
-		// on every startup, to unset the variable that is actually supplying the
-		// credential — advice that leaves /api/beats/{id}/ping ungated and the next start
-		// failing on a missing credential entirely.
-		"plain vars only": {
-			setup: func(t *testing.T) {
-				t.Setenv("BEAT_TOKENS", "api:"+"plain-only-beat-token")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
-				unsetEnv(t, "DISCORD_WEBHOOK_URL_FILE")
-			},
-			check: func(t *testing.T, cfg Config) {
-				if !hasToken(cfg, "plain-only-beat-token") || cfg.WebhookURL.Reveal() != "https://discord.example/hook" {
-					t.Fatalf("BeatToken = %q, WebhookURL = %q, want both read from their plain variables", tokenSummary(cfg), cfg.WebhookURL.Reveal())
-				}
-			},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			setValidLoadEnv(t)
-			tc.setup(t)
-
-			rec := capture.Default(t)
-
-			cfg, err := Load(maxNodeNameBytes)
-			if tc.wantErr != (err != nil) {
-				t.Fatalf("Load() error = %v, want an error: %v", err, tc.wantErr)
-			}
-			if rec.Contains("the plain variable is ignored") {
-				t.Errorf("Load() advised unsetting the plain variable: %v; the advice is only true when a _FILE channel supplied the credential and the configuration then ran, so here it tells the operator to delete a credential still in use", rec.Messages())
-			}
-			if tc.check != nil {
-				tc.check(t, cfg)
-			}
-		})
-	}
-}
-
 func TestLoadRejectsUnreadableBeatTokenFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-beat-token")
 	setValidLoadEnv(t)
@@ -980,9 +776,6 @@ func TestLoadRejectsUnreadableBeatTokenFile(t *testing.T) {
 
 func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "beat-token")
-	// envx judges blankness on the whitespace-trimmed content (even though it
-	// returns the value itself untrimmed), so a whitespace-only file is the
-	// same condition as a zero-byte one.
 	if err := os.WriteFile(tokenFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1285,11 +1078,11 @@ func TestLoadRejectsBlankWebhookFileVar(t *testing.T) {
 }
 
 // TestLoadRejectsAWebhookWithNothingVisible pins the webhook refusal for a
-// value with nothing visible left after knell's trim. envx judges a secret file
-// blank with strings.TrimSpace, which does not count U+200B or U+FEFF as space,
-// so such a file arrives as a VALUE and only knell's own trim empties it. A
-// file-borne value is blamed on the file, even with a working plain variable
-// beside it, since the file wins and the plain variable is not the fault.
+// value with nothing visible in it. envx refuses whitespace and format
+// characters such as U+200B itself; a control character such as U+0001 it
+// passes on as a value, and only knell's own trim empties it. A file-borne value
+// is blamed on the file, even with a working plain variable beside it, since the
+// file wins and the plain variable is not the fault.
 func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1298,9 +1091,11 @@ func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
 		fromFile bool
 		want     error
 	}{
-		{name: "plain variable holding only spaces", plain: "  ", want: errWebhookSetButEmpty},
-		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, want: errWebhookFileHasNothingVisible},
-		{name: "zero-width file beside a valid plain URL", plain: "https://discord.example/hook", file: "\u200b\n", fromFile: true, want: errWebhookFileHasNothingVisible},
+		{name: "plain variable holding only spaces", plain: "  ", want: errWebhookBlank},
+		{name: "plain variable holding only a control character", plain: "\x01", want: errWebhookBlank},
+		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, want: envx.ErrBlankSecret},
+		{name: "secret file holding only a control character", file: "\x01\n", fromFile: true, want: errWebhookFileHasNothingVisible},
+		{name: "control-character file beside a valid plain URL", plain: "https://discord.example/hook", file: "\x01\n", fromFile: true, want: errWebhookFileHasNothingVisible},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1325,10 +1120,10 @@ func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("error = %v, want %v: the refusal must name the channel that delivered nothing", err, tt.want)
 			}
-			if tt.fromFile && strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is set but empty") {
+			if tt.fromFile && errors.Is(err, errWebhookBlank) {
 				t.Errorf("error = %q blames DISCORD_WEBHOOK_URL, but the file supplied the value", err)
 			}
-			if tt.fromFile && (!strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") ||
+			if errors.Is(tt.want, errWebhookFileHasNothingVisible) && (!strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") ||
 				!plainWebhookKey.MatchString(err.Error()) ||
 				!strings.Contains(err.Error(), "Put the HTTPS URL for DISCORD_WEBHOOK_URL in that file")) {
 				t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE and DISCORD_WEBHOOK_URL named as separate words with the remedy to put the URL in that file", err)
@@ -2390,10 +2185,7 @@ func tokenLine(cfg Config, token string) string {
 // error.
 func mustBeatTokens(t *testing.T, raw string) BeatTokens {
 	t.Helper()
-	tokens, _, err := parseBeatTokens(raw, []Beat{{ID: "api", Deadline: time.Hour}})
-	if err != nil {
-		t.Fatalf("parseBeatTokens: %v", err)
-	}
+	tokens, _ := parseBeatTokens(raw, []Beat{{ID: "api", Deadline: time.Hour}})
 	return tokens
 }
 
