@@ -38,10 +38,10 @@ func covering(tokens BeatTokens, token string) []string {
 
 // TestParseBeatTokensGivesEachTokenItsOwnBeats pins the grammar: one entry per
 // line, split at the first colon, a "+" set of ids, blank lines skipped, the
-// token kept byte for byte, commas and colons included.
+// token kept byte for byte, its trailing = signs included.
 func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 	t.Parallel()
-	raw := "\n  backup + offsite :" + tokenA + "\n\n watchdog:" + tokenB + ",with:comma\n"
+	raw := "\n  backup + offsite :" + tokenA + "\n\n watchdog:" + tokenB + "==\n"
 	tokens, drops := parseBeatTokens(raw, tokenBeats)
 	if len(drops.lines) > 0 || len(drops.uncovered) > 0 {
 		t.Errorf("drops = %+v, want none", drops)
@@ -49,8 +49,8 @@ func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 	if got := covering(tokens, tokenA); !slices.Equal(got, []string{"backup", "offsite"}) {
 		t.Errorf("token A covers %v, want [backup offsite]", got)
 	}
-	if got := covering(tokens, tokenB+",with:comma"); !slices.Equal(got, []string{"watchdog"}) {
-		t.Errorf("token B, with a comma and a colon inside, covers %v, want [watchdog]: only a line break separates entries and only the first colon splits one", got)
+	if got := covering(tokens, tokenB+"=="); !slices.Equal(got, []string{"watchdog"}) {
+		t.Errorf("token B with its = padding covers %v, want [watchdog]", got)
 	}
 	if got := covering(tokens, tokenB); got != nil {
 		t.Errorf("a prefix of token B covers %v, want nothing: the token is compared byte for byte", got)
@@ -90,6 +90,12 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 		"an invisible":          {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"invalid UTF-8":         {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"too long":              {raw: all + strings.Repeat("a", maxTokenLength+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a colon in the token":  {raw: all + tokenA + ":more\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a comma in the token":  {raw: all + "aaaaaaaa,bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a non-ASCII letter":    {raw: all + "aaaaaaaa\u00e9bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an = inside":           {raw: all + "aaaaaaaa=bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"only = signs":          {raw: all + strings.Repeat("=", minTokenLength) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"every token68 symbol":  {raw: all + "AZaz09-._~+/aaaa==", kept: []string{"AZaz09-._~+/aaaa=="}},
 		"a CRLF file":           {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
 		"a repeated token":      {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
 		"a beat left uncovered": {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
@@ -196,6 +202,7 @@ func FuzzParseBeatTokens(f *testing.F) {
 		tokenA + ":backup",
 		"*:" + tokenA,
 		"backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB,
+		"backup:" + tokenA + ":more",
 		"backup+offsite+watchdog:" + tokenA + "\nbackup:" + tokenA,
 		"",
 	} {

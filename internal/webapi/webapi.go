@@ -22,10 +22,6 @@ import (
 // attribute; every path knell legitimately serves is short.
 const loggedPathCap = 128
 
-// bearerScheme is the Authorization scheme senders present the beat token
-// under, matched without regard to case (RFC 9110 section 11.1).
-const bearerScheme = "Bearer"
-
 // beatsNamespace is the path every beats row sits under.
 const beatsNamespace = "/api/beats"
 

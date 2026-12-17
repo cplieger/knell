@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/knell/internal/notify"
 )
 
@@ -96,24 +97,26 @@ func unsetEnv(t *testing.T, key string) {
 	}
 }
 
-// authEchoServer starts a throwaway server that echoes the Authorization header
-// it received back in X-Echo, so a test can compare what the wire carried
-// against whether parseBeatTokens keeps it.
+// authEchoServer starts a throwaway server that reads the Authorization header
+// with textsafe.BearerCredential, as webapi's guard does, and echoes the
+// credential it read in X-Presented, absent when the reader refuses the header.
 func authEchoServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Echo", r.Header.Get("Authorization"))
+		if credential, ok := textsafe.BearerCredential(r.Header); ok {
+			w.Header().Set("X-Presented", credential)
+		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-// echoAuthHeader sends "Bearer "+token to srv and reports the Authorization
-// value the server actually read, or the error the client refused to send it
-// with. One definition of "what the transport carries" for every test that uses
-// the wire itself as its oracle, so they cannot come to measure different
-// things.
-func echoAuthHeader(t *testing.T, srv *httptest.Server, token string) (string, error) {
+// presentedOverTheWire sends "Bearer "+token to srv and reports the credential
+// the guard's reader took from the request, "" when it refused the header, or
+// the error the client refused to send it with. One definition of "what a
+// sender presents" for every test that uses the wire as its oracle, so they
+// cannot come to measure different things.
+func presentedOverTheWire(t *testing.T, srv *httptest.Server, token string) (string, error) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	if err != nil {
@@ -124,11 +127,11 @@ func echoAuthHeader(t *testing.T, srv *httptest.Server, token string) (string, e
 	if doErr != nil {
 		return "", doErr
 	}
-	echoed := resp.Header.Get("X-Echo")
+	presented := resp.Header.Get("X-Presented")
 	if closeErr := resp.Body.Close(); closeErr != nil {
 		t.Errorf("closing body: %v", closeErr)
 	}
-	return echoed, nil
+	return presented, nil
 }
 
 func TestParseBeats(t *testing.T) {
@@ -581,9 +584,8 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	assertBeatTokenLinesDropped(t, rec, "[1]", 1, "shorty")
 	// Every number in a message must be a bound: the token's own length is an
 	// attribute of a live credential, and this text ships to the log store.
-	// The 8 of UTF-8 names an encoding, not a count.
 	for _, msg := range rec.Messages() {
-		for _, run := range digitRuns(strings.ReplaceAll(msg, "UTF-8", "")) {
+		for _, run := range digitRuns(msg) {
 			if run != strconv.Itoa(minTokenLength) && run != strconv.Itoa(maxTokenLength) {
 				t.Errorf("a warning carries the number %q: %q; only the %d and %d-byte bounds may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
 					run, msg, minTokenLength, maxTokenLength)
@@ -1196,7 +1198,7 @@ func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 
 // TestLoadDropsAPaddedFileBorneBeatToken pins the _FILE half of the padded
 // token drop: envx returns a file's content as written apart from one trailing
-// line ending, so padded bytes reach NewTokenSet and both channels drop the
+// line ending, so padded bytes reach the token68 check and both channels drop the
 // same value, never a trimmed copy. The trailing-newline cases prove that line
 // ending does not rescue a padded value: `printf '%s\n'` passes, `printf '%s
 // \n'` does not.
@@ -1233,10 +1235,10 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 	}
 }
 
-// TestLoadDropsANonASCIISpaceEdgedBeatToken pins NewTokenSet's edge rule,
-// which is strings.TrimSpace's: a token with a Unicode space such as NBSP at an
-// edge is dropped too, though net/textproto would carry it. Eight NBSPs make
-// exactly 16 bytes, clearing knell's own length floor.
+// TestLoadDropsANonASCIISpaceEdgedBeatToken pins that a token of Unicode
+// spaces such as NBSP is dropped too, though net/textproto would carry it: NBSP
+// is outside token68. Eight NBSPs make exactly 16 bytes, clearing knell's own
+// length floor.
 func TestLoadDropsANonASCIISpaceEdgedBeatToken(t *testing.T) {
 	const token = "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0"
 	if len(token) != minTokenLength {
@@ -1257,45 +1259,11 @@ func TestLoadDropsANonASCIISpaceEdgedBeatToken(t *testing.T) {
 	assertBeatTokenLinesDropped(t, rec, "[1]", 1, token)
 }
 
-// TestLoadKeepsABeatTokenWithInteriorASCIIWhitespaceArmed pins the SCOPE of the
-// padding refusal through Load: it is an EDGE rule, and a space or tab INSIDE the
-// credential is accepted and stored verbatim, since net/textproto delivers an
-// interior SP or HTAB untouched. Refusing them anywhere, the shape a "harden the
-// credential" edit reaches for, stops an observer with a passphrase-style token
-// from starting at all.
-func TestLoadKeepsABeatTokenWithInteriorASCIIWhitespaceArmed(t *testing.T) {
-	// Serial (t.Setenv forbids t.Parallel). A space AND a tab, both interior,
-	// and 20 bytes so the value clears the minTokenLength floor on its own.
-	const token = "unit test beat\ttoken"
-	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+token)
-	unsetEnv(t, "BEAT_TOKENS_FILE")
-
-	cfg, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want accepted: HTTP normalizes only the EDGES of a field value, so an interior space or tab reaches the verifier untouched and refusing it fails startup on a working credential", token, err)
-	}
-	if !hasToken(cfg, token) {
-		t.Errorf("BeatToken = %q, want %q verbatim: webapi compares against \"Bearer \"+token, so collapsing or stripping an interior byte arms the gate for a value no sender presents and one deadline later every beat posts a false MISSING notice", tokenSummary(cfg), token)
-	}
-	// The transport is the oracle, not this package's own cutset: the accepted
-	// token has to come back off the wire byte for byte, or accepting it was the
-	// mistake rather than refusing it.
-	srv := authEchoServer(t)
-	echoed, doErr := echoAuthHeader(t, srv, token)
-	if doErr != nil {
-		t.Fatalf("the accepted token could not be sent at all: %v", doErr)
-	}
-	if want := "Bearer " + token; echoed != want {
-		t.Errorf("the wire delivered %q, want %q: an accepted token the transport alters is as unpresentable as one it refuses", echoed, want)
-	}
-}
-
-// TestLoadDropsABeatTokenNoSenderCanPresentAsRead pins that a token HTTP
-// forbids a byte of in a field value, or one the operator cannot read as
-// configured, is dropped at its line, never kept: armed with it, every ping on
-// that line would 401 and its beats go missing. Every fixture clears the length
-// floor, so the byte rule is what drops it.
+// TestLoadDropsABeatTokenNoSenderCanPresentAsRead pins that a token outside
+// token68, which textsafe.BearerCredential, the ping's reader, never presents,
+// is dropped at its line, never kept: armed with it, every ping on that line
+// would 401 and its beats go missing. Every fixture clears the length floor,
+// so the character rule is what drops it.
 func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 	tests := map[string]string{
 		"interior carriage":        "unit-test\rbeat-token",
@@ -1305,8 +1273,9 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 		"trailing delete byte":     "unit-test-beat-token\x7f",
 		"trailing carriage return": "unit-test-beat-token\r",
 		"a control byte in spaces": "\u00a0\x01\u00a0unit-test-beat",
-		// HTTP carries these bytes, but the operator cannot read them in the
-		// token they hold.
+		// HTTP carries these bytes, but they are outside token68.
+		"interior space":      "unit-test beat-token",
+		"interior tab":        "unit-test\tbeat-token",
 		"zero-width space":    "unit-test\u200bbeat-token",
 		"bidi override":       "unit-test\u202ebeat-token",
 		"leading byte order":  "\ufeffunit-test-beat-token",
@@ -1398,7 +1367,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 
 // assertBeatTokenLinesDropped asserts one BEAT_TOKENS lines-dropped warning
 // naming the setting, lines, rendered as slog renders []int, count as
-// dropped_count, the repeated-token outcome and the UTF-8 rule, and that no
+// dropped_count, the repeated-token outcome and the token68 rule, and that no
 // record holds any of secrets.
 func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, count int, secrets ...string) {
 	t.Helper()
@@ -1409,8 +1378,8 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
 		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
 	}
-	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "valid UTF-8, and used on no other line") != 1 {
-		t.Errorf("the drop warning omits the repeated-token outcome or a token rule NewTokenSet enforces: %v", rec.Messages())
+	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "bytes of ASCII letters, digits and - . _ ~ + /, optionally ending in = signs") != 1 {
+		t.Errorf("the drop warning omits the repeated-token outcome or the token68 rule: %v", rec.Messages())
 	}
 	for _, secret := range secrets {
 		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
@@ -1419,24 +1388,24 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 	}
 }
 
-// TestKeptBeatTokenAgreesWithTheTransportForEveryASCIIByte sweeps every ASCII
-// byte in the interior of a token against the transport, the only oracle for
-// it. Both directions of a divergence are silent: a byte wrongly KEPT arms a
+// TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte sweeps every ASCII
+// byte in the interior of a token against the wire read by
+// textsafe.BearerCredential, the ping's reader, the only oracle for it. Both
+// directions of a divergence are silent: a byte wrongly KEPT arms a
 // gate no sender can present (every ping 401s and every beat goes falsely
 // missing one deadline later), and a byte wrongly DROPPED refuses a working
-// sender. LF is skipped: it ends the line. A byte from 0x80 up is refused by design whatever the
-// wire carries: alone it is invalid UTF-8.
-func TestKeptBeatTokenAgreesWithTheTransportForEveryASCIIByte(t *testing.T) {
+// sender. LF is skipped: it ends the line.
+func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 	srv := authEchoServer(t)
 	for b := range 0x80 {
 		if b == '\n' {
 			continue
 		}
 		token := "unit-test" + string([]byte{byte(b)}) + "beat-token"
-		echoed, doErr := echoAuthHeader(t, srv, token)
-		carried := doErr == nil && echoed == "Bearer "+token
-		if kept := mustBeatTokens(t, "api:"+token).Set.Len() == 1; kept != carried {
-			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the transport carried it verbatim = %v (err=%v echo=%q); the two must agree or knell either arms an unpresentable token or drops a working one", b, kept, carried, doErr, echoed)
+		presented, doErr := presentedOverTheWire(t, srv, token)
+		readable := doErr == nil && presented == token
+		if kept := mustBeatTokens(t, "api:"+token).Set.Len() == 1; kept != readable {
+			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the reader presents it verbatim = %v (err=%v presented=%q); the two must agree or knell either arms an unpresentable token or drops a working one", b, kept, readable, doErr, presented)
 		}
 	}
 }

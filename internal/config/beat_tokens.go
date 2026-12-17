@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/textsafe"
 )
 
 // MaxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
@@ -84,7 +85,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 // what the senders lose.
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
-		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes with no whitespace at either edge, no control or invisible character, valid UTF-8, and used on no other line",
+		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes of ASCII letters, digits and - . _ ~ + /, optionally ending in = signs, and used on no other line",
 			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
 			"dropped_count", len(drops.lines), "source", string(src))
 	}
@@ -100,9 +101,8 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 
 // parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
 // split at the first colon, where <beats> is one beat id or several joined
-// with "+". Blank lines are skipped. A line break is the only separator,
-// because NewTokenSet drops a token holding CR or LF. A line with no colon, a
-// beat not in BEATS, a token under minTokenLength, a line past
+// with "+". Blank lines are skipped. A line with no colon, a beat not in
+// BEATS, a token under minTokenLength or outside token68, a line past
 // MaxBeatTokenEntries and every token NewTokenSet drops are left out by line
 // number, never a byte, since a line written token-first puts the secret where
 // the beat ids belong.
@@ -151,11 +151,12 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 }
 
 // parseBeatTokenEntry parses one <beats>:<token> line into its beat ids and its
-// token, or reports false for a line with no colon, a beat not in BEATS or a
-// token shorter than minTokenLength.
+// token, or reports false for a line with no colon, a beat not in BEATS, or a
+// token shorter than minTokenLength or one textsafe.IsToken68 refuses: the
+// ping's reader, textsafe.BearerCredential, never presents such a token.
 func parseBeatTokenEntry(line string, configured map[string]bool) (ids []string, token string, ok bool) {
 	left, token, found := strings.Cut(line, ":")
-	if !found || len(token) < minTokenLength {
+	if !found || len(token) < minTokenLength || !textsafe.IsToken68(token) {
 		return nil, "", false
 	}
 	ids, ok = parseBeatSet(left, configured)

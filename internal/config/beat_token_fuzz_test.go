@@ -8,13 +8,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/textsafe"
 )
 
 // FuzzKeptBeatTokenReachesTheVerifier pins the invariant the BEAT_TOKENS gate
 // rests on: every token parseBeatTokens KEEPS reaches webapi's verifier as the operator configured it,
 // or every ping 401s and one deadline later every beat posts a false MISSING
-// notice. The oracle is a header round trip, not this package's own rules, so
-// it covers the mixed and multi-byte edges no table enumerates.
+// notice. The oracle is a header round trip read by textsafe.BearerCredential,
+// the ping's reader, not this package's own rules, so it covers the mixed and
+// multi-byte edges no table enumerates.
 func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 	for _, seed := range []string{
 		"unit-test-beat-token",
@@ -38,6 +41,10 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 		"secret\u200b",
 		"\ufeffsecret",
 		"t\u00f6k\u00e9n-with-h\u00efgh-bytes",
+		"token-with:a-colon-inside",
+		"token-with,a-comma-inside",
+		"padded-token-value==",
+		"================",
 	} {
 		f.Add(seed)
 	}
@@ -64,6 +71,9 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 		}
 		if want := "Bearer " + token; got != want {
 			t.Fatalf("accepted token %q: the wire delivers %q while webapi compares against %q; the configured value and the authenticating value differ, so every ping 401s and one deadline later every beat posts a false MISSING notice", token, got, want)
+		}
+		if read, ok := textsafe.BearerCredential(http.Header{"Authorization": {got}}); !ok || read != token {
+			t.Fatalf("accepted token %q, which textsafe.BearerCredential, the ping's reader, reads from the wire as %q (ok %v): every ping 401s and one deadline later every beat posts a false MISSING notice", token, read, ok)
 		}
 	})
 }

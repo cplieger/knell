@@ -7,13 +7,13 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -97,18 +97,11 @@ type beatGuard struct {
 
 var _ httpwire.Guard = (*beatGuard)(nil)
 
-// verdictOf matches r's bearer token against every configured token and
-// reads the routed id. The header follows RFC 6750 section 2.1: one
-// Authorization line, the scheme in any case (RFC 9110 section 11.1), one or
-// more spaces, then the token.
+// verdictOf matches the bearer credential textsafe.BearerCredential reads
+// from r against every configured token and reads the routed id.
 func (g *beatGuard) verdictOf(r *http.Request) (v verdict, entry int) {
-	lines := r.Header.Values("Authorization")
-	if len(lines) != 1 {
-		return verdictNone, -1
-	}
-	scheme, presented, ok := strings.Cut(lines[0], " ")
-	presented = strings.TrimLeft(presented, " ")
-	if !ok || !strings.EqualFold(scheme, bearerScheme) || presented == "" {
+	presented, ok := textsafe.BearerCredential(r.Header)
+	if !ok {
 		return verdictNone, -1
 	}
 	i, ok := g.tokens.Match(presented)
