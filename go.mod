@@ -13,7 +13,7 @@ require (
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.5
 	github.com/cplieger/go/slogx v1.2.0-dev.6
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.54
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.65
 )
 
 require (
@@ -22,7 +22,7 @@ require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.7 // indirect
 	github.com/cplieger/go/jsonx v1.2.0-dev.10 // indirect
 	github.com/cplieger/go/pathinside v1.2.0-dev.4 // indirect
-	github.com/cplieger/go/sealed/v2 v2.0.0-dev.10 // indirect
+	github.com/cplieger/go/sealed/v2 v2.0.0-dev.11 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.30 // indirect
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.13 // indirect
 	github.com/cplieger/go/textsafe v1.2.0-dev.3 // indirect
