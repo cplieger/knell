@@ -67,15 +67,14 @@ cron-backup:3f9c0a1b2c3d4e5f6a7b8c9d0e1f2a3b
 backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 ```
 
-- Each line is `<beats>:<token>`, where `<beats>` is one id from `BEATS`, or several joined with `+` for a sender that pings each of them. The line splits at its first colon.
+- Each line is `<beats>:<token>`, where `<beats>` is one id from `BEATS`, or several joined with `+` for a sender that pings each of them. The line splits at its first colon, so write the beat ids first.
 - A token pings only the beats its line names. A valid token on another beat is answered `403 beat_not_allowed`.
 - Every beat in `BEATS` needs a line. knell logs a warning naming each beat that no kept line covers, and reports that beat missing at its deadline.
-- One token may not appear on two lines, because it would ping the beats of both. knell keeps the first of those lines that no other rule drops, and drops the rest. The token then pings only the beats of the line knell kept. Two lines may name one beat, which lets you move a job to a new token without a gap.
-- Blank lines are skipped. knell takes at most 128 lines in all, whatever beats they name, and drops any later line. A line another rule on this list drops does not count toward the 128, except a repeated token or one over 512 characters, which does.
+- Give each token one line. When a token appears on several lines, knell keeps the first of them that no other rule drops. It drops the others, and the token pings only the beats of the line it kept. Two lines may name one beat, which lets you move a job to a new token without a gap.
+- Blank lines are skipped. knell takes at most 128 lines in all, whatever beats they name, and drops any later line. A line counts toward the 128 when it has a colon, beat ids from `BEATS` and a token of at least 16 allowed characters. It counts even when its token repeats an earlier one or is over 512 characters.
 - Each token is one or more ASCII letters, digits or `-`, `.`, `_`, `~`, `+` and `/` characters, followed by any number of `=` signs, 16 to 512 characters in all, the `=` signs included. This is the token68 form a bearer token takes in an `Authorization` header. `openssl rand -hex 16` makes a 32-character token.
-- Each token is checked exactly as written. One holding any other character, such as a colon, a comma, a space, a tab, a carriage return or a non-ASCII letter, is dropped, and so is one with a character other than `=` after its first `=` sign, or one made only of `=` signs.
-- Save a token file with LF line endings. In a file with CRLF endings every nonblank line but the last keeps its carriage return, and knell drops it.
-- Put the beat ids before the token. A line written token first, `<token>:<beat>`, normally names no beat in `BEATS`, so knell drops it.
+- Each token is checked exactly as written. knell drops a token holding any other character, such as a colon, a comma, a space, a tab, a carriage return or a non-ASCII letter. It also drops a token with a character other than `=` after its first `=` sign, and one made only of `=` signs.
+- Save a token file with LF line endings. knell removes one line ending at the end of the file, and a carriage return left after any other token makes knell drop that line.
 
 knell drops a line that breaks one of these rules and starts with the rest. It logs one `BEAT_TOKENS lines dropped` warning, whose `lines` field holds the first four dropped line numbers, never a token, and `dropped_count` the total. A sender whose line was dropped gets `401`, or, if its token repeats a kept line, is held to that line's beats. When knell keeps no line, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
 
@@ -87,7 +86,7 @@ LC_ALL=C awk '/^[ \t\r\v\f]*$/ {next} {t = substr($0, index($0, ":") + 1)} !inde
 
 In compose, write several lines as a YAML block, `BEAT_TOKENS: |`. Prefer `BEAT_TOKENS_FILE` with a Docker secret, so the tokens stay out of `docker inspect` output.
 
-knell drops such a token instead of trimming or repairing it. It reads a ping's `Authorization: Bearer` header with the same token68 character rule, so a token outside it could never match.
+knell drops a token that breaks these rules instead of trimming or repairing it. It reads a ping's `Authorization: Bearer` header with the same token68 character rule, so a token outside it could never match.
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 
