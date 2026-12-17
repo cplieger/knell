@@ -1165,8 +1165,8 @@ func TestLoadTrimsPaddedPlainWebhook(t *testing.T) {
 
 // TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
 // whitespace is dropped rather than trimmed: the space is outside token68, and
-// trimming " secret" to "secret" would arm the gate for a value the operator
-// never set.
+// trimming " unit-test-beat-token" to "unit-test-beat-token" would arm the gate
+// for a value the operator never set.
 func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 	tests := map[string]string{
 		"leading space":  " unit-test-beat-token",
@@ -1355,7 +1355,7 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
 		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
 	}
-	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs") != 1 {
+	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only the beats of its first kept line") != 1 || rec.CountLevel(slog.LevelWarn, "one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs") != 1 {
 		t.Errorf("the drop warning omits the repeated-token outcome or the token68 rule: %v", rec.Messages())
 	}
 	for _, secret := range secrets {
