@@ -37,9 +37,10 @@ type tokenDrops struct {
 	uncovered []string
 }
 
-// errBeatTokensBlank and errBeatTokensRequired are the two diagnoses a
-// BEAT_TOKENS with no token gets, kept apart because the operator's next move
-// differs: a blank value, empty included, came from somewhere; an unset one did not.
+// errBeatTokensBlank and errBeatTokensRequired are the two diagnoses for a
+// BEAT_TOKENS that envx finds blank or unset, kept apart because the operator's
+// next move differs: a blank value, empty included, came from somewhere; an
+// unset one did not. A value that parses to no token gets a WARN instead.
 var (
 	errBeatTokensBlank    = errors.New("BEAT_TOKENS holds no visible character. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
 	errBeatTokensRequired = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
@@ -64,7 +65,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	raw, src, err := resolveSecret("BEAT_TOKENS", errBeatTokensBlank, errBeatTokensRequired)
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
-		if src == envx.SecretSourceNone && removedBeatTokenSet() {
+		if (errors.Is(err, errBeatTokensRequired) || errors.Is(err, errBeatTokensBlank)) && removedBeatTokenSet() {
 			err = fmt.Errorf("%w. BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
 		return BeatTokens{}, src, err

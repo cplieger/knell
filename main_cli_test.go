@@ -22,8 +22,8 @@ import (
 const reexecMain = "knell-test-reexec-main"
 
 // TestMain re-executes the test binary as knell itself when its first
-// argument is reexecMain, so main()'s argv dispatch, which ends in os.Exit on
-// every branch, can be observed from a child process. The sentinel is removed
+// argument is reexecMain, so main()'s argv dispatch can be observed from a
+// child process. The sentinel is removed
 // before main() reads os.Args. Otherwise it clears knell's settings, so an
 // ambient value cannot change which gate a fixture reaches, and runs the
 // package's tests. The child keeps the environment its parent composed.
@@ -129,8 +129,9 @@ func runMain(t *testing.T, env []string, args ...string) (int, string) {
 
 // servingKnell is one knell child that has reported its bound listeners: the
 // process, the ping and operations addresses it bound, and its stderr, which
-// one goroutine reads into lines for the child's whole life, independently of
-// the health poll. lines and scanErr may be read only after drained is closed.
+// one goroutine reads into lines independently of the health poll until the
+// pipe closes; after a read error it keeps scanErr and discards the rest.
+// lines and scanErr may be read only after drained is closed.
 type servingKnell struct {
 	cmd     *exec.Cmd
 	addr    string
@@ -143,9 +144,9 @@ type servingKnell struct {
 	waitErr  error
 }
 
-// reap waits for the stderr drain, then for the child, and returns the exit
-// result. Only the first call waits: cmd.Wait closes the pipe the drain reads,
-// and a second Wait on a reaped child is an error.
+// reap waits for the stderr drain, then for the child, once, and gives every
+// caller that exit result: cmd.Wait closes the pipe the drain reads, and a
+// reaped child cannot be waited for again.
 func (k *servingKnell) reap() error {
 	k.reapOnce.Do(func() {
 		<-k.drained
@@ -155,8 +156,8 @@ func (k *servingKnell) reap() error {
 }
 
 // interrupt asks the child for a graceful stop, then returns every line it
-// logged and its exit result. A failed stderr read fails the test first, so it
-// never reads as the child's last line.
+// logged and its exit result. A failed stderr read stops the test before its
+// caller reads the log; startServingKnell's Cleanup reports it.
 func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
 	t.Helper()
 	if err := k.cmd.Process.Signal(os.Interrupt); err != nil {
@@ -164,31 +165,50 @@ func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
 	}
 	err := k.reap()
 	if k.scanErr != nil {
-		t.Fatalf("reading knell's stderr: %v; log so far:\n%s", k.scanErr, strings.Join(k.lines, "\n"))
+		t.FailNow()
 	}
 	return k.lines, err
 }
 
-// msgOf returns the msg value of one slog text line, unquoted, or "" when the
-// line has none.
-func msgOf(line string) string {
-	_, rest, ok := strings.Cut(line, " msg=")
-	if !ok {
-		return ""
+// logFields parses one slog text line into its top-level key=value fields,
+// unquoting quoted keys and values, so text inside a quoted field never reads
+// as a field. A malformed line yields the fields before the fault.
+func logFields(line string) map[string]string {
+	fields := map[string]string{}
+	rest := line
+	for {
+		rest = strings.TrimLeft(rest, " ")
+		if rest == "" {
+			return fields
+		}
+		key, after, ok := cutLogToken(rest, "= ")
+		if !ok || !strings.HasPrefix(after, "=") {
+			return fields
+		}
+		value, after, ok := cutLogToken(after[1:], " ")
+		if !ok {
+			return fields
+		}
+		fields[key] = value
+		rest = after
 	}
-	if !strings.HasPrefix(rest, `"`) {
-		value, _, _ := strings.Cut(rest, " ")
-		return value
+}
+
+// cutLogToken splits s after its first token: a Go-quoted string, unquoted, or
+// the bytes before the first of stops.
+func cutLogToken(s, stops string) (token, rest string, ok bool) {
+	if strings.HasPrefix(s, `"`) {
+		quoted, err := strconv.QuotedPrefix(s)
+		if err != nil {
+			return "", "", false
+		}
+		token, err = strconv.Unquote(quoted)
+		return token, s[len(quoted):], err == nil
 	}
-	quoted, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		return ""
+	if i := strings.IndexAny(s, stops); i >= 0 {
+		return s[:i], s[i:], true
 	}
-	value, err := strconv.Unquote(quoted)
-	if err != nil {
-		return ""
-	}
-	return value
+	return s, "", true
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
@@ -216,9 +236,14 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	}
 
 	child := &servingKnell{cmd: cmd, drained: make(chan struct{})}
+	// The one place a stderr read error is reported, whichever path ended the
+	// test: the drain is complete once reap returns.
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_ = child.reap()
+		if child.scanErr != nil {
+			t.Errorf("reading knell's stderr: %v; log so far:\n%s", child.scanErr, strings.Join(child.lines, "\n"))
+		}
 	})
 	// ready closes at the first "listening" line, with addr and opsAddr set
 	// from it when it parses, or when the scan stops, so a failed read ends the
@@ -232,13 +257,9 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 		for scanner.Scan() {
 			line := scanner.Text()
 			child.lines = append(child.lines, line)
-			if _, rest, found := strings.Cut(line, "msg=listening addr="); found && !heard {
+			if fields := logFields(line); !heard && fields["msg"] == "listening" {
 				heard = true
-				if fields := strings.Fields(rest); len(fields) > 1 {
-					if ops, ok := strings.CutPrefix(fields[1], "ops_addr="); ok {
-						child.addr, child.opsAddr = fields[0], ops
-					}
-				}
+				child.addr, child.opsAddr = fields["addr"], fields["ops_addr"]
 				announce()
 			}
 		}
@@ -252,7 +273,7 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	if child.addr == "" || child.opsAddr == "" {
 		_ = cmd.Process.Kill()
 		<-child.drained
-		t.Fatalf("knell never reported a bound listener (stderr read error: %v); log:\n%s", child.scanErr, strings.Join(child.lines, "\n"))
+		t.Fatalf("knell never reported a bound listener; log:\n%s", strings.Join(child.lines, "\n"))
 	}
 	waitForHealthyWithin(t, child.opsAddr, 10*time.Second)
 	return child
@@ -357,7 +378,7 @@ func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 	if !strings.Contains(log, `msg="shutting down"`) {
 		t.Errorf("log never announced the shutdown:\n%s", log)
 	}
-	if last := lines[len(lines)-1]; msgOf(last) != "stopped" {
+	if last := lines[len(lines)-1]; logFields(last)["msg"] != "stopped" {
 		t.Errorf("last log line = %q, want the clean-stop line; without it a stop that finished under its own power and one killed at the container stop timeout leave identical logs. log:\n%s", last, log)
 	}
 }

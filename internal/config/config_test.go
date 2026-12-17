@@ -316,10 +316,14 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 
 	t.Setenv("BEATS", "api:20m")
 	for name, value := range map[string]string{"empty": "", "only whitespace": " \t"} {
-		t.Setenv("DISCORD_WEBHOOK_URL", value)
-		if _, err := Load(maxNodeNameBytes); err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) {
-			t.Errorf("Load() with an %s DISCORD_WEBHOOK_URL error = %v, want errWebhookBlank over envx.ErrBlankSecret: a set variable came from somewhere, so the refusal points at what delivered it", name, err)
-		}
+		t.Run("DISCORD_WEBHOOK_URL "+name, func(t *testing.T) {
+			t.Setenv("DISCORD_WEBHOOK_URL", value)
+			_, err := Load(maxNodeNameBytes)
+			if err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) ||
+				!strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL holds no visible character.") {
+				t.Errorf("Load() error = %v, want the blank diagnosis over envx.ErrBlankSecret: a set variable came from somewhere, so the refusal points at what delivered it", err)
+			}
+		})
 	}
 
 	t.Setenv("DISCORD_WEBHOOK_URL", "not-a-url")

@@ -66,8 +66,8 @@ func main() {
 		slog.Error("knell exited with error", "error", err)
 		os.Exit(exitCode(err))
 	}
-	// Logged before the drain, so a clean stop and a SIGKILLed one leave
-	// identical logs without this line.
+	// Logged once run has drained, so a stop that finished and one killed at
+	// the container stop timeout differ by this line.
 	slog.Info("stopped")
 }
 

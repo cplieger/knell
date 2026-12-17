@@ -86,17 +86,17 @@ knell drops a token with whitespace at an edge instead of trimming it. HTTP stri
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 
-knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS` unset and one of them set, the refusal says so. With both set, knell starts and warns you to unset the old one.
+knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS` unset or blank and one of them set, the refusal says so. With a usable `BEAT_TOKENS` and one of them set, knell starts and warns you to unset the old one.
 
 ## Secret files
 
 `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
 
-- A `_FILE` variable that is set but empty, names a missing or unreadable file, or names a file holding only spaces or invisible characters stops startup. Only an unset `_FILE` falls back to the plain variable.
+- A `_FILE` variable that is set but empty, names a missing or unreadable file, or names a file that is empty or holds only whitespace, Unicode format characters or variation selectors stops startup. Only an unset `_FILE` falls back to the plain variable.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. One trailing line ending is removed.
-- When both the `_FILE` variable and the plain variable are set to a value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
-- With the `_FILE` variable unset, a plain variable that is empty or holds only spaces or invisible characters stops startup with an error saying it holds no visible character. Only a variable that is not set at all gets the error saying it is required.
+- When both the `_FILE` variable and the plain variable are set, even to an empty value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
+- With the `_FILE` variable unset, a plain variable that is empty or holds only whitespace, Unicode format characters or variation selectors stops startup with an error saying it holds no visible character. The error saying it is required means both the plain variable and its `_FILE` variable are unset.
 
 ## Node name
 
@@ -151,7 +151,7 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a `NODE_NAME` over 256 bytes,
 - an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
 - a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
-- a `BEAT_TOKENS` that is unset or empty,
+- no `BEAT_TOKENS` to read: `BEAT_TOKENS_FILE` unset and `BEAT_TOKENS` unset, empty or blank,
 - a `_FILE` variable that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
 - a listen address it cannot bind.

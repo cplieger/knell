@@ -392,8 +392,9 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair, returning the channel that answered, and puts this package's diagnosis
 // in front of envx's error: missing for KEY and KEY_FILE both unset, blank for
-// a KEY that is empty or has no visible character, and secretFileError's for a
-// present KEY_FILE that cannot be used, which never falls back to KEY.
+// a KEY that is empty or has no visible character while KEY_FILE is unset, and
+// secretFileError's for a present KEY_FILE that cannot be used, which never
+// falls back to KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
 	switch {
