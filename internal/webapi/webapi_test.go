@@ -1655,7 +1655,7 @@ const (
 
 // hostPolicy builds the allowlist by calling the SHIPPED builder
 // (HostPolicyOptions), so this file exercises the policy shape knell
-// actually serves (loopback exempt, IP addresses and localhost admitted, the
+// actually serves (IP addresses and localhost admitted, the
 // ALLOWED_HOSTS-naming 403) rather than a hand-copied twin that cannot fail
 // when production's option set changes.
 func hostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
@@ -1735,12 +1735,14 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		// only an IP-literal Host is exempt, so the name must be listed.
 		"host-name probe refused when unlisted": {host: "knell.lan:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "192.0.2.10:54321", localAddr: "192.0.2.10:9191", wantStatus: http.StatusForbidden},
 		// The ops port admits a remote scraper only by a listed name, so a
-		// loopback or other IP-literal Host from a remote peer is refused there.
-		"forged loopback host refused on healthz": {host: "127.0.0.1:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
-		"unlisted address refused on metrics":     {host: "192.0.2.10:9191", path: "/metrics", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
+		// localhost, loopback or other IP-address Host from a remote peer is
+		// refused there.
+		"forged loopback host refused on healthz":  {host: "127.0.0.1:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
+		"forged localhost host refused on healthz": {host: "localhost:9191", path: "/healthz", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
+		"unlisted address refused on metrics":      {host: "192.0.2.10:9191", path: "/metrics", method: http.MethodGet, remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusForbidden},
 		// The ping port admits an IP-address or localhost Host (WithDirectHosts),
-		// so a job that pings knell directly needs no entry; a name stays under
-		// the list.
+		// so a job that pings knell directly needs no entry; any other name stays
+		// under the list.
 		"address host records a beat":   {host: "192.0.2.10:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"localhost host records a beat": {host: "localhost:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
@@ -1782,11 +1784,11 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	}
 }
 
-// TestUnsetAllowedHostsAnswersAddressesAndKnellsOwn pins the ping port with
+// TestUnsetAllowedHostsAnswersDirectHosts pins the ping port with
 // ALLOWED_HOSTS unset: a job pinging by IP address or as localhost is recorded,
 // from loopback or a remote peer, and a remote job pinging by any other name
 // gets 403 host_not_allowed until the name is listed.
-func TestUnsetAllowedHostsAnswersAddressesAndKnellsOwn(t *testing.T) {
+func TestUnsetAllowedHostsAnswersDirectHosts(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
 	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
 	tests := []struct {

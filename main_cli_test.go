@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -295,30 +294,13 @@ func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 // parsed level to the handler it installed before config parsing. Without that
 // call the process stays at INFO while the startup summary reports DEBUG; the
 // config suite pins parsing only and in-process tests cannot see run()'s
-// handler, so a child process is the oracle, reading the /healthz access line
-// httpserver logs at DEBUG.
+// handler, so a child process is the oracle, reading the access line httpserver
+// logs at DEBUG for the 200 /healthz probe startServingKnell waits on.
 func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 	// LOG_LEVEL=debug is appended AFTER childEnv's pinned info and os/exec keeps
 	// the last duplicate, so it is the variable under test.
 	child := startServingKnell(t, append(bootEnv("cli-log-level:1m", "127.0.0.1:0"), "LOG_LEVEL=debug"))
-	cmd, opsAddr, lines, scanner := child.cmd, child.opsAddr, child.lines, child.scanner
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+opsAddr+"/healthz", nil)
-	if err != nil {
-		t.Fatalf("building the healthz request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("probe /healthz: %v", err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("close /healthz body: %v", err)
-	}
-	// A healthy probe is what logs at DEBUG; a 4xx/5xx one logs at Warn/Error
-	// and would fail the level assertion for an unrelated reason.
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/healthz on a serving switch = %d, want 200", resp.StatusCode)
-	}
+	cmd, lines, scanner := child.cmd, child.lines, child.scanner
 
 	if err := cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signalling knell: %v", err)
@@ -330,7 +312,7 @@ func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 		t.Errorf("knell after an interrupt = %v, want exit 0. log:\n%s", err, strings.Join(lines, "\n"))
 	}
 	if !slices.ContainsFunc(lines, func(line string) bool {
-		return strings.Contains(line, "level=DEBUG") && strings.Contains(line, "/healthz")
+		return strings.Contains(line, "level=DEBUG") && strings.Contains(line, "path=/healthz") && strings.Contains(line, "status=200")
 	}) {
 		t.Errorf("no DEBUG line for the /healthz probe, so the parsed LOG_LEVEL never reached the handler: the level an operator turns up to diagnose an outage is reported as applied in the startup summary and silently discarded. log:\n%s",
 			strings.Join(lines, "\n"))

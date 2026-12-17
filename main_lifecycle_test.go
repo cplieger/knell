@@ -39,22 +39,27 @@ const stillRunningWarn = "watch loop still running at the end of the shutdown gr
 const opsShutdownGrace = time.Second
 
 // waitForHealthyWithin blocks until /healthz at addr answers 200, or fails
-// the test. A refused connection is not yet serving, so it keeps polling.
+// the test naming the last answer. A refused connection is not yet serving, so
+// it keeps polling.
 func waitForHealthyWithin(t *testing.T, addr string, timeout time.Duration) {
 	t.Helper()
 	client := &http.Client{Timeout: time.Second}
 	deadline := time.Now().Add(timeout)
+	last := "no answer"
 	for time.Now().Before(deadline) {
 		resp, err := client.Get("http://" + addr + "/healthz")
-		if err == nil {
+		if err != nil {
+			last = err.Error()
+		} else {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				return
 			}
+			last = resp.Status
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("/healthz at %s never answered 200 within %s", addr, timeout)
+	t.Fatalf("/healthz at %s never answered 200 within %s; last answer: %s", addr, timeout, last)
 }
 
 // drainLine is the line the health verdict logs when shutdown turns it
@@ -463,8 +468,9 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 // TestRunStartsPastAnUnusableAllowedHostsEntry pins what run() does with an
 // ALLOWED_HOSTS entry no Host can match: it starts, logs the entry's position
 // and never its text, and both listeners keep the gate engaged on what is left.
-// A list of only such entries lists no Host, so only knell's own loopback
-// requests are answered.
+// A list of only such entries lists no Host, so the ops port answers only
+// knell's own requests, and the ping port those and pings sent to an IP
+// address or localhost.
 func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 	for name, tt := range map[string]struct {
 		raw          string

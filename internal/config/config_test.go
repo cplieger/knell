@@ -966,11 +966,11 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 }
 
 // TestLoadThreadsTheHostPolicyOptionsThrough pins that Load forwards its host
-// policy options (webapi's HostPolicyOptions: the loopback exemption and the
-// 403 envelope naming ALLOWED_HOSTS). Every other Load call here passes none,
-// and webapi's tests build the policy directly, so a Load that forwarded nothing
-// would pass the suite while the allowlist 403ed the in-container `knell health`
-// probe.
+// policy options to the ping policy (webapi's HostPolicyOptions: the direct
+// hosts and the 403 envelope naming ALLOWED_HOSTS). Every other Load call here
+// passes none, and webapi's tests build the policy directly, so a Load that
+// forwarded nothing would pass the suite while the ping port refused every ping
+// sent to an IP address or localhost.
 func TestLoadThreadsTheHostPolicyOptionsThrough(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	setValidLoadEnv(t)
@@ -990,7 +990,7 @@ func TestLoadThreadsTheHostPolicyOptionsThrough(t *testing.T) {
 		t.Fatalf("Load() with the loopback exemption: %v", err)
 	}
 	if !exempt.AllowedHosts.Allows(loopback()) {
-		t.Error("Load did not forward its host-policy options: a loopback peer under a loopback Host is refused, so the in-container knell health probe of http://127.0.0.1:9191/healthz 403s under any allowlist and the container turns unhealthy")
+		t.Error("Load did not forward its host-policy options: a loopback peer under a loopback Host is refused, so the options webapi passes never reach the ping policy and a ping sent to an IP address or localhost 403s under any allowlist")
 	}
 
 	bare, err := Load(maxNodeNameBytes)
