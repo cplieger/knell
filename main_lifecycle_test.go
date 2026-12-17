@@ -89,7 +89,7 @@ func waitForLogWithin(t *testing.T, logs *runLog, line string, timeout time.Dura
 // still observe state (e.g. a boot floor) between this setup and the boot.
 func prepareLifecycleRun(t *testing.T, beat string) (addr, opsAddr string) {
 	t.Helper()
-	addr, opsAddr = unusedLoopbackAddr(t), unusedLoopbackAddr(t)
+	addr, opsAddr = unusedLoopbackAddrPair(t)
 	installRunEnvOps(t, beat+":1m", addr, opsAddr)
 	capture.Default(t)
 	return addr, opsAddr
