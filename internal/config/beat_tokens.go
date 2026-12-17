@@ -85,7 +85,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 // what the senders lose.
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
-		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes in all, one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs, used on no other line",
+		slog.Warn("BEAT_TOKENS lines dropped. A dropped line grants none of the beats it names. Each line is <beats>:<token>, with beat ids from BEATS joined by +. A token is one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs. It is 16 to 512 characters long, its = signs included. The configuration guide lists every drop rule",
 			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
 			"dropped_count", len(drops.lines), "source", string(src))
 	}
