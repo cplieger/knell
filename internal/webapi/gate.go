@@ -150,7 +150,9 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		// 429 must not wait on it.
 		go g.warnUntrustedProxy(res, v)
 		g.throttled(r.PathValue("id"), v, entry)
-		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: wait}, "")
+		// Retry-After counts whole seconds, so a wait under one is floored to
+		// one, as httpwire's own rate_limited 429 is.
+		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
 	}
 	g.warnUntrustedProxy(res, v)
 	switch v {

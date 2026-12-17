@@ -3,6 +3,7 @@ package webapi
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -160,6 +161,28 @@ func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
 	}
 	if len(b.seen) != 0 {
 		t.Errorf("recorded %v, want nothing", b.seen)
+	}
+}
+
+// TestThrottledRetryAfterIsAtLeastOneSecond pins the floor on the throttled
+// 429: a client whose window frees in under a second is still told one
+// second, in the header and in the envelope.
+func TestThrottledRetryAfterIsAtLeastOneSecond(t *testing.T) {
+	_, clock, h := newGateFixture(t)
+	throttle(t, h, "192.0.2.70")
+	clock.advance(failureWindow - 500*time.Millisecond)
+	rec := ping(h, "192.0.2.70", "a", "wrong-token-wrong-token")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("= %d, want 429: the window still holds every failure", rec.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After = %q, want 1", got)
+	}
+	var env struct {
+		RetryAfterMS int64 `json:"retry_after_ms"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.RetryAfterMS != time.Second.Milliseconds() {
+		t.Errorf("retry_after_ms = %d (%v), want %d: a wait under a second is floored to one", env.RetryAfterMS, err, time.Second.Milliseconds())
 	}
 }
 
