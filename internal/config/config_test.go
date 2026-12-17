@@ -1239,8 +1239,7 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 // token68, which textsafe.BearerCredential, the ping's reader, never presents,
 // is dropped at its line, never kept: armed with it, every ping on that line
 // would 401, and a beat only that line covers goes missing. Every fixture
-// clears the length floor,
-// so the character rule is what drops it.
+// clears the length floor, so the character rule is what drops it.
 func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 	tests := map[string]string{
 		"interior carriage":        "unit-test\rbeat-token",
