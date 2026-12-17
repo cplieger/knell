@@ -72,40 +72,48 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	for i := range MaxBeatTokenEntries + 1 {
 		many.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
 	}
-	slots := strings.Builder{}
-	slots.WriteString(all + tokenA + ":more\n")
-	for i := range MaxBeatTokenEntries {
-		slots.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
+	// afterFirst puts first before a full cap of distinct entries, so the
+	// last entry is dropped exactly when first takes a slot.
+	afterFirst := func(first string) string {
+		var b strings.Builder
+		b.WriteString(first + "\n")
+		for i := range MaxBeatTokenEntries {
+			b.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
+		}
+		return b.String()
 	}
+	lastSlot := tokenA + strconv.Itoa(MaxBeatTokenEntries-2)
 	cases := map[string]struct {
 		raw       string
 		lines     []int
 		kept      []string
 		uncovered []string
 	}{
-		"no colon":                     {raw: all + tokenA + "\n" + tokenB, lines: []int{2}, kept: []string{tokenA}},
-		"token first":                  {raw: "swapped-token-placed-first:backup\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"an all-beats wildcard":        {raw: "*:" + tokenA + "\n\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"an empty beat set":            {raw: " :" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"an empty id in a set":         {raw: "backup++offsite+watchdog:" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a short token":                {raw: all + "shorty\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a padded token":               {raw: all + tokenB + "\n\n" + all + " " + tokenA, lines: []int{3}, kept: []string{tokenB}},
-		"a control byte":               {raw: all + "aaaaaaaa\x01bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a lone carriage":              {raw: all + tokenB + "\n" + all + "aaaaaaaa\rbbbbbbbb", lines: []int{2}, kept: []string{tokenB}},
-		"an invisible":                 {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"invalid UTF-8":                {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"too long":                     {raw: all + strings.Repeat("a", maxTokenLength+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a colon in the token":         {raw: all + tokenA + ":more\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a comma in the token":         {raw: all + "aaaaaaaa,bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"a non-ASCII letter":           {raw: all + "aaaaaaaa\u00e9bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"an = inside":                  {raw: all + "aaaaaaaa=bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"only = signs":                 {raw: all + strings.Repeat("=", minTokenLength) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"every token68 symbol":         {raw: all + "AZaz09-._~+/aaaa==", kept: []string{"AZaz09-._~+/aaaa=="}},
-		"raw CRLF entries":             {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
-		"a repeated token":             {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
-		"a beat left uncovered":        {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
-		"too many entries":             {raw: many.String(), lines: []int{MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
-		"a dropped line takes no slot": {raw: slots.String(), lines: []int{1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
+		"no colon":                            {raw: all + tokenA + "\n" + tokenB, lines: []int{2}, kept: []string{tokenA}},
+		"token first":                         {raw: "swapped-token-placed-first:backup\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an all-beats wildcard":               {raw: "*:" + tokenA + "\n\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an empty beat set":                   {raw: " :" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an empty id in a set":                {raw: "backup++offsite+watchdog:" + tokenA + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a short token":                       {raw: all + "shorty\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a padded token":                      {raw: all + tokenB + "\n\n" + all + " " + tokenA, lines: []int{3}, kept: []string{tokenB}},
+		"a control byte":                      {raw: all + "aaaaaaaa\x01bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a lone carriage":                     {raw: all + tokenB + "\n" + all + "aaaaaaaa\rbbbbbbbb", lines: []int{2}, kept: []string{tokenB}},
+		"an invisible":                        {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"invalid UTF-8":                       {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"too long":                            {raw: all + strings.Repeat("a", maxTokenLength+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a colon in the token":                {raw: all + tokenA + ":more\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a comma in the token":                {raw: all + "aaaaaaaa,bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"a non-ASCII letter":                  {raw: all + "aaaaaaaa\u00e9bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"an = inside":                         {raw: all + "aaaaaaaa=bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"only = signs":                        {raw: all + strings.Repeat("=", minTokenLength) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"every token68 symbol":                {raw: all + "AZaz09-._~+/aaaa==", kept: []string{"AZaz09-._~+/aaaa=="}},
+		"raw CRLF entries":                    {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
+		"a repeated token":                    {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
+		"a beat left uncovered":               {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
+		"too many entries":                    {raw: many.String(), lines: []int{MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
+		"a colon-bearing token takes no slot": {raw: afterFirst(all + tokenA + ":more"), lines: []int{1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
+		"a repeated token takes a slot":       {raw: afterFirst(all + tokenA + "0"), lines: []int{2, MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", lastSlot}},
+		"an overlong token takes a slot":      {raw: afterFirst(all + strings.Repeat("a", maxTokenLength+1)), lines: []int{1, MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", lastSlot}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
