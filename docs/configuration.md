@@ -86,7 +86,7 @@ knell drops a token with whitespace at an edge instead of trimming it. HTTP stri
 
 The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
 
-knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS` unset or blank and one of them set, the refusal says so. With a usable `BEAT_TOKENS` and one of them set, knell starts and warns you to unset the old one.
+knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS_FILE` unset, `BEAT_TOKENS` unset or blank and one of them set, the refusal says so. When `BEAT_TOKENS` or `BEAT_TOKENS_FILE` supplies the tokens and one of them is set, knell starts and warns you to unset the old one.
 
 ## Secret files
 

@@ -66,8 +66,9 @@ func main() {
 		slog.Error("knell exited with error", "error", err)
 		os.Exit(exitCode(err))
 	}
-	// Logged once run has drained, so a stop that finished and one killed at
-	// the container stop timeout differ by this line.
+	// Logged at info once run has drained, so with info enabled a stop that
+	// finished and one killed at the container stop timeout differ by this
+	// line.
 	slog.Info("stopped")
 }
 
