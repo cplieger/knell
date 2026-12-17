@@ -110,21 +110,26 @@ func fillGlobal(t *testing.T, h http.Handler) {
 	t.Fatal("the global window never filled")
 }
 
-// requestID matches the body's request id, the one body field two 429s may
-// differ in.
-var requestID = regexp.MustCompile(`"request_id":"[0-9a-f]+"`)
+var (
+	requestID      = regexp.MustCompile(`"request_id":"[0-9a-f]+"`)
+	requestIDValue = regexp.MustCompile(`^[0-9a-f]+$`)
+)
 
-// assertSame429 pins that two throttled answers are the same response: the
-// status, every header and the body, apart from the request id in the
-// X-Request-Id header and in the body.
+// assertSame429 pins that two throttled answers are the same response as the
+// client receives it: the status, every header and the body, apart from one
+// request id in X-Request-Id and in the body.
 func assertSame429(t *testing.T, right, wrong *httptest.ResponseRecorder) {
 	t.Helper()
 	if right.Code != http.StatusTooManyRequests || wrong.Code != http.StatusTooManyRequests {
 		t.Fatalf("statuses = %d and %d, want 429 for both", right.Code, wrong.Code)
 	}
-	rh, wh := right.Header().Clone(), wrong.Header().Clone()
-	rh.Del("X-Request-Id")
-	wh.Del("X-Request-Id")
+	rh, wh := right.Result().Header.Clone(), wrong.Result().Header.Clone()
+	for _, h := range []http.Header{rh, wh} {
+		if ids := h.Values("X-Request-Id"); len(ids) != 1 || !requestIDValue.MatchString(ids[0]) {
+			t.Errorf("X-Request-Id = %q, want one request id", ids)
+		}
+		h.Del("X-Request-Id")
+	}
 	if !maps.EqualFunc(rh, wh, slices.Equal) {
 		t.Errorf("headers differ: %v for the right token and %v for the wrong one", rh, wh)
 	}
@@ -522,10 +527,9 @@ func (b *blockingBeater) Beat(id string) watch.BeatOutcome {
 	return b.fakeBeater.Beat(id)
 }
 
-// TestThrottledAnswerReachesTheClientBeforeTheRecord pins the order that
-// keeps a throttled answer verdict-independent: the whole 429, with a fixed
-// length, reaches the client while Beat is held, so a right token's answer
-// cannot arrive later than a wrong one's.
+// TestThrottledAnswerReachesTheClientBeforeTheRecord pins that the client
+// reads the whole throttled 429, with a fixed length, while Beat is held, so
+// recording a right token's ping never holds back its answer.
 func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	b := &blockingBeater{entered: make(chan struct{}), release: make(chan struct{})}
 	b.known = map[string]bool{"a": true, "b": true}

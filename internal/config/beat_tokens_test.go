@@ -68,8 +68,10 @@ func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	t.Parallel()
 	all := "backup+offsite+watchdog:"
+	// The guide's limits, written out so a changed constant fails here.
+	const maxLines, maxChars = 128, 512
 	many := strings.Builder{}
-	for i := range MaxBeatTokenEntries + 1 {
+	for i := range maxLines + 1 {
 		many.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
 	}
 	// afterFirst puts first before a full cap of distinct entries, so the
@@ -77,12 +79,12 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	afterFirst := func(first string) string {
 		var b strings.Builder
 		b.WriteString(first + "\n")
-		for i := range MaxBeatTokenEntries {
+		for i := range maxLines {
 			b.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
 		}
 		return b.String()
 	}
-	lastSlot := tokenA + strconv.Itoa(MaxBeatTokenEntries-2)
+	lastSlot := tokenA + strconv.Itoa(maxLines-2)
 	cases := map[string]struct {
 		raw       string
 		lines     []int
@@ -100,7 +102,7 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 		"a lone carriage":                     {raw: all + tokenB + "\n" + all + "aaaaaaaa\rbbbbbbbb", lines: []int{2}, kept: []string{tokenB}},
 		"an invisible":                        {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"invalid UTF-8":                       {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"too long":                            {raw: all + strings.Repeat("a", maxTokenLength+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"too long":                            {raw: all + strings.Repeat("a", maxChars+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a colon in the token":                {raw: all + tokenA + ":more\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a comma in the token":                {raw: all + "aaaaaaaa,bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a non-ASCII letter":                  {raw: all + "aaaaaaaa\u00e9bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
@@ -110,10 +112,10 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 		"raw CRLF entries":                    {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
 		"a repeated token":                    {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
 		"a beat left uncovered":               {raw: "backup+offsite:" + tokenA, kept: []string{tokenA}, uncovered: []string{"watchdog"}},
-		"too many entries":                    {raw: many.String(), lines: []int{MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
-		"a colon-bearing token takes no slot": {raw: afterFirst(all + tokenA + ":more"), lines: []int{1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(MaxBeatTokenEntries-1)}},
-		"a repeated token takes a slot":       {raw: afterFirst(all + tokenA + "0"), lines: []int{2, MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", lastSlot}},
-		"an overlong token takes a slot":      {raw: afterFirst(all + strings.Repeat("a", maxTokenLength+1)), lines: []int{1, MaxBeatTokenEntries + 1}, kept: []string{tokenA + "0", lastSlot}},
+		"too many entries":                    {raw: many.String(), lines: []int{maxLines + 1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(maxLines-1)}},
+		"a colon-bearing token takes no slot": {raw: afterFirst(all + tokenA + ":more"), lines: []int{1}, kept: []string{tokenA + "0", tokenA + strconv.Itoa(maxLines-1)}},
+		"a repeated token takes a slot":       {raw: afterFirst(all + tokenA + "0"), lines: []int{2, maxLines + 1}, kept: []string{tokenA + "0", lastSlot}},
+		"an overlong token takes a slot":      {raw: afterFirst(all + strings.Repeat("a", maxChars+1)), lines: []int{1, maxLines + 1}, kept: []string{tokenA + "0", lastSlot}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
