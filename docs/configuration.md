@@ -70,15 +70,24 @@ backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 - Each line is `<beats>:<token>`, where `<beats>` is one id from `BEATS`, or several joined with `+` for a sender that pings each of them. The line splits at its first colon, so write the beat ids first.
 - A token pings only the beats its line names. A valid token on another beat is answered `403 beat_not_allowed`.
 - Every beat in `BEATS` needs a line. knell logs a warning naming each beat that no kept line covers, and reports that beat missing at its deadline.
-- Give each token one line. When a token appears on several lines, knell keeps the first of them that no other rule drops. It drops the others, and the token pings only the beats of the line it kept. Two lines may name one beat, which lets you move a job to a new token without a gap.
-- Blank lines are skipped. knell takes at most 128 lines in all, whatever beats they name, and drops any later line. A line counts toward the 128 when it has a colon, beat ids from `BEATS` and a token of at least 16 allowed characters. It counts even when its token repeats an earlier one or is over 512 characters.
-- Each token is one or more ASCII letters, digits or `-`, `.`, `_`, `~`, `+` and `/` characters, followed by any number of `=` signs, 16 to 512 characters in all, the `=` signs included. This is the token68 form a bearer token takes in an `Authorization` header. `openssl rand -hex 16` makes a 32-character token.
-- Each token is checked exactly as written. knell drops a token holding any other character, such as a colon, a comma, a space, a tab, a carriage return or a non-ASCII letter. It also drops a token with a character other than `=` after its first `=` sign, and one made only of `=` signs.
-- Save a token file with LF line endings. knell removes one line ending at the end of the file, and a carriage return left after any other token makes knell drop that line.
+- Give each token its own line. Two lines may name one beat, which lets you move a job to a new token without a gap.
+- A token is one or more ASCII letters, digits or `-`, `.`, `_`, `~`, `+` and `/` characters, followed by any number of `=` signs. This is the token68 form a bearer token takes in an `Authorization` header.
+- A token is 16 to 512 characters long, its `=` signs included. `openssl rand -hex 16` makes a 32-character token.
+- knell checks each token exactly as written and never trims or repairs it.
+- Save a token file with LF line endings. The file reader removes at most one LF or CRLF at the end of the file. A carriage return left anywhere else stays in its token, so knell drops that line.
 
-knell drops a line that breaks one of these rules and starts with the rest. It logs one `BEAT_TOKENS lines dropped` warning, whose `lines` field holds the first four dropped line numbers, never a token, and `dropped_count` the total. A sender whose line was dropped gets `401`, or, if its token repeats a kept line, is held to that line's beats. When knell keeps no line, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
+knell reads the lines in this order and drops each line a step refuses:
 
-To check the tokens in a file with LF line endings, or in the plain variable, before you start knell, run this command in a Linux shell. It prints the number of each nonblank line that has no colon or whose token breaks the character or length rule. It does not check the beat ids or repeated tokens. For the plain variable, pipe `printf '%s\n' "$BEAT_TOKENS"` into the same command instead of naming a file.
+1. It skips blank lines.
+2. It drops a line unless the line has a colon, beat ids that are all in `BEATS`, and a token in token68 form of at least 16 characters.
+3. It keeps the first 128 of the remaining lines, whatever beats they name, and drops every later line.
+4. Of the lines step 3 keeps, it drops each one whose token is over 512 characters. It also drops each one whose token appears on an earlier line of that group, so a repeated token keeps only its first line.
+
+knell starts with the lines it kept. It logs one `BEAT_TOKENS lines dropped` warning, whose `lines` field holds the first four dropped line numbers, never a token, and `dropped_count` the total. When knell keeps no line, it logs `BEAT_TOKENS kept no token`, refuses every ping and reports every beat missing at its deadline.
+
+A dropped line grants none of the beats it names. A sender whose token knell kept on no line is refused like any wrong token, with `401`, or with `429` once its address is [throttled](hardening.md#failed-tokens). A repeated token that knell kept on its first line pings only that line's beats.
+
+To check the token form before you start knell, run this command in a Linux shell on a token file with LF line endings. It prints the number of each nonblank line that has no colon, or whose token breaks the token form or the length limits. It does not check the beat ids, the 128-line limit or repeated tokens. For the plain variable, pipe `printf '%s\n' "$BEAT_TOKENS"` into the same command instead of naming a file.
 
 ```sh
 LC_ALL=C awk '/^[ \t\r\v\f]*$/ {next} {t = substr($0, index($0, ":") + 1)} !index($0, ":") || t !~ /^[A-Za-z0-9._~+\/-]+=*$/ || length(t) < 16 || length(t) > 512 {print "check line " NR}' tokens.txt
@@ -86,9 +95,9 @@ LC_ALL=C awk '/^[ \t\r\v\f]*$/ {next} {t = substr($0, index($0, ":") + 1)} !inde
 
 In compose, write several lines as a YAML block, `BEAT_TOKENS: |`. Prefer `BEAT_TOKENS_FILE` with a Docker secret, so the tokens stay out of `docker inspect` output.
 
-knell drops a token that breaks these rules instead of trimming or repairing it. It reads a ping's `Authorization: Bearer` header with the same token68 character rule, so a token outside it could never match.
+knell reads a ping's `Authorization: Bearer` header with the same token68 form, so a token outside it could never match.
 
-The 512-byte ceiling keeps a token inside the 8704-byte request-header limit with room for the rest of the request.
+The 512-character limit keeps a token inside knell's 8704-byte request-header limit, with room for the rest of the request. Each token68 character is one byte.
 
 knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS_FILE` unset, `BEAT_TOKENS` unset or blank, and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` set, the refusal says so. When `BEAT_TOKENS` or `BEAT_TOKENS_FILE` supplies the tokens and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` is still set, knell starts and warns you to unset it.
 
