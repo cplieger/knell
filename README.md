@@ -115,7 +115,7 @@ The image runs as the non-root user 65534 on `scratch`, and the webhook URL neve
 
 Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
 
-- A `401` means no kept `BEAT_TOKENS` line holds the token, so check the `BEAT_TOKENS lines dropped` warning.
+- A `401` means no kept `BEAT_TOKENS` line holds the token, or the sender's header is not one `Authorization: Bearer <token>` line, so check the `BEAT_TOKENS lines dropped` warning and the sender's header.
 - A `403` with `beat_not_allowed` means the token's line does not name that beat, and `host_not_allowed` that the sender's name is missing from `ALLOWED_HOSTS`.
 - A `400` with `non_canonical_path` means a repeated slash, a `.` or `..` segment, a `\` written plain or percent-encoded, or a percent-encoded `/` inside a segment in the URL, and `idempotency_key_unsupported` an `Idempotency-Key` header, which knell refuses. A `404` with `unknown_beat` means an id not in `BEATS`, and `not_found` a URL that is not `/api/beats/<id>/ping`, such as the `/beat/<id>` of knell 4.0 and earlier.
 - A `405` means the sender did not use `POST`.

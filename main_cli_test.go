@@ -309,7 +309,7 @@ func TestHealthSubcommandAsksTheListenerWithoutBooting(t *testing.T) {
 	})
 
 	t.Run("serving knell", func(t *testing.T) {
-		addr, opsAddr := unusedLoopbackAddr(t), unusedLoopbackAddr(t)
+		addr, opsAddr := unusedLoopbackAddrPair(t)
 		startServingKnell(t, bootEnvOps("cli-health-probe:1m", addr, opsAddr))
 		_, port, err := net.SplitHostPort(opsAddr)
 		if err != nil {
@@ -327,6 +327,19 @@ func TestHealthSubcommandAsksTheListenerWithoutBooting(t *testing.T) {
 			t.Errorf("knell health aimed at the ping port = exit %d, want 1: /healthz is served only on the operations port: %s", code, out)
 		}
 	})
+}
+
+// unusedLoopbackAddrPair reserves two loopback ports at once and releases
+// them, for a run told both listener addresses before it binds. Two separate
+// reservations can return one port, which knell refuses as one socket.
+func unusedLoopbackAddrPair(t *testing.T) (addr, opsAddr string) {
+	t.Helper()
+	first, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot reserve a port: %v", err)
+	}
+	defer func() { _ = first.Close() }()
+	return first.Addr().String(), unusedLoopbackAddr(t)
 }
 
 // unusedLoopbackAddr reserves and releases a loopback port, for a child that

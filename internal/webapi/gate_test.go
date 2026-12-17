@@ -3,6 +3,7 @@ package webapi
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -163,6 +164,36 @@ func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
 	}
 }
 
+// TestThrottledRetryAfterIsAtLeastOneSecond pins the floor on the throttled
+// 429: a client whose window frees in under a second is told one second, in
+// the header and in the envelope, alike for a right and a wrong token, from
+// its own window and from the global one.
+func TestThrottledRetryAfterIsAtLeastOneSecond(t *testing.T) {
+	for name, fill := range map[string]func(*testing.T, http.Handler){
+		"own window":    func(t *testing.T, h http.Handler) { throttle(t, h, "192.0.2.70") },
+		"global window": fillGlobal,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, clock, h := newGateFixture(t)
+			fill(t, h)
+			clock.advance(failureWindow - 500*time.Millisecond)
+			wrong := ping(h, "192.0.2.70", "a", "wrong-token-wrong-token")
+			right := ping(h, "192.0.2.70", "a", gateTokenA)
+			assertSame429(t, right, wrong)
+			if got := wrong.Header().Get("Retry-After"); got != "1" {
+				t.Errorf("Retry-After = %q, want 1", got)
+			}
+			var env struct {
+				RetryAfterMS int64 `json:"retry_after_ms"`
+			}
+			if err := json.Unmarshal(wrong.Body.Bytes(), &env); err != nil || env.RetryAfterMS != time.Second.Milliseconds() {
+				t.Errorf("retry_after_ms = %d (%v), want %d: a wait under a second is floored to one", env.RetryAfterMS, err, time.Second.Milliseconds())
+			}
+			b.waitCalls(t, 1)
+		})
+	}
+}
+
 // TestThrottledRightTokenIsRecordedBehindTheSame429 pins the rule the limiter
 // rests on: a throttled client gets one 429 whatever it sends, so a guess is
 // never confirmed, and a covering ping is still recorded, so throttling never
@@ -283,9 +314,9 @@ func TestVerdictsWhenNotThrottled(t *testing.T) {
 	}
 }
 
-// TestBearerHeaderGrammar pins RFC 6750 section 2.1 (the scheme, 1*SP, the
-// token, on one Authorization line) and RFC 9110 section 11.1 (the scheme in
-// any case).
+// TestBearerHeaderGrammar pins RFC 6750 section 2.1 (the scheme, 1*SP and
+// never a tab, the token68 credential, on one Authorization line) and RFC 9110
+// section 11.1 (the scheme in any case).
 func TestBearerHeaderGrammar(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lines []string
@@ -299,6 +330,8 @@ func TestBearerHeaderGrammar(t *testing.T) {
 		"scheme only":           {[]string{"Bearer   "}, http.StatusUnauthorized},
 		"another scheme":        {[]string{"Basic " + gateTokenA}, http.StatusUnauthorized},
 		"two lines":             {[]string{"Bearer " + gateTokenA, "Bearer " + gateTokenA}, http.StatusUnauthorized},
+		"a tab after scheme":    {[]string{"Bearer\t" + gateTokenA}, http.StatusUnauthorized},
+		"a trailing space":      {[]string{"Bearer " + gateTokenA + " "}, http.StatusUnauthorized},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, _, h := newGateFixture(t)
@@ -316,6 +349,42 @@ func TestBearerHeaderGrammar(t *testing.T) {
 				t.Errorf("recorded %v, want a beat only on 204", b.seen)
 			}
 		})
+	}
+}
+
+// TestCredentialOutsideToken68IsRefused pins that the guard reads the header
+// with textsafe.BearerCredential: a set token outside token68 is never
+// presented to the verifier, so its ping is refused and charged as a failure,
+// and failuresPerKey of them throttle the client.
+func TestCredentialOutsideToken68IsRefused(t *testing.T) {
+	const outside = "gate-test-token:outside-token68"
+	set, refused := httpserver.NewTokenSet([]string{outside})
+	if len(refused.Positions) > 0 {
+		t.Fatalf("NewTokenSet dropped positions %v; the fixture token must reach the set", refused.Positions)
+	}
+	clock := &gateClock{now: time.Unix(1_700_000_000, 0)}
+	limiter, err := newLimiter(time.Hour, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &fakeBeater{known: map[string]bool{"a": true}}
+	h := surface(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}}, Beats: []string{"a"}, Limiter: limiter, KeyRate: mustKeyRate()}),
+		testOps(staticHealthz(http.StatusOK), nil))
+	before := scrapeExposition(t, h)
+	for i := range failuresPerKey {
+		if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("ping %d = %d, want 401 (body %s)", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("ping %d = %d, want 429: each refused ping is charged", failuresPerKey+1, rec.Code)
+	}
+	if len(b.seen) != 0 {
+		t.Errorf("recorded %v, want nothing", b.seen)
+	}
+	series := `knell_auth_failures_total{reason="invalid_token"}`
+	if got := mustSeriesValue(t, scrapeExposition(t, h), series) - mustSeriesValue(t, before, series); got != failuresPerKey {
+		t.Errorf("%s moved by %v, want %d", series, got, failuresPerKey)
 	}
 }
 
