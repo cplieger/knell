@@ -39,7 +39,7 @@ type tokenDrops struct {
 
 // errBeatTokensBlank and errBeatTokensRequired are the two diagnoses a
 // BEAT_TOKENS with no token gets, kept apart because the operator's next move
-// differs: a blank value came from somewhere, an unset or empty one did not.
+// differs: a blank value, empty included, came from somewhere; an unset one did not.
 var (
 	errBeatTokensBlank    = errors.New("BEAT_TOKENS holds no visible character. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
 	errBeatTokensRequired = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")

@@ -391,8 +391,8 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair, returning the channel that answered, and puts this package's diagnosis
-// in front of envx's error: missing for a KEY unset or empty with KEY_FILE
-// unset, blank for a KEY with no visible character, and secretFileError's for a
+// in front of envx's error: missing for KEY and KEY_FILE both unset, blank for
+// a KEY that is empty or has no visible character, and secretFileError's for a
 // present KEY_FILE that cannot be used, which never falls back to KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
@@ -416,8 +416,8 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 // cannot describe one misconfiguration differently.
 var errWebhookBlank = errors.New("DISCORD_WEBHOOK_URL holds no visible character. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
 
-// errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that is unset or
-// empty, with no DISCORD_WEBHOOK_URL_FILE.
+// errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that is unset,
+// with no DISCORD_WEBHOOK_URL_FILE.
 var errWebhookRequired = errors.New("DISCORD_WEBHOOK_URL is required")
 
 // errWebhookFileHasNothingVisible is the refusal for a webhook file whose

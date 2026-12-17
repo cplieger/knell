@@ -96,7 +96,7 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. One trailing line ending is removed.
 - When both the `_FILE` variable and the plain variable are set to a value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
-- With the `_FILE` variable unset, a plain variable set to an empty value counts as unset, and one holding only spaces or invisible characters stops startup.
+- With the `_FILE` variable unset, a plain variable that is empty or holds only spaces or invisible characters stops startup with an error saying it holds no visible character. Only a variable that is not set at all gets the error saying it is required.
 
 ## Node name
 
