@@ -50,8 +50,8 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
   - The login must fit the scheme. An `http://` or `https://` user name cannot hold a colon. A `socks5://` or `socks5h://` user name cannot be empty, and neither it nor the password may be over 255 bytes.
 - When the outbound proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason. A SOCKS5 proxy's failures read the same reasons as an `http://` or `https://` proxy's:
   - `proxy_auth_required`: the proxy answered 407, or a SOCKS5 proxy refused the login or accepted none of the methods knell offered. Check the login in `HTTPS_PROXY` and the methods the proxy accepts.
-  - `proxy_refused`: the proxy would not open the tunnel. An `http://` proxy answered with anything but 200, a 407 or a server error. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise. A SOCKS4 proxy behind a `socks5://` address answers that way.
-  - `proxy_unavailable`: the proxy answered with a server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this one within the send.
+  - `proxy_refused`: the proxy would not open the tunnel. An `http://` or `https://` proxy answered with anything but 200, a 407 or a server error, or with a server error that a retry cannot change: 501, 505, 506, 508, 510 or 511. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise. A SOCKS4 proxy behind a `socks5://` address answers that way.
+  - `proxy_unavailable`: the proxy answered with any other server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this one within the send.
   - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up. knell retries this one within the send, as it does a failed direct connection.
   - `proxy_lookup_failed`: the proxy's host name did not resolve.
   - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
@@ -116,12 +116,11 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 `ALLOWED_HOSTS` is a comma-separated list of exact `Host` names to serve, such as `knell.internal,192.0.2.10`. Each entry is a bare hostname or IP with an optional port, with no scheme, path or CIDR.
 
-- Unset, port `9190` answers a ping whose `Host` is an IP address, such as `192.0.2.10:9190`, and port `9191` answers only knell's own requests.
+- Unset, port `9190` answers a ping whose `Host` is an IP address or `localhost`, such as `192.0.2.10:9190` or `localhost:9190`, and port `9191` answers only knell's own requests. A job on the Docker host can ping `localhost:9190` with no entry.
 - Set, port `9190` also answers the names it lists, and port `9191` answers the names and addresses it lists. Any other `Host` is refused with `403 host_not_allowed`. This is what blocks DNS rebinding from a browser inside your network.
 - Port `9191` serves `/healthz`, `/readyz` and `/metrics`, and answers an IP address only when the list holds it. List every name and address your probes and your Prometheus scraper use, such as the compose service name `knell`.
-- A job on the Docker host that pings `localhost:9190` sends a name. List `localhost`, or have the job ping `127.0.0.1:9190` instead.
 - knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it. A list whose every entry is dropped acts as an unset one.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it, unless that name is an IP address or `localhost`. A list whose every entry is dropped acts as an unset one.
 - The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
 
 ## Trusted proxies

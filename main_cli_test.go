@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -126,21 +126,36 @@ func runMain(t *testing.T, env []string, args ...string) (int, string) {
 }
 
 // servingKnell is one knell child that has reported its bound listeners: the
-// process, the ping and operations addresses it bound, the lines read so far,
-// and the scanner the caller drains after signalling it.
+// process, the ping and operations addresses it bound, and its stderr, which
+// one goroutine reads into lines for the child's whole life, so a child that
+// logs while the test polls it never blocks on a full pipe. lines may be read
+// only after drained is closed.
 type servingKnell struct {
 	cmd     *exec.Cmd
-	scanner *bufio.Scanner
-	lines   []string
 	addr    string
 	opsAddr string
+	lines   []string
+	drained chan struct{}
+}
+
+// interrupt asks the child for a graceful stop, then returns every line it
+// logged and its exit result once its stderr has closed.
+func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
+	t.Helper()
+	if err := k.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signalling knell: %v", err)
+	}
+	<-k.drained
+	return k.lines, k.cmd.Wait()
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
-// until it logs its bound listeners, recording their addresses. Both CLI boot
-// tests share it so the boot and the "msg=listening addr=" parse cannot drift
-// apart and hang one of them. Port 0 keeps the child off reserved ports, and
-// childEnv's LOG_LEVEL=info keeps the lines the oracles read.
+// until it logs its bound listeners, recording their addresses, and its
+// /healthz answers 200: the health loops start only after the "listening" line,
+// so a probe right after it can read 503. The CLI boot tests share it so the
+// boot and the "msg=listening addr=" parse cannot drift apart and hang one of
+// them. Port 0 keeps the child off reserved ports, and childEnv's LOG_LEVEL=info
+// keeps the lines the oracles read.
 func startServingKnell(t *testing.T, env []string) *servingKnell {
 	t.Helper()
 	// Background, not t.Context(): this child must outlive the test body so the
@@ -157,24 +172,49 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start knell: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	child := &servingKnell{cmd: cmd, scanner: bufio.NewScanner(stderr)}
-	for child.scanner.Scan() {
-		line := child.scanner.Text()
-		child.lines = append(child.lines, line)
-		if _, rest, found := strings.Cut(line, "msg=listening addr="); found {
-			if fields := strings.Fields(rest); len(fields) > 1 {
-				if ops, ok := strings.CutPrefix(fields[1], "ops_addr="); ok {
-					child.addr, child.opsAddr = fields[0], ops
+	child := &servingKnell{cmd: cmd, drained: make(chan struct{})}
+	// Wait runs only after the drain ends, since it closes the pipe.
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-child.drained
+		_ = cmd.Wait()
+	})
+	// listening closes at the first "listening" line, with addr and opsAddr
+	// set from it when it parses.
+	listening := make(chan struct{})
+	go func() {
+		defer close(child.drained)
+		heard := false
+		scanner := bufio.NewScanner(stderr)
+		for scanner.Scan() {
+			line := scanner.Text()
+			child.lines = append(child.lines, line)
+			if _, rest, found := strings.Cut(line, "msg=listening addr="); found && !heard {
+				heard = true
+				if fields := strings.Fields(rest); len(fields) > 1 {
+					if ops, ok := strings.CutPrefix(fields[1], "ops_addr="); ok {
+						child.addr, child.opsAddr = fields[0], ops
+					}
 				}
+				close(listening)
 			}
-			break
 		}
+		if err := scanner.Err(); err != nil {
+			child.lines = append(child.lines, "stderr read failed: "+err.Error())
+			_, _ = io.Copy(io.Discard, stderr)
+		}
+	}()
+	select {
+	case <-listening:
+	case <-child.drained:
 	}
 	if child.addr == "" || child.opsAddr == "" {
+		_ = cmd.Process.Kill()
+		<-child.drained
 		t.Fatalf("knell never reported a bound listener; log:\n%s", strings.Join(child.lines, "\n"))
 	}
+	waitForHealthyWithin(t, child.opsAddr, 10*time.Second)
 	return child
 }
 
@@ -268,16 +308,10 @@ func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 // "watch loop stopped" also contains the word.
 func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 	child := startServingKnell(t, bootEnv("cli-clean-stop:1m", "127.0.0.1:0"))
-	cmd, lines, scanner := child.cmd, child.lines, child.scanner
-	if err := cmd.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("signalling knell: %v", err)
-	}
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
+	lines, err := child.interrupt(t)
 	log := strings.Join(lines, "\n")
 
-	if err := cmd.Wait(); err != nil {
+	if err != nil {
 		t.Errorf("knell after an interrupt = %v, want exit 0; a clean stop reported as a failure makes an ordinary restart look like a crash. log:\n%s", err, log)
 	}
 	if !strings.Contains(log, `msg="shutting down"`) {
@@ -292,42 +326,18 @@ func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 // parsed level to the handler it installed before config parsing. Without that
 // call the process stays at INFO while the startup summary reports DEBUG; the
 // config suite pins parsing only and in-process tests cannot see run()'s
-// handler, so a child process is the oracle, reading the /healthz access line
-// httpserver logs at DEBUG.
+// handler, so a child process is the oracle, reading the access line httpserver
+// logs at DEBUG for the 200 /healthz probe startServingKnell waits on.
 func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 	// LOG_LEVEL=debug is appended AFTER childEnv's pinned info and os/exec keeps
 	// the last duplicate, so it is the variable under test.
 	child := startServingKnell(t, append(bootEnv("cli-log-level:1m", "127.0.0.1:0"), "LOG_LEVEL=debug"))
-	cmd, opsAddr, lines, scanner := child.cmd, child.opsAddr, child.lines, child.scanner
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+opsAddr+"/healthz", nil)
+	lines, err := child.interrupt(t)
 	if err != nil {
-		t.Fatalf("building the healthz request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("probe /healthz: %v", err)
-	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("close /healthz body: %v", err)
-	}
-	// A healthy probe is what logs at DEBUG; a 4xx/5xx one logs at Warn/Error
-	// and would fail the level assertion for an unrelated reason.
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/healthz on a serving switch = %d, want 200", resp.StatusCode)
-	}
-
-	if err := cmd.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("signalling knell: %v", err)
-	}
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := cmd.Wait(); err != nil {
 		t.Errorf("knell after an interrupt = %v, want exit 0. log:\n%s", err, strings.Join(lines, "\n"))
 	}
 	if !slices.ContainsFunc(lines, func(line string) bool {
-		return strings.Contains(line, "level=DEBUG") && strings.Contains(line, "/healthz")
+		return strings.Contains(line, "level=DEBUG") && strings.Contains(line, "path=/healthz") && strings.Contains(line, "status=200")
 	}) {
 		t.Errorf("no DEBUG line for the /healthz probe, so the parsed LOG_LEVEL never reached the handler: the level an operator turns up to diagnose an outage is reported as applied in the startup summary and silently discarded. log:\n%s",
 			strings.Join(lines, "\n"))
