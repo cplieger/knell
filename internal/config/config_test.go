@@ -1344,8 +1344,8 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 
 // assertBeatTokenLinesDropped asserts one BEAT_TOKENS lines-dropped warning
 // naming the setting, lines, rendered as slog renders []int, count as
-// dropped_count, the repeated-token outcome and the token68 rule, and that no
-// record holds any of secrets.
+// dropped_count, the repeated-token outcome and the token68 rule with its
+// length, and that no record holds any of secrets.
 func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, count int, secrets ...string) {
 	t.Helper()
 	if n := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS lines dropped"); n != 1 {
@@ -1355,8 +1355,13 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
 		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
 	}
-	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only the beats of its first kept line") != 1 || rec.CountLevel(slog.LevelWarn, "one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs") != 1 {
-		t.Errorf("the drop warning omits the repeated-token outcome or the token68 rule: %v", rec.Messages())
+	for _, part := range []string{
+		"a repeated token covers only the beats of its first kept line",
+		"one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs, 16 to 512 characters in all",
+	} {
+		if rec.CountLevel(slog.LevelWarn, part) != 1 {
+			t.Errorf("the drop warning omits %q: %v", part, rec.Messages())
+		}
 	}
 	for _, secret := range secrets {
 		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
