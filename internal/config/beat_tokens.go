@@ -85,7 +85,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 // what the senders lose.
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
-		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes of ASCII letters, digits and - . _ ~ + /, optionally ending in = signs, and used on no other line",
+		slog.Warn("BEAT_TOKENS lines dropped, so their senders are refused, and a repeated token keeps only its first line's beats. Each line is <beats>:<token>: beat ids from BEATS joined with +, then a token of 16 to 512 bytes in all, one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs, used on no other line",
 			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
 			"dropped_count", len(drops.lines), "source", string(src))
 	}
@@ -151,9 +151,9 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 }
 
 // parseBeatTokenEntry parses one <beats>:<token> line into its beat ids and its
-// token, or reports false for a line with no colon, a beat not in BEATS, or a
-// token shorter than minTokenLength or one textsafe.IsToken68 refuses: the
-// ping's reader, textsafe.BearerCredential, never presents such a token.
+// token, or reports false for a line with no colon, a beat not in BEATS, a
+// token shorter than minTokenLength, or a token textsafe.IsToken68 refuses,
+// which the ping's reader, textsafe.BearerCredential, never presents.
 func parseBeatTokenEntry(line string, configured map[string]bool) (ids []string, token string, ok bool) {
 	left, token, found := strings.Cut(line, ":")
 	if !found || len(token) < minTokenLength || !textsafe.IsToken68(token) {

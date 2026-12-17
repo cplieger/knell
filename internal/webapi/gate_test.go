@@ -165,24 +165,32 @@ func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
 }
 
 // TestThrottledRetryAfterIsAtLeastOneSecond pins the floor on the throttled
-// 429: a client whose window frees in under a second is still told one
-// second, in the header and in the envelope.
+// 429: a client whose window frees in under a second is told one second, in
+// the header and in the envelope, alike for a right and a wrong token, from
+// its own window and from the global one.
 func TestThrottledRetryAfterIsAtLeastOneSecond(t *testing.T) {
-	_, clock, h := newGateFixture(t)
-	throttle(t, h, "192.0.2.70")
-	clock.advance(failureWindow - 500*time.Millisecond)
-	rec := ping(h, "192.0.2.70", "a", "wrong-token-wrong-token")
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("= %d, want 429: the window still holds every failure", rec.Code)
-	}
-	if got := rec.Header().Get("Retry-After"); got != "1" {
-		t.Errorf("Retry-After = %q, want 1", got)
-	}
-	var env struct {
-		RetryAfterMS int64 `json:"retry_after_ms"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || env.RetryAfterMS != time.Second.Milliseconds() {
-		t.Errorf("retry_after_ms = %d (%v), want %d: a wait under a second is floored to one", env.RetryAfterMS, err, time.Second.Milliseconds())
+	for name, fill := range map[string]func(*testing.T, http.Handler){
+		"own window":    func(t *testing.T, h http.Handler) { throttle(t, h, "192.0.2.70") },
+		"global window": fillGlobal,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, clock, h := newGateFixture(t)
+			fill(t, h)
+			clock.advance(failureWindow - 500*time.Millisecond)
+			wrong := ping(h, "192.0.2.70", "a", "wrong-token-wrong-token")
+			right := ping(h, "192.0.2.70", "a", gateTokenA)
+			assertSame429(t, right, wrong)
+			if got := wrong.Header().Get("Retry-After"); got != "1" {
+				t.Errorf("Retry-After = %q, want 1", got)
+			}
+			var env struct {
+				RetryAfterMS int64 `json:"retry_after_ms"`
+			}
+			if err := json.Unmarshal(wrong.Body.Bytes(), &env); err != nil || env.RetryAfterMS != time.Second.Milliseconds() {
+				t.Errorf("retry_after_ms = %d (%v), want %d: a wait under a second is floored to one", env.RetryAfterMS, err, time.Second.Milliseconds())
+			}
+			b.waitCalls(t, 1)
+		})
 	}
 }
 
@@ -346,7 +354,8 @@ func TestBearerHeaderGrammar(t *testing.T) {
 
 // TestCredentialOutsideToken68IsRefused pins that the guard reads the header
 // with textsafe.BearerCredential: a set token outside token68 is never
-// presented to the verifier, so its ping is refused and charged as a failure.
+// presented to the verifier, so its ping is refused and charged as a failure,
+// and failuresPerKey of them throttle the client.
 func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 	const outside = "gate-test-token:outside-token68"
 	set, refused := httpserver.NewTokenSet([]string{outside})
@@ -362,15 +371,20 @@ func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 	h := surface(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}}, Beats: []string{"a"}, Limiter: limiter, KeyRate: mustKeyRate()}),
 		testOps(staticHealthz(http.StatusOK), nil))
 	before := scrapeExposition(t, h)
-	if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusUnauthorized {
-		t.Errorf("= %d, want 401 (body %s)", rec.Code, rec.Body.String())
+	for i := range failuresPerKey {
+		if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("ping %d = %d, want 401 (body %s)", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("ping %d = %d, want 429: each refused ping is charged", failuresPerKey+1, rec.Code)
 	}
 	if len(b.seen) != 0 {
 		t.Errorf("recorded %v, want nothing", b.seen)
 	}
 	series := `knell_auth_failures_total{reason="invalid_token"}`
-	if got := mustSeriesValue(t, scrapeExposition(t, h), series) - mustSeriesValue(t, before, series); got != 1 {
-		t.Errorf("%s moved by %v, want 1", series, got)
+	if got := mustSeriesValue(t, scrapeExposition(t, h), series) - mustSeriesValue(t, before, series); got != failuresPerKey {
+		t.Errorf("%s moved by %v, want %d", series, got, failuresPerKey)
 	}
 }
 

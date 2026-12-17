@@ -1164,9 +1164,9 @@ func TestLoadTrimsPaddedPlainWebhook(t *testing.T) {
 }
 
 // TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
-// whitespace is dropped rather than trimmed. webapi verifies "Bearer "+token,
-// so a leading run is interior to the header and arrives intact: trimming
-// " secret" to "secret" would arm the gate for a value no sender presents.
+// whitespace is dropped rather than trimmed: the space is outside token68, and
+// trimming " secret" to "secret" would arm the gate for a value the operator
+// never set.
 func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 	tests := map[string]string{
 		"leading space":  " unit-test-beat-token",
@@ -1235,34 +1235,11 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 	}
 }
 
-// TestLoadDropsANonASCIISpaceEdgedBeatToken pins that a token of Unicode
-// spaces such as NBSP is dropped too, though net/textproto would carry it: NBSP
-// is outside token68. Eight NBSPs make exactly 16 bytes, clearing knell's own
-// length floor.
-func TestLoadDropsANonASCIISpaceEdgedBeatToken(t *testing.T) {
-	const token = "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0"
-	if len(token) != minTokenLength {
-		t.Fatalf("fixture is %d bytes, want exactly %d: the case only clears the length floor at that size", len(token), minTokenLength)
-	}
-	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+token)
-	unsetEnv(t, "BEAT_TOKENS_FILE")
-	rec := capture.Default(t)
-
-	cfg, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() with an NBSP-only BEAT_TOKENS = %v, want nil", err)
-	}
-	if hasToken(cfg, token) {
-		t.Errorf("Load() kept an NBSP-edged token, want it dropped: %s", tokenSummary(cfg))
-	}
-	assertBeatTokenLinesDropped(t, rec, "[1]", 1, token)
-}
-
 // TestLoadDropsABeatTokenNoSenderCanPresentAsRead pins that a token outside
 // token68, which textsafe.BearerCredential, the ping's reader, never presents,
 // is dropped at its line, never kept: armed with it, every ping on that line
-// would 401 and its beats go missing. Every fixture clears the length floor,
+// would 401, and a beat only that line covers goes missing. Every fixture
+// clears the length floor,
 // so the character rule is what drops it.
 func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 	tests := map[string]string{
@@ -1276,6 +1253,7 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 		// HTTP carries these bytes, but they are outside token68.
 		"interior space":      "unit-test beat-token",
 		"interior tab":        "unit-test\tbeat-token",
+		"only NBSPs":          "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0",
 		"zero-width space":    "unit-test\u200bbeat-token",
 		"bidi override":       "unit-test\u202ebeat-token",
 		"leading byte order":  "\ufeffunit-test-beat-token",
@@ -1378,7 +1356,7 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
 		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
 	}
-	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "bytes of ASCII letters, digits and - . _ ~ + /, optionally ending in = signs") != 1 {
+	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs") != 1 {
 		t.Errorf("the drop warning omits the repeated-token outcome or the token68 rule: %v", rec.Messages())
 	}
 	for _, secret := range secrets {
@@ -1404,7 +1382,11 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 		token := "unit-test" + string([]byte{byte(b)}) + "beat-token"
 		presented, doErr := presentedOverTheWire(t, srv, token)
 		readable := doErr == nil && presented == token
-		if kept := mustBeatTokens(t, "api:"+token).Set.Len() == 1; kept != readable {
+		tokens := mustBeatTokens(t, "api:"+token)
+		if _, match := tokens.Set.Match(presented); readable && tokens.Set.Len() == 1 && !match {
+			t.Errorf("interior byte 0x%02x: the kept token does not match the credential the reader presents", b)
+		}
+		if kept := tokens.Set.Len() == 1; kept != readable {
 			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the reader presents it verbatim = %v (err=%v presented=%q); the two must agree or knell either arms an unpresentable token or drops a working one", b, kept, readable, doErr, presented)
 		}
 	}
@@ -1412,7 +1394,7 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 
 // TestLoadAcceptsABeatTokenAtTheLengthFloor pins the inclusive edge of the
 // refusal: minTokenLength bytes is the SHORTEST accepted token, so an
-// off-by-one would fail startup on a value the README tells the operator to use.
+// off-by-one would drop a value the README tells the operator to use.
 func TestLoadAcceptsABeatTokenAtTheLengthFloor(t *testing.T) {
 	token := strings.Repeat("x", minTokenLength)
 	setValidLoadEnv(t)

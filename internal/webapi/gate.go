@@ -150,8 +150,8 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		// 429 must not wait on it.
 		go g.warnUntrustedProxy(res, v)
 		g.throttled(r.PathValue("id"), v, entry)
-		// Retry-After counts whole seconds, so a wait under one is floored to
-		// one, as httpwire's own rate_limited 429 is.
+		// httpwire rounds the header up to whole seconds already; the floor
+		// gives retry_after_ms the same one-second minimum, as rate_limited has.
 		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
 	}
 	g.warnUntrustedProxy(res, v)
@@ -179,8 +179,8 @@ func errUnknownBeat() *httpwire.Error {
 
 // throttled counts a throttled ping and records a covering one when its
 // token's rate admits it, charging the bucket httpwire's key rate charges.
-// Both run off the request so the 429 never waits on a verdict-dependent
-// write.
+// The recording runs off the request so the 429 never waits on a
+// verdict-dependent write.
 func (g *beatGuard) throttled(id string, v verdict, entry int) {
 	switch v {
 	case verdictCovers:
