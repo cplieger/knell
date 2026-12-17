@@ -149,9 +149,10 @@ func FuzzParseBeatTokens(f *testing.F) {
 	})
 }
 
-// FuzzParseBeatTokensKeepsEveryValidLine pins the other direction over
-// generated BEAT_TOKENS whose every line is valid: none is dropped and each
-// token covers exactly the beats its line names, ids repeated or padded.
+// FuzzParseBeatTokensKeepsEveryValidLine pins that no valid line is dropped,
+// which FuzzParseBeatTokens cannot, since it skips the lines reported dropped.
+// It generates only valid lines, ids repeated or padded, and requires each
+// token to cover exactly the beats its line names.
 func FuzzParseBeatTokensKeepsEveryValidLine(f *testing.F) {
 	f.Add([]byte{1, 2, 4, 7})
 	f.Add([]byte{0x0f, 0x13, 0x1e, 0x00})

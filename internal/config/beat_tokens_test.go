@@ -68,8 +68,9 @@ func TestParseBeatTokensGivesEachTokenItsOwnBeats(t *testing.T) {
 func TestParseBeatTokensDropsBadLines(t *testing.T) {
 	t.Parallel()
 	all := "backup+offsite+watchdog:"
-	// The guide's limits, written out so a changed constant fails here.
-	const maxLines, maxChars = 128, 512
+	// The guide's limits as literals, so these rows fail when a limit constant
+	// changes or a length count skips the = padding.
+	const maxLines, minChars, maxChars = 128, 16, 512
 	many := strings.Builder{}
 	for i := range maxLines + 1 {
 		many.WriteString(all + tokenA + strconv.Itoa(i) + "\n")
@@ -102,12 +103,15 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 		"a lone carriage":                     {raw: all + tokenB + "\n" + all + "aaaaaaaa\rbbbbbbbb", lines: []int{2}, kept: []string{tokenB}},
 		"an invisible":                        {raw: all + "aaaaaaaa\u200bbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"invalid UTF-8":                       {raw: all + "aaaaaaaa\xffbbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"too long":                            {raw: all + strings.Repeat("a", maxChars+1) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"15 characters with padding":          {raw: all + strings.Repeat("a", minChars-3) + "==\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"16 characters with padding":          {raw: all + strings.Repeat("a", minChars-2) + "==", kept: []string{strings.Repeat("a", minChars-2) + "=="}},
+		"512 characters with padding":         {raw: all + strings.Repeat("a", maxChars-2) + "==", kept: []string{strings.Repeat("a", maxChars-2) + "=="}},
+		"513 characters with padding":         {raw: all + strings.Repeat("a", maxChars-1) + "==\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a colon in the token":                {raw: all + tokenA + ":more\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a comma in the token":                {raw: all + "aaaaaaaa,bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"a non-ASCII letter":                  {raw: all + "aaaaaaaa\u00e9bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"an = inside":                         {raw: all + "aaaaaaaa=bbbbbbbb\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
-		"only = signs":                        {raw: all + strings.Repeat("=", minTokenLength) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
+		"only = signs":                        {raw: all + strings.Repeat("=", minChars) + "\n" + all + tokenB, lines: []int{1}, kept: []string{tokenB}},
 		"every token68 symbol":                {raw: all + "AZaz09-._~+/aaaa==", kept: []string{"AZaz09-._~+/aaaa=="}},
 		"raw CRLF entries":                    {raw: "backup:" + tokenA + "\r\noffsite+watchdog:" + tokenB + "\r\n", lines: []int{1, 2}, uncovered: []string{"backup", "offsite", "watchdog"}},
 		"a repeated token":                    {raw: "backup:" + tokenA + "\n\n\noffsite+watchdog:" + tokenA + "\n\nwatchdog+offsite:" + tokenB, lines: []int{4}, kept: []string{tokenA, tokenB}},
