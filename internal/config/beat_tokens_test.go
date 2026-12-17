@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,19 +115,32 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 }
 
 // TestLoadNamesTheRemovedBeatToken pins the v3 upgrade diagnostics: a v3
-// environment with only BEAT_TOKEN is refused with the move named, and a left
-// over BEAT_TOKEN beside BEAT_TOKENS draws a warning to unset it.
+// environment with only BEAT_TOKEN, or with BEAT_TOKENS left empty, is refused
+// with the move named, and a left over BEAT_TOKEN beside BEAT_TOKENS draws a
+// warning to unset it.
 func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
+	// The move the refusal must name, not only the removal.
+	const move = "BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>"
 	t.Run("only the removed variable", func(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
 		t.Setenv("BEAT_TOKEN", validBeatToken)
 		_, err := Load(maxNodeNameBytes)
-		if err == nil || !strings.Contains(err.Error(), "BEAT_TOKEN was removed in v4") {
+		if err == nil || !strings.Contains(err.Error(), move) {
 			t.Fatalf("Load() = %v, want the refusal to name the removed BEAT_TOKEN and its move", err)
 		}
 		if strings.Contains(err.Error(), validBeatToken) {
 			t.Errorf("refusal quotes the old token: %q", err)
+		}
+	})
+	t.Run("the removed variable beside an empty BEAT_TOKENS", func(t *testing.T) {
+		setValidLoadEnv(t)
+		t.Setenv("BEAT_TOKENS", "")
+		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("BEAT_TOKEN", validBeatToken)
+		_, err := Load(maxNodeNameBytes)
+		if err == nil || !errors.Is(err, errBeatTokensBlank) || !strings.Contains(err.Error(), move) {
+			t.Fatalf("Load() = %v, want the blank refusal with the removed BEAT_TOKEN and its move named", err)
 		}
 	})
 	t.Run("both, the removed one left over", func(t *testing.T) {

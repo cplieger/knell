@@ -84,8 +84,10 @@ func setValidLoadEnv(t *testing.T) {
 // restore of the original value, so the following os.Unsetenv leaves the
 // variable absent inside the test and restored afterwards. A plain
 // t.Setenv(key, "") would leave it present-but-empty, which is not equivalent
-// for a `_FILE` key: a present-but-empty one fails startup with its own
-// blank-path message, where an unset one falls back to the plain variable.
+// for a secret: a present-but-empty `_FILE` key fails startup with its own
+// blank-path message, where an unset one falls back to the plain variable, and
+// a present-but-empty plain key is blank, or ignored with a warning beside its
+// `_FILE`, where an unset one, with its `_FILE` also unset, is missing.
 func unsetEnv(t *testing.T, key string) {
 	t.Helper()
 	t.Setenv(key, "")
@@ -315,14 +317,15 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 	}
 
 	t.Setenv("BEATS", "api:20m")
-	t.Setenv("DISCORD_WEBHOOK_URL", "")
-	if _, err := Load(maxNodeNameBytes); err == nil || !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is required") {
-		t.Errorf("Load() with an empty DISCORD_WEBHOOK_URL error = %v, want the is-required diagnosis: envx reads an empty secret variable as unset", err)
-	}
-
-	t.Setenv("DISCORD_WEBHOOK_URL", " \t")
-	if _, err := Load(maxNodeNameBytes); err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) {
-		t.Errorf("Load() with a DISCORD_WEBHOOK_URL of only whitespace error = %v, want errWebhookBlank over envx.ErrBlankSecret: a value came from somewhere, so the refusal points at what delivered it", err)
+	for name, value := range map[string]string{"empty": "", "only whitespace": " \t"} {
+		t.Run("DISCORD_WEBHOOK_URL "+name, func(t *testing.T) {
+			t.Setenv("DISCORD_WEBHOOK_URL", value)
+			_, err := Load(maxNodeNameBytes)
+			if err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) ||
+				!strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL holds no visible character.") {
+				t.Errorf("Load() error = %v, want the blank diagnosis over envx.ErrBlankSecret: a set variable came from somewhere, so the refusal points at what delivered it", err)
+			}
+		})
 	}
 
 	t.Setenv("DISCORD_WEBHOOK_URL", "not-a-url")
@@ -461,7 +464,7 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "")
+	unsetEnv(t, "DISCORD_WEBHOOK_URL")
 	t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
 
 	_, err := Load(maxNodeNameBytes)
@@ -473,8 +476,8 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 	}
 	// The CHANNEL, not just the variable: DISCORD_WEBHOOK_URL is required, so a
 	// _FILE pointing at the wrong file crash-loops the observer, and a refusal
-	// naming only DISCORD_WEBHOOK_URL sends the operator to a variable they set
-	// to "" on purpose. Only fileSourcedValueError can supply this clause -- the
+	// naming only DISCORD_WEBHOOK_URL sends the operator to a variable they left
+	// unset on purpose. Only fileSourcedValueError can supply this clause -- the
 	// scheme refusal itself never mentions the _FILE variable.
 	if !strings.Contains(err.Error(), "came from DISCORD_WEBHOOK_URL_FILE") {
 		t.Errorf("error = %q, want it to name the channel the refused value arrived through", err)
@@ -507,8 +510,8 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 				t.Setenv("BEAT_TOKENS", "")
 				unsetEnv(t, "BEAT_TOKENS_FILE")
 			},
-			want:      errBeatTokensRequired,
-			diagnosis: "BEAT_TOKENS is required.",
+			want:      errBeatTokensBlank,
+			diagnosis: "BEAT_TOKENS holds no visible character.",
 		},
 		"only whitespace": {
 			setup: func(t *testing.T) {
@@ -540,7 +543,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 			// the refusal a first deployment meets, and the container
 			// crash-loops on it.
 			if !errors.Is(err, tt.want) {
-				t.Errorf("Load() error = %q, want %q: an unset or empty variable and one holding nothing visible get different next moves", err, tt.want)
+				t.Errorf("Load() error = %q, want %q: an unset variable and one set to nothing visible get different next moves", err, tt.want)
 			}
 			if errors.Is(tt.want, errBeatTokensBlank) && !errors.Is(err, envx.ErrBlankSecret) {
 				t.Errorf("Load() error = %q, want envx.ErrBlankSecret kept under knell's diagnosis", err)
