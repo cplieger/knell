@@ -146,6 +146,7 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 
 - a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`,
 - a duplicate `BEATS` id, or more than 64 beats,
+- no webhook URL to read: `DISCORD_WEBHOOK_URL_FILE` unset and `DISCORD_WEBHOOK_URL` unset, empty or blank,
 - a webhook URL that is not `https`, has no host or no path, or holds a space or an invisible character,
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - a `NODE_NAME` over 256 bytes,
