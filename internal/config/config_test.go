@@ -84,8 +84,10 @@ func setValidLoadEnv(t *testing.T) {
 // restore of the original value, so the following os.Unsetenv leaves the
 // variable absent inside the test and restored afterwards. A plain
 // t.Setenv(key, "") would leave it present-but-empty, which is not equivalent
-// for a `_FILE` key: a present-but-empty one fails startup with its own
-// blank-path message, where an unset one falls back to the plain variable.
+// for a secret: a present-but-empty `_FILE` key fails startup with its own
+// blank-path message, where an unset one falls back to the plain variable, and
+// a present-but-empty plain key is blank, or ignored with a warning beside its
+// `_FILE`, where an unset one is missing.
 func unsetEnv(t *testing.T, key string) {
 	t.Helper()
 	t.Setenv(key, "")
@@ -462,7 +464,7 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "")
+	unsetEnv(t, "DISCORD_WEBHOOK_URL")
 	t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
 
 	_, err := Load(maxNodeNameBytes)
@@ -474,8 +476,8 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 	}
 	// The CHANNEL, not just the variable: DISCORD_WEBHOOK_URL is required, so a
 	// _FILE pointing at the wrong file crash-loops the observer, and a refusal
-	// naming only DISCORD_WEBHOOK_URL sends the operator to a variable they set
-	// to "" on purpose. Only fileSourcedValueError can supply this clause -- the
+	// naming only DISCORD_WEBHOOK_URL sends the operator to a variable they left
+	// unset on purpose. Only fileSourcedValueError can supply this clause -- the
 	// scheme refusal itself never mentions the _FILE variable.
 	if !strings.Contains(err.Error(), "came from DISCORD_WEBHOOK_URL_FILE") {
 		t.Errorf("error = %q, want it to name the channel the refused value arrived through", err)

@@ -119,12 +119,14 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 // with the move named, and a left over BEAT_TOKEN beside BEAT_TOKENS draws a
 // warning to unset it.
 func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
+	// The move the refusal must name, not only the removal.
+	const move = "BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>"
 	t.Run("only the removed variable", func(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
 		t.Setenv("BEAT_TOKEN", validBeatToken)
 		_, err := Load(maxNodeNameBytes)
-		if err == nil || !strings.Contains(err.Error(), "BEAT_TOKEN was removed in v4") {
+		if err == nil || !strings.Contains(err.Error(), move) {
 			t.Fatalf("Load() = %v, want the refusal to name the removed BEAT_TOKEN and its move", err)
 		}
 		if strings.Contains(err.Error(), validBeatToken) {
@@ -137,7 +139,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		t.Setenv("BEAT_TOKEN", validBeatToken)
 		_, err := Load(maxNodeNameBytes)
-		if err == nil || !errors.Is(err, errBeatTokensBlank) || !strings.Contains(err.Error(), "BEAT_TOKEN was removed in v4") {
+		if err == nil || !errors.Is(err, errBeatTokensBlank) || !strings.Contains(err.Error(), move) {
 			t.Fatalf("Load() = %v, want the blank refusal with the removed BEAT_TOKEN and its move named", err)
 		}
 	})

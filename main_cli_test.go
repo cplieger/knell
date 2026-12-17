@@ -172,22 +172,25 @@ func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
 
 // logFields parses one slog text line into its top-level key=value fields,
 // unquoting quoted keys and values, so text inside a quoted field never reads
-// as a field. A malformed line yields the fields before the fault.
-func logFields(line string) map[string]string {
+// as a field. It reports whether the whole line is one well-formed record:
+// slog's TextHandler separates fields with a space and quotes an empty value,
+// so a missing separator, a key with no value or a bare empty value is
+// malformed, and fields then holds only the fields before the fault.
+func logFields(line string) (map[string]string, bool) {
 	fields := map[string]string{}
 	rest := line
 	for {
 		rest = strings.TrimLeft(rest, " ")
 		if rest == "" {
-			return fields
+			return fields, true
 		}
 		key, after, ok := cutLogToken(rest, "= ")
 		if !ok || !strings.HasPrefix(after, "=") {
-			return fields
+			return fields, false
 		}
 		value, after, ok := cutLogToken(after[1:], " ")
-		if !ok {
-			return fields
+		if !ok || (after != "" && !strings.HasPrefix(after, " ")) {
+			return fields, false
 		}
 		fields[key] = value
 		rest = after
@@ -195,7 +198,7 @@ func logFields(line string) map[string]string {
 }
 
 // cutLogToken splits s after its first token: a Go-quoted string, unquoted, or
-// the bytes before the first of stops.
+// the bytes before the first of stops, of which there must be at least one.
 func cutLogToken(s, stops string) (token, rest string, ok bool) {
 	if strings.HasPrefix(s, `"`) {
 		quoted, err := strconv.QuotedPrefix(s)
@@ -205,18 +208,19 @@ func cutLogToken(s, stops string) (token, rest string, ok bool) {
 		token, err = strconv.Unquote(quoted)
 		return token, s[len(quoted):], err == nil
 	}
-	if i := strings.IndexAny(s, stops); i >= 0 {
-		return s[:i], s[i:], true
+	i := strings.IndexAny(s, stops)
+	if i < 0 {
+		i = len(s)
 	}
-	return s, "", true
+	return s[:i], s[i:], i > 0
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
 // until it logs its bound listeners, recording their addresses, and its
 // /healthz answers 200: the health loops start only after the "listening" line,
 // so a probe right after it can read 503. The CLI boot tests share it so the
-// boot and the "msg=listening addr=" parse cannot drift apart and hang one of
-// them. Port 0 keeps the child off reserved ports, and childEnv's LOG_LEVEL=info
+// boot and the parse of its "listening" record cannot drift apart and hang one
+// of them. Port 0 keeps the child off reserved ports, and childEnv's LOG_LEVEL=info
 // keeps the lines the oracles read.
 func startServingKnell(t *testing.T, env []string) *servingKnell {
 	t.Helper()
@@ -246,8 +250,9 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 		}
 	})
 	// ready closes at the first "listening" line, with addr and opsAddr set
-	// from it when it parses, or when the scan stops, so a failed read ends the
-	// wait at once instead of at the child's deadline.
+	// from it when the whole record parses, or when the scan stops, so a
+	// malformed record or a failed read ends the wait at once instead of at the
+	// child's deadline.
 	ready := make(chan struct{})
 	announce := sync.OnceFunc(func() { close(ready) })
 	go func() {
@@ -257,9 +262,11 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 		for scanner.Scan() {
 			line := scanner.Text()
 			child.lines = append(child.lines, line)
-			if fields := logFields(line); !heard && fields["msg"] == "listening" {
+			if fields, ok := logFields(line); !heard && fields["msg"] == "listening" {
 				heard = true
-				child.addr, child.opsAddr = fields["addr"], fields["ops_addr"]
+				if ok {
+					child.addr, child.opsAddr = fields["addr"], fields["ops_addr"]
+				}
 				announce()
 			}
 		}
@@ -273,7 +280,7 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	if child.addr == "" || child.opsAddr == "" {
 		_ = cmd.Process.Kill()
 		<-child.drained
-		t.Fatalf("knell never reported a bound listener; log:\n%s", strings.Join(child.lines, "\n"))
+		t.Fatalf("knell never reported both bound listeners in a well-formed listening record; log:\n%s", strings.Join(child.lines, "\n"))
 	}
 	waitForHealthyWithin(t, child.opsAddr, 10*time.Second)
 	return child
@@ -378,7 +385,11 @@ func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 	if !strings.Contains(log, `msg="shutting down"`) {
 		t.Errorf("log never announced the shutdown:\n%s", log)
 	}
-	if last := lines[len(lines)-1]; logFields(last)["msg"] != "stopped" {
+	last := ""
+	if len(lines) > 0 {
+		last = lines[len(lines)-1]
+	}
+	if fields, ok := logFields(last); !ok || fields["msg"] != "stopped" {
 		t.Errorf("last log line = %q, want the clean-stop line; without it a stop that finished under its own power and one killed at the container stop timeout leave identical logs. log:\n%s", last, log)
 	}
 }
