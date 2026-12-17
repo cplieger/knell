@@ -87,7 +87,7 @@ func setValidLoadEnv(t *testing.T) {
 // for a secret: a present-but-empty `_FILE` key fails startup with its own
 // blank-path message, where an unset one falls back to the plain variable, and
 // a present-but-empty plain key is blank, or ignored with a warning beside its
-// `_FILE`, where an unset one is missing.
+// `_FILE`, where an unset one, with its `_FILE` also unset, is missing.
 func unsetEnv(t *testing.T, key string) {
 	t.Helper()
 	t.Setenv(key, "")

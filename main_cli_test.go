@@ -173,9 +173,11 @@ func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
 // logFields parses one slog text line into its top-level key=value fields,
 // unquoting quoted keys and values, so text inside a quoted field never reads
 // as a field. It reports whether the whole line is one well-formed record:
-// slog's TextHandler separates fields with a space and quotes an empty value,
-// so a missing separator, a key with no value or a bare empty value is
-// malformed, and fields then holds only the fields before the fault.
+// slog's TextHandler separates fields with a space and quotes an empty value
+// and any value holding a space, "=" or a quote, so a missing separator, a key
+// with no value or a bare value it would have quoted is malformed, and fields
+// then holds only the fields parsed up to the fault, including one whose
+// separator is missing.
 func logFields(line string) (map[string]string, bool) {
 	fields := map[string]string{}
 	rest := line
@@ -189,16 +191,20 @@ func logFields(line string) (map[string]string, bool) {
 			return fields, false
 		}
 		value, after, ok := cutLogToken(after[1:], " ")
-		if !ok || (after != "" && !strings.HasPrefix(after, " ")) {
+		if !ok {
 			return fields, false
 		}
 		fields[key] = value
+		if after != "" && !strings.HasPrefix(after, " ") {
+			return fields, false
+		}
 		rest = after
 	}
 }
 
 // cutLogToken splits s after its first token: a Go-quoted string, unquoted, or
-// the bytes before the first of stops, of which there must be at least one.
+// the bytes before the first of stops, of which there must be at least one and
+// none of them "=" or a quote, since slog quotes a value holding either.
 func cutLogToken(s, stops string) (token, rest string, ok bool) {
 	if strings.HasPrefix(s, `"`) {
 		quoted, err := strconv.QuotedPrefix(s)
@@ -212,7 +218,7 @@ func cutLogToken(s, stops string) (token, rest string, ok bool) {
 	if i < 0 {
 		i = len(s)
 	}
-	return s[:i], s[i:], i > 0
+	return s[:i], s[i:], i > 0 && !strings.ContainsAny(s[:i], `="`)
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
