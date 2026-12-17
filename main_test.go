@@ -409,12 +409,12 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 }
 
 // TestLogConfigWarnsWhileNoHostIsListed pins the startup WARN an empty
-// ALLOWED_HOSTS owes: the ping port then answers only IP-address Hosts and
-// knell's own requests, and the ops port only knell's own, so the summary says
-// so at WARN, and a list naming a host draws no warning.
+// ALLOWED_HOSTS owes: the ping port then answers only IP-address and localhost
+// Hosts and knell's own requests, and the ops port only knell's own, so the
+// summary says so at WARN, and a list naming a host draws no warning.
 func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use"
+	const warning = "ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use"
 	blank, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", nil)
 	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "empty": blank} {
 		rec := capture.Default(t)

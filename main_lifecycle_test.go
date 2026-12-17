@@ -413,8 +413,8 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	// process-wide signal.
 	addr, opsAddr := prepareLifecycleRun(t, "host-gate")
 	// Every other lifecycle boot leaves ALLOWED_HOSTS unset (the policy then
-	// lists no host and admits only loopback and IP-address Hosts), so this is
-	// the variable under test.
+	// lists no host and admits only loopback, IP-address and localhost Hosts),
+	// so this is the variable under test.
 	t.Setenv("ALLOWED_HOSTS", "knell.internal")
 
 	r := startLifecycleRun(t, os.Stderr)

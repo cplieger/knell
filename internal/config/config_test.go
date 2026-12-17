@@ -870,13 +870,13 @@ func TestAllowedHostsGate(t *testing.T) {
 
 // TestAllowedHostsGivesTheOpsListenerNoPingOption pins that the ops policy is
 // built without Load's options: a remote peer sending an IP-address Host
-// passes the ping policy, which admits IP literals, and is refused by the ops
+// passes the ping policy, which admits IP addresses, and is refused by the ops
 // policy, which admits a scraper only by a listed name.
 func TestAllowedHostsGivesTheOpsListenerNoPingOption(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	setValidLoadEnv(t)
 	t.Setenv("ALLOWED_HOSTS", "knell.internal")
-	cfg, err := Load(maxNodeNameBytes, httpserver.WithIPLiteralHosts(true))
+	cfg, err := Load(maxNodeNameBytes, httpserver.WithDirectHosts(true))
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}

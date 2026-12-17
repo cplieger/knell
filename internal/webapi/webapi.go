@@ -149,12 +149,12 @@ func MetricsHandler() http.Handler {
 
 // HostPolicyOptions is the ping listener's ALLOWED_HOSTS policy shape: exempt
 // for knell's own probe (httpserver.WithLoopbackExempt), admitting a Host that
-// is an IP address so a job that pings by address needs no entry, and refusing
-// through Errors.
+// is an IP address or localhost (httpserver.WithDirectHosts) so a job that
+// pings knell directly needs no entry, and refusing through Errors.
 func HostPolicyOptions() []httpserver.HostAllowlistOption {
 	return []httpserver.HostAllowlistOption{
 		httpserver.WithLoopbackExempt(true),
-		httpserver.WithIPLiteralHosts(true),
+		httpserver.WithDirectHosts(true),
 		httpserver.WithHostResponder(Errors),
 	}
 }

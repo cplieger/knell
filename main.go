@@ -378,7 +378,7 @@ func logConfig(cfg *config.Config) {
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
 	if cfg.AllowedHosts.Size() == 0 {
-		slog.Warn("ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use")
+		slog.Warn("ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use")
 	}
 }
 

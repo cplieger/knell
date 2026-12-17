@@ -137,10 +137,12 @@ type servingKnell struct {
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
-// until it logs its bound listeners, recording their addresses. Both CLI boot
-// tests share it so the boot and the "msg=listening addr=" parse cannot drift
-// apart and hang one of them. Port 0 keeps the child off reserved ports, and
-// childEnv's LOG_LEVEL=info keeps the lines the oracles read.
+// until it logs its bound listeners, recording their addresses, and its
+// /healthz answers 200: the health loops start only after the "listening" line,
+// so a probe right after it can read 503. The CLI boot tests share it so the
+// boot and the "msg=listening addr=" parse cannot drift apart and hang one of
+// them. Port 0 keeps the child off reserved ports, and childEnv's LOG_LEVEL=info
+// keeps the lines the oracles read.
 func startServingKnell(t *testing.T, env []string) *servingKnell {
 	t.Helper()
 	// Background, not t.Context(): this child must outlive the test body so the
@@ -175,6 +177,7 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	if child.addr == "" || child.opsAddr == "" {
 		t.Fatalf("knell never reported a bound listener; log:\n%s", strings.Join(child.lines, "\n"))
 	}
+	waitForHealthyWithin(t, child.opsAddr, 10*time.Second)
 	return child
 }
 
