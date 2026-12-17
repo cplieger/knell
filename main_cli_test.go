@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -125,14 +126,27 @@ func runMain(t *testing.T, env []string, args ...string) (int, string) {
 }
 
 // servingKnell is one knell child that has reported its bound listeners: the
-// process, the ping and operations addresses it bound, the lines read so far,
-// and the scanner the caller drains after signalling it.
+// process, the ping and operations addresses it bound, and its stderr, which
+// one goroutine reads into lines for the child's whole life, so a child that
+// logs while the test polls it never blocks on a full pipe. lines may be read
+// only after drained is closed.
 type servingKnell struct {
 	cmd     *exec.Cmd
-	scanner *bufio.Scanner
-	lines   []string
 	addr    string
 	opsAddr string
+	lines   []string
+	drained chan struct{}
+}
+
+// interrupt asks the child for a graceful stop, then returns every line it
+// logged and its exit result once its stderr has closed.
+func (k *servingKnell) interrupt(t *testing.T) ([]string, error) {
+	t.Helper()
+	if err := k.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signalling knell: %v", err)
+	}
+	<-k.drained
+	return k.lines, k.cmd.Wait()
 }
 
 // startServingKnell re-executes this test binary as knell with env and blocks
@@ -158,22 +172,46 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start knell: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
 
-	child := &servingKnell{cmd: cmd, scanner: bufio.NewScanner(stderr)}
-	for child.scanner.Scan() {
-		line := child.scanner.Text()
-		child.lines = append(child.lines, line)
-		if _, rest, found := strings.Cut(line, "msg=listening addr="); found {
-			if fields := strings.Fields(rest); len(fields) > 1 {
-				if ops, ok := strings.CutPrefix(fields[1], "ops_addr="); ok {
-					child.addr, child.opsAddr = fields[0], ops
+	child := &servingKnell{cmd: cmd, drained: make(chan struct{})}
+	// Wait runs only after the drain ends, since it closes the pipe.
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-child.drained
+		_ = cmd.Wait()
+	})
+	// listening closes at the first "listening" line, with addr and opsAddr
+	// set from it when it parses.
+	listening := make(chan struct{})
+	go func() {
+		defer close(child.drained)
+		heard := false
+		scanner := bufio.NewScanner(stderr)
+		for scanner.Scan() {
+			line := scanner.Text()
+			child.lines = append(child.lines, line)
+			if _, rest, found := strings.Cut(line, "msg=listening addr="); found && !heard {
+				heard = true
+				if fields := strings.Fields(rest); len(fields) > 1 {
+					if ops, ok := strings.CutPrefix(fields[1], "ops_addr="); ok {
+						child.addr, child.opsAddr = fields[0], ops
+					}
 				}
+				close(listening)
 			}
-			break
 		}
+		if err := scanner.Err(); err != nil {
+			child.lines = append(child.lines, "stderr read failed: "+err.Error())
+			_, _ = io.Copy(io.Discard, stderr)
+		}
+	}()
+	select {
+	case <-listening:
+	case <-child.drained:
 	}
 	if child.addr == "" || child.opsAddr == "" {
+		_ = cmd.Process.Kill()
+		<-child.drained
 		t.Fatalf("knell never reported a bound listener; log:\n%s", strings.Join(child.lines, "\n"))
 	}
 	waitForHealthyWithin(t, child.opsAddr, 10*time.Second)
@@ -270,16 +308,10 @@ func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 // "watch loop stopped" also contains the word.
 func TestSignalledKnellLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 	child := startServingKnell(t, bootEnv("cli-clean-stop:1m", "127.0.0.1:0"))
-	cmd, lines, scanner := child.cmd, child.lines, child.scanner
-	if err := cmd.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("signalling knell: %v", err)
-	}
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
+	lines, err := child.interrupt(t)
 	log := strings.Join(lines, "\n")
 
-	if err := cmd.Wait(); err != nil {
+	if err != nil {
 		t.Errorf("knell after an interrupt = %v, want exit 0; a clean stop reported as a failure makes an ordinary restart look like a crash. log:\n%s", err, log)
 	}
 	if !strings.Contains(log, `msg="shutting down"`) {
@@ -300,15 +332,8 @@ func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 	// LOG_LEVEL=debug is appended AFTER childEnv's pinned info and os/exec keeps
 	// the last duplicate, so it is the variable under test.
 	child := startServingKnell(t, append(bootEnv("cli-log-level:1m", "127.0.0.1:0"), "LOG_LEVEL=debug"))
-	cmd, lines, scanner := child.cmd, child.lines, child.scanner
-
-	if err := cmd.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("signalling knell: %v", err)
-	}
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	if err := cmd.Wait(); err != nil {
+	lines, err := child.interrupt(t)
+	if err != nil {
 		t.Errorf("knell after an interrupt = %v, want exit 0. log:\n%s", err, strings.Join(lines, "\n"))
 	}
 	if !slices.ContainsFunc(lines, func(line string) bool {
