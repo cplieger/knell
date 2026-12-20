@@ -495,11 +495,11 @@ func TestSafeTransportErrorKeepsTheURLOutWithoutBreakingTheChain(t *testing.T) {
 }
 
 // TestNestedURLErrorsAreFullyReducedBeforeClassification pins that no
-// *url.Error is left anywhere in the chain safeTransportError classifies: a
-// nested one would let httpclient.LogSafeError unwrap past transportError and
-// render its own text. net/http builds that shape when a redirected request
-// fails, and the inner cause is written from the response's Location header, so
-// it is remote text that can echo the webhook path, which is the credential.
+// *url.Error is left anywhere in the chain safeTransportError classifies, so
+// neither its error nor that error's LogSafeError reduction renders a nested
+// cause. net/http builds that shape when a redirected request fails, and the
+// inner cause is written from the response's Location header, so it is remote
+// text that can echo the webhook path, which is the credential.
 func TestNestedURLErrorsAreFullyReducedBeforeClassification(t *testing.T) {
 	t.Parallel()
 
@@ -523,10 +523,10 @@ func TestNestedURLErrorsAreFullyReducedBeforeClassification(t *testing.T) {
 		t.Errorf("safeTransportError(nested *url.Error).Error() = %q, want knell's own phrase", got.Error())
 	}
 	// Two surfaces, failing independently: the error itself, and the reduction
-	// httpclient.Do's own attempt lines put it through.
+	// httpclient.Do's exhausted error wraps.
 	for surface, rendered := range map[string]error{
-		"transport error":                     got,
-		"reduced error as httpclient logs it": httpclient.LogSafeError(got),
+		"transport error":                        got,
+		"reduced error as httpclient returns it": httpclient.LogSafeError(got),
 	} {
 		if rendered == nil {
 			t.Errorf("%s = nil, want an error (a nil reports an undelivered notification as delivered)", surface)
@@ -668,11 +668,10 @@ func TestFormattedNotifierNeverRendersTheWebhookCredential(t *testing.T) {
 func TestDeliveryLogsNeverLeakWebhookURL(t *testing.T) {
 	// Deliberately NOT t.Parallel: slog.Default() is process-global.
 	//
-	// The returned-error assertions cannot cover the LOG surface: postAttempt
-	// constructs the returned error URL-free, while httpclient.Do's per-attempt retry
-	// and exhausted lines (both Debug here, via WithExhaustedLevel) log the RAW
-	// attempt error through the type-based LogSafeError only. This pins that
-	// surface end to end.
+	// The returned-error assertions cannot cover the LOG surface: httpclient.Do's
+	// per-attempt retry and exhausted lines (both Debug here, via
+	// WithExhaustedLevel) are records knell does not write. This pins that none
+	// carries the credential, end to end.
 	const secret = "verysecretlogtoken"
 
 	rec := captureDeliveryLogs(t)
@@ -824,8 +823,8 @@ func TestStatusBodyEchoingTheRequestPathContributesNothing(t *testing.T) {
 	// An edge in front of the webhook can answer with an error page echoing the
 	// request URI, whose path is the credential. The body is never published in any
 	// form, so the class is closed by construction. Both surfaces are asserted:
-	// post's returned error, and httpclient.Do's retry lines, which log the attempt
-	// error through LogSafeError alone. Only the status survives.
+	// post's returned error, and httpclient.Do's retry lines. Only the status
+	// survives.
 	const secret = "verysecretbodytoken"
 	const secretPath = "/api/webhooks/1234567890/" + secret
 

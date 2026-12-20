@@ -87,7 +87,7 @@ knell starts with the lines it kept. It logs one `BEAT_TOKENS lines dropped` war
 
 A dropped line grants none of the beats it names. A sender whose token knell kept on no line is refused like any wrong token, with `401`, or with `429` once its address is [throttled](hardening.md#failed-tokens). A repeated token that knell kept on its first line pings only that line's beats.
 
-To check the token form before you start knell, run this command in a Linux shell on a token file with LF line endings. It prints the number of each nonblank line that has no colon, or whose token breaks the token form or the length limits. It does not check the beat ids, the 128-line limit or repeated tokens. For the plain variable, pipe `printf '%s\n' "$BEAT_TOKENS"` into the same command instead of naming a file.
+To check the token form before you start knell, run this command in a Linux shell on a token file with LF line endings. It prints the number of each nonblank line that has no colon, or whose token breaks the token form or the length limits. It does not check the beat ids, the 128-line limit or repeated tokens.
 
 ```sh
 LC_ALL=C awk '/^[ \t\r\v\f]*$/ {next} {t = substr($0, index($0, ":") + 1)} !index($0, ":") || t !~ /^[A-Za-z0-9._~+\/-]+=*$/ || length(t) < 16 || length(t) > 512 {print "check line " NR}' tokens.txt
