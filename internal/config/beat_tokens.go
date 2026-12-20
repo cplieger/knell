@@ -60,10 +60,14 @@ func removedBeatTokenSet() bool {
 	})
 }
 
+// beatTokensKey is BEAT_TOKENS, read through resolveSecret and named as the
+// setting of each drop warning.
+var beatTokensKey = envx.K("BEAT_TOKENS")
+
 // loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and
 // parses it against the configured beats.
 func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
-	raw, src, err := resolveSecret("BEAT_TOKENS", errBeatTokensBlank, errBeatTokensRequired)
+	raw, src, err := resolveSecret(beatTokensKey, errBeatTokensBlank, errBeatTokensRequired)
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
 		if (errors.Is(err, errBeatTokensRequired) || errors.Is(err, errBeatTokensBlank)) && removedBeatTokenSet() {
@@ -86,16 +90,16 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
 		slog.Warn("BEAT_TOKENS lines dropped. A dropped line grants none of the beats it names. Each line is <beats>:<token>, with beat ids from BEATS joined by +. A token is one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs. It is 16 to 512 characters long, its = signs included. The configuration guide lists every drop rule",
-			"setting", "BEAT_TOKENS", "lines", drops.lines[:min(len(drops.lines), 4)],
+			"setting", beatTokensKey.String(), "lines", drops.lines[:min(len(drops.lines), 4)],
 			"dropped_count", len(drops.lines), "source", string(src))
 	}
 	switch {
 	case tokens.Set.Len() == 0:
 		slog.Warn("BEAT_TOKENS kept no token, so knell refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names",
-			"setting", "BEAT_TOKENS")
+			"setting", beatTokensKey.String())
 	case len(drops.uncovered) > 0:
 		slog.Warn("BEAT_TOKENS gives these beats no usable token, so no job can ping them and each is reported missing at its deadline. Add a line for each",
-			"setting", "BEAT_TOKENS", "beats", strings.Join(drops.uncovered, ","))
+			"setting", beatTokensKey.String(), "beats", strings.Join(drops.uncovered, ","))
 	}
 }
 
