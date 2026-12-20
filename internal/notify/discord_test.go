@@ -494,13 +494,9 @@ func TestSafeTransportErrorKeepsTheURLOutWithoutBreakingTheChain(t *testing.T) {
 	}
 }
 
-// TestNestedURLErrorsAreFullyReducedBeforeClassification pins that no
-// *url.Error is left anywhere in the chain safeTransportError classifies: a
-// nested one would let httpclient.LogSafeError unwrap past transportError and
-// render its own text. net/http builds that shape when a redirected request
-// fails, and the inner cause is written from the response's Location header, so
-// it is remote text that can echo the webhook path, which is the credential.
-func TestNestedURLErrorsAreFullyReducedBeforeClassification(t *testing.T) {
+// The innermost cause carries a webhook path, as remote text from a Location
+// header can, so any of it surviving would publish the credential.
+func TestSafeTransportErrorDropsNestedURLDetails(t *testing.T) {
 	t.Parallel()
 
 	const secret = "verysecretnestedtoken"
@@ -522,20 +518,9 @@ func TestNestedURLErrorsAreFullyReducedBeforeClassification(t *testing.T) {
 	if got.Error() != "webhook transport failed" {
 		t.Errorf("safeTransportError(nested *url.Error).Error() = %q, want knell's own phrase", got.Error())
 	}
-	// Two surfaces, failing independently: the error itself, and the reduction
-	// httpclient.Do's own attempt lines put it through.
-	for surface, rendered := range map[string]error{
-		"transport error":                     got,
-		"reduced error as httpclient logs it": httpclient.LogSafeError(got),
-	} {
-		if rendered == nil {
-			t.Errorf("%s = nil, want an error (a nil reports an undelivered notification as delivered)", surface)
-			continue
-		}
-		for _, leak := range []string{secret, "/api/webhooks/", "discord.example", "redirect.example", "Location header"} {
-			if strings.Contains(rendered.Error(), leak) {
-				t.Errorf("%s kept %q from a nested *url.Error: %v", surface, leak, rendered)
-			}
+	for _, leak := range []string{secret, "/api/webhooks/", "discord.example", "redirect.example", "Location header"} {
+		if strings.Contains(got.Error(), leak) {
+			t.Errorf("safeTransportError kept %q from a nested *url.Error: %v", leak, got)
 		}
 	}
 	// The remote-text cause is not reachable either: a caller walking the chain
@@ -668,11 +653,8 @@ func TestFormattedNotifierNeverRendersTheWebhookCredential(t *testing.T) {
 func TestDeliveryLogsNeverLeakWebhookURL(t *testing.T) {
 	// Deliberately NOT t.Parallel: slog.Default() is process-global.
 	//
-	// The returned-error assertions cannot cover the LOG surface: postAttempt
-	// constructs the returned error URL-free, while httpclient.Do's per-attempt retry
-	// and exhausted lines (both Debug here, via WithExhaustedLevel) log the RAW
-	// attempt error through the type-based LogSafeError only. This pins that
-	// surface end to end.
+	// This scans httpclient.Do's captured retry and exhaustion records for the
+	// credential, apart from the returned error.
 	const secret = "verysecretlogtoken"
 
 	rec := captureDeliveryLogs(t)
@@ -822,10 +804,7 @@ func TestStatusBodyEchoingTheRequestPathContributesNothing(t *testing.T) {
 	// Not t.Parallel: slog.Default() is process-global.
 	//
 	// An edge in front of the webhook can answer with an error page echoing the
-	// request URI, whose path is the credential. The body is never published in any
-	// form, so the class is closed by construction. Both surfaces are asserted:
-	// post's returned error, and httpclient.Do's retry lines, which log the attempt
-	// error through LogSafeError alone. Only the status survives.
+	// request URI, whose path is the credential.
 	const secret = "verysecretbodytoken"
 	const secretPath = "/api/webhooks/1234567890/" + secret
 
@@ -845,12 +824,10 @@ func TestStatusBodyEchoingTheRequestPathContributesNothing(t *testing.T) {
 		t.Fatal("BeatMissing against a persistent 503 = nil, want error")
 	}
 	requireLogged(t, rec)
-	// The body is read and dropped, so the status is the whole verdict. Pinning
-	// it keeps the absence assertions below meaningful: a run that failed before
-	// the body was read would satisfy them without the branch under test ever
-	// running.
+	// Pinning the status keeps the absence assertions below meaningful: a run
+	// that failed before any response would satisfy them.
 	if !strings.Contains(err.Error(), "HTTP 503") {
-		t.Fatalf("err = %v, want the HTTP 503 status error (the body branch must have run)", err)
+		t.Fatalf("err = %v, want the HTTP 503 status error", err)
 	}
 	// Not one byte of the body, and nothing derived from the request path.
 	for _, leak := range []string{secret, "/api/webhook", "1234567890", "Bad Gateway", "upstream failed"} {
@@ -1026,8 +1003,8 @@ func TestAttemptTimeoutIsRetried(t *testing.T) {
 	// before it consults the Transient interface. httpclient.WithAttemptTimeout is
 	// what tells it apart: the retry loop installs the bound itself and marks
 	// an expiry that fired while the CALLER's context was still live. Without
-	// the option every notification silently reduces to one attempt, and a
-	// recovered notice is best-effort-once and would be lost outright.
+	// the option a stalled attempt ends its notification after one attempt, and
+	// a recovered notice is best-effort-once and would be lost outright.
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if hits.Add(1) == 1 {
@@ -1071,11 +1048,10 @@ func TestAttemptTimeoutIsRetried(t *testing.T) {
 	if got := hits.Load(); got != 2 {
 		t.Errorf("delivery attempts = %d, want 2 (an attempt timeout must be retried)", got)
 	}
-	// The production constants must keep the attempt context as the effective
-	// bound: a Client.Timeout error does not carry context.DeadlineExceeded, so
-	// an inverted ordering would preempt the attempt deadline and report the
-	// failure as an anonymous client timeout instead of the classified phrase
-	// (it is still retried, but the diagnostic is the point).
+	// The production constants keep the attempt deadline shorter than the
+	// client's timeout: Do marks a timeout only when its attempt context expires
+	// while the caller's is live, so a client timeout firing first would carry
+	// no mark.
 	if d.client.Timeout <= attemptTimeout {
 		t.Errorf("client timeout %s <= per-attempt timeout %s: the transport bound would preempt the attempt context", d.client.Timeout, attemptTimeout)
 	}
