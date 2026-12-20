@@ -47,14 +47,14 @@ func envxSecretFileError(t *testing.T, filePath string, open func(string) (fs.Fi
 	t.Helper()
 	src := envx.Source{
 		Lookup: func(k string) (string, bool) {
-			if k == "DISCORD_WEBHOOK_URL_FILE" {
+			if k == webhookKey.String()+"_FILE" {
 				return filePath, true
 			}
 			return "", false
 		},
 		Open: open,
 	}
-	_, _, err := src.SecretWithSource("DISCORD_WEBHOOK_URL")
+	_, _, err := src.SecretWithSource(webhookKey)
 	if err == nil {
 		t.Fatal("envx accepted the staged secret file; the fixture no longer reaches the class it names")
 	}

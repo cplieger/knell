@@ -161,7 +161,7 @@ func (c Config) LogValue() slog.Value {
 func Load(maxNodeNameBytes int) (Config, error) {
 	var cfg Config
 
-	rawBeats, err := envx.Require("BEATS")
+	rawBeats, err := envx.Require(envx.K("BEATS"))
 	if err != nil {
 		return cfg, fmt.Errorf("BEATS is required, for example \"api:20m,backup:26h\". %w", err)
 	}
@@ -225,7 +225,7 @@ func Load(maxNodeNameBytes int) (Config, error) {
 // minRepeat, and a bad value fails startup like a bad deadline does.
 func missingRepeat() (time.Duration, error) {
 	// Keep knell's instructions for disabling repeat notices in the parse error.
-	repeat, _, err := envx.DurationStrict("MISSING_REPEAT")
+	repeat, _, err := envx.DurationStrict(envx.K("MISSING_REPEAT"))
 	if err != nil {
 		return 0, errors.New("MISSING_REPEAT is not a Go duration. Use an explicit unit of m or h, " +
 			"for example 6h, or 0 to send one missing notice per outage")
@@ -408,9 +408,11 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 	case src == envx.SecretSourceEnv && errors.Is(err, envx.ErrBlankSecret):
 		return "", src, fmt.Errorf("%w: %w", blank, err)
 	default:
-		return "", src, secretFileError(string(key), err)
+		return "", src, secretFileError(key.String(), err)
 	}
 }
+
+var webhookKey = envx.K("DISCORD_WEBHOOK_URL")
 
 // errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL with nothing
 // visible in it: resolveSecret returns it for a value envx finds blank, and
@@ -431,7 +433,7 @@ var errWebhookFileHasNothingVisible = errors.New("the file named by DISCORD_WEBH
 // and the channel it came from. Only https is accepted: the URL's own path
 // carries the webhook credential, so plain http would send it in cleartext.
 func loadWebhook() (masked.Secret, envx.SecretSource, error) {
-	webhook, src, err := resolveSecret("DISCORD_WEBHOOK_URL", errWebhookBlank, errWebhookRequired)
+	webhook, src, err := resolveSecret(webhookKey, errWebhookBlank, errWebhookRequired)
 	if err != nil {
 		return masked.Secret{}, src, err
 	}
@@ -443,8 +445,8 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 		return masked.Secret{}, src, errWebhookBlank
 	}
 	if _, err := parseWebhookURL(webhook); err != nil {
-		return masked.Secret{}, src, fileSourcedValueError("DISCORD_WEBHOOK_URL",
-			src, fmt.Errorf("DISCORD_WEBHOOK_URL: %w", err))
+		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
+			src, fmt.Errorf("%s: %w", webhookKey, err))
 	}
 	return masked.NewSecret(webhook), src, nil
 }
