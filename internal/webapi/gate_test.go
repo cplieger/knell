@@ -58,7 +58,7 @@ func newGateHandler(t *testing.T, b *fakeBeater, clock *gateClock) http.Handler 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return surface(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}),
+	return surface(mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}),
 		testOps(staticHealthz(http.StatusOK), nil))
 }
 
@@ -141,8 +141,11 @@ func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("failure %d = %d, want 429", failuresPerKey+1, rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "too_many_auth_failures") {
-		t.Errorf("429 body = %s, want the too_many_auth_failures code", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"code":"too_many_token_failures"`) {
+		t.Errorf("429 body = %s, want the too_many_token_failures code", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"no_effect":true`) {
+		t.Errorf("429 body = %s claims no effect, but a covering ping behind the throttle is still recorded", rec.Body.String())
 	}
 	if got, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || got < 1 || got > int(failureWindow.Seconds()) {
 		t.Errorf("Retry-After = %q, want whole seconds within the window", rec.Header().Get("Retry-After"))
@@ -368,7 +371,7 @@ func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &fakeBeater{known: map[string]bool{"a": true}}
-	h := surface(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}}, Beats: []string{"a"}, Limiter: limiter, KeyRate: mustKeyRate()}),
+	h := surface(mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"a"}}, Beats: []string{"a"}, Limiter: limiter, KeyRate: mustKeyRate()}),
 		testOps(staticHealthz(http.StatusOK), nil))
 	before := scrapeExposition(t, h)
 	for i := range failuresPerKey {
@@ -536,7 +539,7 @@ func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}))
+	srv := httptest.NewServer(mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}))
 	t.Cleanup(srv.Close)
 	release := sync.OnceFunc(func() { close(b.release) })
 	t.Cleanup(release)

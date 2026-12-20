@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
@@ -253,10 +252,10 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	realLoad := loadConfig
-	loadConfig = func(maxNodeNameBytes int, opts ...httpserver.HostAllowlistOption) (config.Config, error) {
+	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
 		close(entered)
 		<-held
-		return realLoad(maxNodeNameBytes, opts...)
+		return realLoad(maxNodeNameBytes)
 	}
 	t.Cleanup(func() { loadConfig = realLoad })
 	bootFloor := time.Now().Add(-2 * time.Second)
@@ -409,7 +408,7 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 
 // TestRunAppliesConfiguredHostAllowlist pins the other half main owns: the
 // wiring of cfg.AllowedHosts into webapi.New. The config suite pins env-to-
-// policy parsing and the webapi suite receives the policy as an argument, so
+// entry parsing and the webapi suite receives the entries as an argument, so
 // neither can catch a composition root that drops the field — every endpoint
 // would stay reachable through an attacker-controlled Host while startup still
 // reports allowlist(1).

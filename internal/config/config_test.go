@@ -806,9 +806,10 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 	}
 }
 
-// TestAllowedHostsGate pins the env-to-policy mapping of ALLOWED_HOSTS; webapi's
-// tests cover request time. Every policy is active, unset included: an empty
-// list admits only what the options admit. Blank entries are skipped, and an
+// TestAllowedHostsGate pins the env-to-policy mapping of ALLOWED_HOSTS for the
+// ops listener; webapi's tests cover the ping listener's policy, which it
+// builds from the same entries, and request time. The policy is active, unset
+// included: an empty list admits no Host. Blank entries are skipped, and an
 // entry knell cannot use is dropped with one warning naming its position while
 // the other entries still apply.
 func TestAllowedHostsGate(t *testing.T) {
@@ -843,16 +844,12 @@ func TestAllowedHostsGate(t *testing.T) {
 			}
 			rec := capture.Default(t)
 
-			// nil options: this table asserts the env-to-policy mapping only;
-			// webapi's tests cover the serving-side options.
-			ping, ops := allowedHosts(nil)
-			for listener, policy := range map[string]*httpserver.HostPolicy{"ping": ping, "ops": ops} {
-				if !policy.Active() {
-					t.Errorf("%s policy is inactive: an inactive policy accepts every Host, which opens /metrics to DNS rebinding", listener)
-				}
-				if policy.Size() != tt.wantSize {
-					t.Errorf("%s Size() = %d, want %d: an entry lost here is a hostname senders and scrapers can no longer reach knell by", listener, policy.Size(), tt.wantSize)
-				}
+			_, ops := allowedHosts()
+			if !ops.Active() {
+				t.Error("the ops policy is inactive: an inactive policy accepts every Host, which opens /metrics to DNS rebinding")
+			}
+			if ops.Size() != tt.wantSize {
+				t.Errorf("ops Size() = %d, want %d: an entry lost here is a hostname scrapers can no longer reach knell by", ops.Size(), tt.wantSize)
 			}
 			if tt.wantDropped == "" {
 				if rec.Contains("ALLOWED_HOSTS") {
@@ -873,33 +870,32 @@ func TestAllowedHostsGate(t *testing.T) {
 	}
 }
 
-// TestAllowedHostsGivesTheOpsListenerNoPingOption pins that the ops policy is
-// built without Load's options: a remote peer sending an IP-address Host
-// passes the ping policy, which admits IP addresses, and is refused by the ops
-// policy, which admits a scraper only by a listed name.
+// TestAllowedHostsGivesTheOpsListenerNoPingOption pins that Load hands the
+// ping listener the entries as written and builds the ops policy with no
+// option: a remote peer sending an IP-address Host, which the ping listener
+// admits, is refused by the ops policy, which admits a scraper only by a
+// listed name.
 func TestAllowedHostsGivesTheOpsListenerNoPingOption(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	setValidLoadEnv(t)
-	t.Setenv("ALLOWED_HOSTS", "knell.internal")
-	cfg, err := Load(maxNodeNameBytes, httpserver.WithDirectHosts(true))
+	t.Setenv("ALLOWED_HOSTS", "knell.internal, ,10.0.0.5")
+	cfg, err := Load(maxNodeNameBytes)
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
+	}
+	if want := []string{"knell.internal", "", "10.0.0.5"}; !slices.Equal(cfg.AllowedHosts, want) {
+		t.Errorf("cfg.AllowedHosts = %q, want %q: the ping listener builds its policy from these entries, so one lost here is a name pings are refused by", cfg.AllowedHosts, want)
 	}
 	asHost := func(host string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/metrics", nil)
 		r.RemoteAddr = "192.0.2.7:5000"
 		return r
 	}
-	if !cfg.AllowedHosts.Allows(asHost("192.0.2.10:9190")) {
-		t.Error("the ping policy refuses an IP-address Host: Load did not forward its options")
-	}
 	if cfg.OpsAllowedHosts.Allows(asHost("192.0.2.10:9191")) {
 		t.Error("the ops policy admits an unlisted IP-address Host from a remote peer: it was built with the ping listener's options")
 	}
-	for name, policy := range map[string]*httpserver.HostPolicy{"ping": cfg.AllowedHosts, "ops": cfg.OpsAllowedHosts} {
-		if !policy.Allows(asHost("knell.internal")) {
-			t.Errorf("the %s policy refuses the listed knell.internal", name)
-		}
+	if !cfg.OpsAllowedHosts.Allows(asHost("knell.internal")) {
+		t.Error("the ops policy refuses the listed knell.internal")
 	}
 }
 
@@ -970,49 +966,12 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 	}
 }
 
-// TestLoadThreadsTheHostPolicyOptionsThrough pins that Load forwards its host
-// policy options to the ping policy (webapi's HostPolicyOptions: the direct
-// hosts and the 403 envelope naming ALLOWED_HOSTS). Every other Load call here
-// passes none, and webapi's tests build the policy directly, so a Load that
-// forwarded nothing would pass the suite while the ping port refused every ping
-// sent to an IP address or localhost.
-func TestLoadThreadsTheHostPolicyOptionsThrough(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv.
-	setValidLoadEnv(t)
-	t.Setenv("ALLOWED_HOSTS", "knell.internal")
-
-	// A genuinely local caller: loopback socket peer AND loopback Host, the only
-	// shape WithLoopbackExempt admits. It is NOT in the allowlist, so it is
-	// admitted by the option or by nothing.
-	loopback := func() *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9191/healthz", nil)
-		r.RemoteAddr = "127.0.0.1:54321"
-		return r
-	}
-
-	exempt, err := Load(maxNodeNameBytes, httpserver.WithLoopbackExempt(true))
-	if err != nil {
-		t.Fatalf("Load() with the loopback exemption: %v", err)
-	}
-	if !exempt.AllowedHosts.Allows(loopback()) {
-		t.Error("Load did not forward its host-policy options: a loopback peer under a loopback Host is refused, so the options webapi passes never reach the ping policy and a ping sent to an IP address or localhost 403s under any allowlist")
-	}
-
-	bare, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() with no options: %v", err)
-	}
-	if bare.AllowedHosts.Allows(loopback()) {
-		t.Error("the same request is admitted with NO options passed, so the assertion above pins httpserver's default rather than the parameter Load forwards; pick an option whose effect the default does not already give")
-	}
-}
-
 // TestLoadDropsAnUnusableAllowedHostsEntry pins that Load starts past an
-// ALLOWED_HOSTS entry no Host can match, keeps the gate engaged on the other
-// entries, and logs the dropped one's position. TestAllowedHostsGate calls
-// allowedHosts directly, so only this test sees the policies Load hands the
-// listeners: losing one leaves it nil, and a nil ping policy accepts every
-// Host.
+// ALLOWED_HOSTS entry no Host can match, keeps the ops gate engaged on the
+// other entries, and logs the dropped one's position. TestAllowedHostsGate
+// calls allowedHosts directly, so only this test sees the policy Load hands
+// the ops listener: losing it leaves it nil. webapi's tests pin the ping
+// listener's policy over the same entries.
 func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv and capture.Default.
 	setValidLoadEnv(t)
@@ -1028,13 +987,11 @@ func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 		r.RemoteAddr = "192.0.2.7:54321"
 		return r
 	}
-	for name, policy := range map[string]*httpserver.HostPolicy{"ping": cfg.AllowedHosts, "ops": cfg.OpsAllowedHosts} {
-		if !policy.Allows(asHost("knell.internal")) {
-			t.Errorf("the %s listener refuses the listed knell.internal beside a dropped entry: one broken entry must not cost the operator the names that parsed", name)
-		}
-		if policy.Allows(asHost("attacker.example")) {
-			t.Errorf("the %s listener admits an unlisted Host: the DNS-rebinding guard is gone while the operator believes it is armed", name)
-		}
+	if !cfg.OpsAllowedHosts.Allows(asHost("knell.internal")) {
+		t.Error("the ops listener refuses the listed knell.internal beside a dropped entry: one broken entry must not cost the operator the names that parsed")
+	}
+	if cfg.OpsAllowedHosts.Allows(asHost("attacker.example")) {
+		t.Error("the ops listener admits an unlisted Host: the DNS-rebinding guard is gone while the operator believes it is armed")
 	}
 	if !rec.AttrContains("ALLOWED_HOSTS entries ignored", "ignored", "position 2") {
 		t.Errorf("records %v never name ALLOWED_HOSTS and the dropped entry's position 2, the part of the value the operator can act on", rec.Records())
@@ -1808,7 +1765,7 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	}
 
 	cfg := Config{
-		AllowedHosts: policy,
+		OpsAllowedHosts: policy,
 		// Two ranges rather than zero or one: the attr publishes a COUNT, so a
 		// zero fixture renders the same "0" an unset TRUSTED_PROXIES does and
 		// would assert nothing, and 1 cannot be told apart from a boolean.
@@ -1888,7 +1845,7 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg := Config{AllowedHosts: policy, LogLevel: slog.LevelInfo}
+			cfg := Config{OpsAllowedHosts: policy, LogLevel: slog.LevelInfo}
 			got := ""
 			for _, attr := range cfg.LogValue().Group() {
 				if attr.Key == "allowed_hosts" {

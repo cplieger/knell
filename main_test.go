@@ -418,7 +418,7 @@ func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
 	blank, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", nil)
 	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "empty": blank} {
 		rec := capture.Default(t)
-		logConfig(&config.Config{AllowedHosts: policy})
+		logConfig(&config.Config{OpsAllowedHosts: policy})
 		if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
 			t.Errorf("warnings with a %s policy = %d, want 1", name, got)
 		}
@@ -428,7 +428,7 @@ func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
 		t.Fatal(refused.Setting)
 	}
 	rec := capture.Default(t)
-	logConfig(&config.Config{AllowedHosts: policy})
+	logConfig(&config.Config{OpsAllowedHosts: policy})
 	if got := rec.CountExact(warning); got != 0 {
 		t.Errorf("warnings with ALLOWED_HOSTS set = %d, want 0", got)
 	}

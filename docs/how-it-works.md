@@ -71,7 +71,7 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4.0 and earlier |
 | `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |
 | `409` | `wire_mismatch`: the ping carries a `Wire-Version` header other than this release's. `account_mismatch`: the ping carries an `Account-Expect` header. Nothing is recorded |
-| `429` | `too_many_auth_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded, within its token's request rate. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
+| `429` | `too_many_token_failures`, with a `Retry-After` hint: the sender's address is throttled for its own or many addresses' wrong tokens. A valid ping is still recorded, within its token's request rate. `rate_limited`, with a `Retry-After` hint: the token sent more than 600 pings at once, or more than 10 a second after that, and nothing is recorded |
 | `431` | The request headers are larger than 8704 bytes |
 | `503` | `shutting_down`: knell is shutting down |
 
