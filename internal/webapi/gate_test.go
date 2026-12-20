@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,8 +125,11 @@ func assertSame429(t *testing.T, right, wrong *httptest.ResponseRecorder) {
 			t.Errorf("%s = %q for the right token and %q for the wrong one", h, r, w)
 		}
 	}
-	if len(right.Header()) != len(wrong.Header()) {
-		t.Errorf("header sets differ: %v and %v", right.Header(), wrong.Header())
+	rh, wh := right.Header().Clone(), wrong.Header().Clone()
+	rh.Del("X-Request-Id")
+	wh.Del("X-Request-Id")
+	if !maps.EqualFunc(rh, wh, slices.Equal[[]string]) {
+		t.Errorf("header sets differ apart from X-Request-Id: %v and %v", rh, wh)
 	}
 	r := requestID.ReplaceAllString(right.Body.String(), "")
 	w := requestID.ReplaceAllString(wrong.Body.String(), "")
@@ -246,6 +251,9 @@ func TestThrottledAnswerIsTheSameOnTheWire(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("priming ping = %d, want 401: the throttle below needs every failure to reach the guard", resp.StatusCode)
+		}
 	}
 	send := func(token string, expect bool) (firstLine string, closed bool) {
 		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
@@ -254,7 +262,7 @@ func TestThrottledAnswerIsTheSameOnTheWire(t *testing.T) {
 		}
 		defer func() { _ = conn.Close() }()
 		const size = 300 << 10
-		head := "POST /api/beats/a/ping HTTP/1.1\r\nHost: knell\r\nAuthorization: Bearer " + token +
+		head := "POST /api/beats/a/ping HTTP/1.1\r\nHost: " + testHosts[0] + "\r\nAuthorization: Bearer " + token +
 			"\r\nContent-Length: " + strconv.Itoa(size) + "\r\n"
 		if expect {
 			head += "Expect: 100-continue\r\n"
@@ -523,11 +531,11 @@ func (b *blockingBeater) Beat(id string) watch.BeatOutcome {
 	return b.fakeBeater.Beat(id)
 }
 
-// TestThrottledAnswerReachesTheClientBeforeTheRecord pins the order that
-// keeps a throttled answer verdict-independent: the whole 429, with a fixed
-// length, is on the wire before Beat runs, so a right token's answer cannot
-// arrive later than a wrong one's.
-func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
+// TestThrottledAnswerDoesNotWaitForRecording pins what keeps a throttled
+// answer verdict-independent: the client receives the whole 429, with a fixed
+// length, while Beat is held, so a right token's answer cannot arrive later
+// than a wrong one's.
+func TestThrottledAnswerDoesNotWaitForRecording(t *testing.T) {
 	b := &blockingBeater{entered: make(chan struct{}), release: make(chan struct{})}
 	b.known = map[string]bool{"a": true, "b": true}
 	clock := &gateClock{now: time.Unix(1_700_000_000, 0)}

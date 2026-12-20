@@ -24,7 +24,8 @@ type pingParams struct {
 	ID beatID `json:"id"`
 }
 
-// Table answers knell's API table, every row under /api.
+// Table answers knell's API table: the ping row and the document and
+// reference rows under /api, and the API catalog at /.well-known/api-catalog.
 func Table() *httpwire.Table {
 	description := httpwire.DescriptionAdapter()
 	return &httpwire.Table{

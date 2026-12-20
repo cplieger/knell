@@ -153,7 +153,7 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		g.throttled(r.PathValue("id"), v, entry)
 		// httpwire rounds the header up to whole seconds already; the floor
 		// gives retry_after_ms the same one-second minimum, as rate_limited has.
-		return refuse(&httpwire.Error{Code: codeTokenFailures, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
+		return refuse(&httpwire.Error{Code: codeFailureThrottle, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
 	}
 	g.warnUntrustedProxy(res, v)
 	switch v {

@@ -363,6 +363,9 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), `"non_canonical_path"`) {
 				t.Errorf("POST %s body = %s, want the non_canonical_path coded envelope a sender can parse", target, rec.Body.String())
 			}
+			if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, testHosts[0]); got == "" || got != want {
+				t.Errorf("POST %s Wire-Version = %q, want the API's %q: CanonicalPaths must refuse through the API's responder", target, got, want)
+			}
 			if len(b.seen) != 0 {
 				t.Errorf("POST %s recorded %v, want nothing: a non-canonical path names no beat", target, b.seen)
 			}
@@ -395,11 +398,11 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 	}
 }
 
-// TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins that a
+// TestSeparatorInSegmentBeatPathNeverRecordsOrRedirects pins that a
 // percent-encoded slash or backslash, or a raw backslash, in any segment of a
 // beat path is refused by CanonicalPaths as non_canonical_path before routing,
 // so it never records a beat or answers a redirect.
-func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
+func TestSeparatorInSegmentBeatPathNeverRecordsOrRedirects(t *testing.T) {
 	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping", "/api/beats/ghost\\/ping", "/api\\beats/api/ping"} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
@@ -420,11 +423,11 @@ func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 	}
 }
 
-// TestEscapedSeparatorRefusalDrawsNoFailedAuthToken pins that a refusal
+// TestSeparatorInSegmentRefusalDrawsNoFailedAuthToken pins that a refusal
 // before routing never reaches the guard: after a flood of wrong tokens on a
 // separator spelling, the canonical path throttles at the same attempt as on
 // a fresh handler.
-func TestEscapedSeparatorRefusalDrawsNoFailedAuthToken(t *testing.T) {
+func TestSeparatorInSegmentRefusalDrawsNoFailedAuthToken(t *testing.T) {
 	send := func(h http.Handler, target string) int {
 		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer wrong")
@@ -556,7 +559,7 @@ func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		// The cleaned spelling comes from the library function Errors counts
+		// The cleaned spelling comes from the library function errorsThrough counts
 		// the reason with, so this exemption cannot drift from the counter's.
 		clean, _ := httpserver.CanonicalRequestPath(path)
 		if !inBeatsNamespace(path) && !inBeatsNamespace(clean) {
@@ -678,6 +681,27 @@ func TestNoStoreOnEveryRoute(t *testing.T) {
 			t.Errorf("X-Content-Type-Options on the throttled 429 = %q, want %q", got, "nosniff")
 		}
 	})
+}
+
+// TestDescriptionRowsAnswer pins that the description adapter's three rows
+// are served where the document says: the document and the reference under
+// /api, and the API catalog at the root, linking both.
+func TestDescriptionRowsAnswer(t *testing.T) {
+	h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, testBeatToken)
+	for path, wantType := range map[string]string{
+		"/api/openapi.json":        "application/json",
+		"/api/reference":           "text/html",
+		"/.well-known/api-catalog": "application/linkset+json",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), wantType) {
+			t.Errorf("GET %s = %d %q, want 200 %s", path, rec.Code, rec.Header().Get("Content-Type"), wantType)
+		}
+		if path == "/.well-known/api-catalog" && (!strings.Contains(rec.Body.String(), "/api/openapi.json") || !strings.Contains(rec.Body.String(), "/api/reference")) {
+			t.Errorf("API catalog %s links neither the document nor the reference", rec.Body.String())
+		}
+	}
 }
 
 // panicBeater panics on every ping, standing in for a bug anywhere below the
@@ -1658,11 +1682,11 @@ const (
 )
 
 // apiWireVersion is the Wire-Version the ping API answers its own rows with,
-// read from its document row under the listed knell.example.
-func apiWireVersion(t *testing.T, h http.Handler) string {
+// read from its document row under host, a name the handler lists.
+func apiWireVersion(t *testing.T, h http.Handler, host string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil)
-	req.Host = "knell.example"
+	req.Host = host
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -1724,7 +1748,7 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		"foreign host refused on beat":  {host: "attacker.example", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
 		// FIRST, so this is host_not_allowed, not CanonicalPaths' 400. Pins
-		// that CanonicalPaths stays INSIDE deps.Hosts.Middleware() in Chain.
+		// that CanonicalPaths stays INSIDE the Host middleware New chains.
 		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/api/beats/api/ping//", wantStatus: http.StatusForbidden},
 		"allowed host reads the document":                   {host: "knell.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusOK},
 		"foreign host refused on the document":              {host: "attacker.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusForbidden},
@@ -1887,7 +1911,7 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	if rec.Header().Get("X-Content-Type-Options") == "" {
 		t.Errorf("host refusal lost SecurityHeaders: %v", rec.Header())
 	}
-	if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h); got == "" || got != want {
+	if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, "knell.example"); got == "" || got != want {
 		t.Errorf("host refusal Wire-Version = %q, want the API's %q: the writers in front of the API must refuse through its responder, so a client reads the code as its operation's", got, want)
 	}
 	after := scrapeAs(t, h, "knell.example")

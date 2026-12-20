@@ -77,8 +77,8 @@ func NewKeyRate() (*httpserver.KeyedRateLimiter, error) {
 // its bindings or deps do not build an API. The beat endpoint keeps no
 // lifecycle state of its own: watch.Watcher decides admission under the
 // mutex that guards the beat mutation. Every writer in front of the API
-// refuses through the API's responder, so its refusals carry the API's
-// Wire-Version.
+// refuses through the API's responder, so a refusal of a path the API claims
+// carries the API's Wire-Version.
 func New(b Beater, deps *Deps) (http.Handler, error) {
 	api, err := newAPI(b, deps)
 	if err != nil {

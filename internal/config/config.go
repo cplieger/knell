@@ -91,9 +91,10 @@ type Beat struct {
 
 // Config is the fully parsed runtime configuration.
 type Config struct {
-	// AllowedHosts are the ALLOWED_HOSTS entries as the operator wrote them.
-	// The ping listener builds its own policy from them (webapi.New), once its
-	// API exists, so a refused Host answers through that API.
+	// AllowedHosts are the ALLOWED_HOSTS entries, split on commas and
+	// edge-trimmed by httpserver.SplitHostSetting. The ping listener builds its
+	// own policy from them (webapi.New), once its API exists, so a refused
+	// Host answers through that API.
 	AllowedHosts []string
 	// OpsAllowedHosts is the ops listener's policy over the same entries, built
 	// with no option: ListenOps admits loopback beside it, and a scraper is
