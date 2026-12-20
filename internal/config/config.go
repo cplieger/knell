@@ -91,13 +91,15 @@ type Beat struct {
 
 // Config is the fully parsed runtime configuration.
 type Config struct {
-	// AllowedHosts is the ping listener's Host policy, built from ALLOWED_HOSTS
-	// with Load's options. It is always active: unset lists no host, and the
-	// policy then admits only what those options admit.
-	AllowedHosts *httpserver.HostPolicy
+	// AllowedHosts are the ALLOWED_HOSTS entries, split on commas and
+	// edge-trimmed by httpserver.SplitHostSetting. The ping listener builds its
+	// own policy from them (webapi.New), once its API exists, so a refused
+	// Host answers through that API.
+	AllowedHosts []string
 	// OpsAllowedHosts is the ops listener's policy over the same entries, built
 	// with no option: ListenOps admits loopback beside it, and a scraper is
-	// admitted only by a name the list holds.
+	// admitted only by a name the list holds. It is always active: unset lists
+	// no host.
 	OpsAllowedHosts *httpserver.HostPolicy
 	// TrustedProxies holds the reverse-proxy addresses X-Forwarded-For is
 	// honored for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
@@ -139,7 +141,7 @@ func (c Config) LogValue() slog.Value {
 	// An empty list is the state that needs publishing: a misspelled variable
 	// name is indistinguishable from unset. Size is nil-safe, so a zero Config
 	// renders allowlist(0).
-	allowedHosts := fmt.Sprintf("allowlist(%d)", c.AllowedHosts.Size())
+	allowedHosts := fmt.Sprintf("allowlist(%d)", c.OpsAllowedHosts.Size())
 	return slog.GroupValue(
 		slog.Int("beats", len(c.Beats)),
 		slog.String("node", c.Node),
@@ -154,10 +156,9 @@ func (c Config) LogValue() slog.Value {
 }
 
 // Load reads the environment and returns the validated configuration. BEATS,
-// DISCORD_WEBHOOK_URL and BEAT_TOKENS are required. maxNodeNameBytes and
-// hostPolicyOpts are parameters so this package depends on neither notify
-// nor webapi directly.
-func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption) (Config, error) {
+// DISCORD_WEBHOOK_URL and BEAT_TOKENS are required. maxNodeNameBytes is a
+// parameter so this package does not depend on notify directly.
+func Load(maxNodeNameBytes int) (Config, error) {
 	var cfg Config
 
 	rawBeats, err := envx.Require("BEATS")
@@ -205,7 +206,7 @@ func Load(maxNodeNameBytes int, hostPolicyOpts ...httpserver.HostAllowlistOption
 		return cfg, err
 	}
 
-	cfg.AllowedHosts, cfg.OpsAllowedHosts = allowedHosts(hostPolicyOpts)
+	cfg.AllowedHosts, cfg.OpsAllowedHosts = allowedHosts()
 	cfg.TrustedProxies = trustedProxies()
 
 	beatTokens, beatTokensSource, err := loadBeatTokens(cfg.Beats)
@@ -286,22 +287,22 @@ func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
 }
 
-// allowedHosts parses ALLOWED_HOSTS, an exact-match Host list, into the ping
-// listener's policy, with opts, and the ops listener's, with none. The Host
-// check is what breaks DNS rebinding on /metrics, which BEAT_TOKENS does not
-// cover. An entry no Host can match is dropped from both, and logged once by
-// position, while the others still apply.
-func allowedHosts(opts []httpserver.HostAllowlistOption) (ping, ops *httpserver.HostPolicy) {
-	entries := httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
-	ping, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries, opts...)
-	ops, _ = httpserver.ParseHostSetting("ALLOWED_HOSTS", entries)
+// allowedHosts splits ALLOWED_HOSTS, an exact-match Host list, into the
+// entries the ping listener builds its policy from, and parses them into the
+// ops listener's policy, with no option. The Host check is what breaks DNS
+// rebinding on /metrics, which BEAT_TOKENS does not cover. An entry no Host
+// can match is dropped from both policies and logged here once by position,
+// while the others still apply.
+func allowedHosts() (entries []string, ops *httpserver.HostPolicy) {
+	entries = httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
+	ops, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries)
 	if len(refused.Setting) > 0 {
 		// By position, never by text: a miswired entry can hold a credential.
 		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them. Use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
 			"ignored", entryPositions(refused.Setting),
-			"ignored_count", len(refused.Setting), "allowed", ping.Size())
+			"ignored_count", len(refused.Setting), "allowed", ops.Size())
 	}
-	return ping, ops
+	return entries, ops
 }
 
 // trustedProxies parses TRUSTED_PROXIES into the proxy addresses the access

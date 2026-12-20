@@ -120,7 +120,7 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 - A `400` with `non_canonical_path` means a repeated slash, a `.` or `..` segment, a `\` written plain or percent-encoded, or a percent-encoded `/` inside a segment in the URL, and `idempotency_key_unsupported` an `Idempotency-Key` header, which knell refuses. A `404` with `unknown_beat` means an id not in `BEATS`, and `not_found` a URL that is not `/api/beats/<id>/ping`, such as the `/beat/<id>` of knell 4.0 and earlier.
 - A `405` means the sender did not use `POST`.
 - A `409` means the sender added a `Wire-Version` or `Account-Expect` header, which knell refuses.
-- A `429` with `too_many_auth_failures` means knell is throttling the sender's address. A valid ping is still recorded, within its token's request rate, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes. `rate_limited` means one token sent more than 600 pings at once, or more than 10 a second after that.
+- A `429` with `too_many_token_failures` means knell is throttling the sender's address. A valid ping is still recorded, within its token's request rate, and [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes. `rate_limited` means one token sent more than 600 pings at once, or more than 10 a second after that.
 - A down beat that never alerts can mean knell keeps restarting, since each start gives every beat a full deadline.
 - While Discord is down, knell retries a missing notice at each sweep, about every 15 seconds, while the beat stays missing.
 - `knell exited with error` naming a proxy variable means a malformed address, as [Outbound proxy](docs/configuration.md#outbound-proxy) explains.

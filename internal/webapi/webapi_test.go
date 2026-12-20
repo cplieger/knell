@@ -100,7 +100,7 @@ func (f *fakeBeater) ids() []string {
 // beats, the beats being the configured ones, with a fresh limiter. An empty
 // token is the zero TokenSet, which matches nothing.
 func depsFor(token string, beats ...string) *Deps {
-	d := &Deps{Covers: [][]string{beats}, Beats: beats, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()}
+	d := &Deps{Hosts: testHosts, Covers: [][]string{beats}, Beats: beats, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()}
 	if token != "" {
 		set, refused := httpserver.NewTokenSet([]string{token})
 		if len(refused.Positions) > 0 {
@@ -111,9 +111,13 @@ func depsFor(token string, beats ...string) *Deps {
 	return d
 }
 
+// testHosts is the fixtures' ALLOWED_HOSTS: httptest's default Host, so a
+// request a test builds is admitted as a listed name.
+var testHosts = []string{"example.com"}
+
 // withProxies and withHosts set one more field of d.
-func withProxies(d *Deps, trusted []netip.Prefix) *Deps     { d.TrustedProxies = trusted; return d }
-func withHosts(d *Deps, hosts *httpserver.HostPolicy) *Deps { d.Hosts = hosts; return d }
+func withProxies(d *Deps, trusted []netip.Prefix) *Deps { d.TrustedProxies = trusted; return d }
+func withHosts(d *Deps, hosts []string) *Deps           { d.Hosts = hosts; return d }
 
 // mustLimiter is NewLimiter for a fixture.
 func mustLimiter(trust time.Duration) *httpserver.FailureLimiter {
@@ -192,7 +196,7 @@ func newBeatRequest(method, target string, body io.Reader) *http.Request {
 
 // testOps stands in for the operations listener httpserver.ListenOps serves
 // in production: GET /healthz and /metrics behind the ops Host policy, which
-// ListenOps admits a LoopbackRequest beside and refuses through Errors. A nil
+// ListenOps admits a LoopbackRequest beside and refuses through OpsErrors. A nil
 // hosts checks no Host. The listener's own behaviour is httpserver's to test;
 // main_test.go wires the real one.
 func testOps(healthz http.Handler, hosts *httpserver.HostPolicy) http.Handler {
@@ -207,7 +211,7 @@ func testOps(healthz http.Handler, hosts *httpserver.HostPolicy) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		Errors(w, r, http.StatusForbidden, hostNotAllowed, "host not allowed")
+		OpsErrors()(w, r, http.StatusForbidden, hostNotAllowed, "host not allowed")
 	})
 }
 
@@ -359,6 +363,9 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 			if !strings.Contains(rec.Body.String(), `"non_canonical_path"`) {
 				t.Errorf("POST %s body = %s, want the non_canonical_path coded envelope a sender can parse", target, rec.Body.String())
 			}
+			if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, testHosts[0]); got == "" || got != want {
+				t.Errorf("POST %s Wire-Version = %q, want the API's %q: CanonicalPaths must refuse through the API's responder", target, got, want)
+			}
 			if len(b.seen) != 0 {
 				t.Errorf("POST %s recorded %v, want nothing: a non-canonical path names no beat", target, b.seen)
 			}
@@ -391,12 +398,12 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 	}
 }
 
-// TestEscapedSeparatorBeatPathNeverRecordsOrRedirects pins that a
-// percent-encoded slash or backslash in any segment of a beat path is refused
-// by CanonicalPaths as non_canonical_path before routing, so it never records
-// a beat or answers a redirect.
-func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
-	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping"} {
+// TestSeparatorInSegmentBeatPathNeverRecordsOrRedirects pins that a
+// percent-encoded slash or backslash, or a raw backslash, in any segment of a
+// beat path is refused by CanonicalPaths as non_canonical_path before routing,
+// so it never records a beat or answers a redirect.
+func TestSeparatorInSegmentBeatPathNeverRecordsOrRedirects(t *testing.T) {
+	for _, target := range []string{"/api/beats%2Fapi/ping", "/api%2Fbeats/api/ping", "/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping", "/api/beats/ghost\\/ping", "/api\\beats/api/ping"} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
@@ -416,11 +423,11 @@ func TestEscapedSeparatorBeatPathNeverRecordsOrRedirects(t *testing.T) {
 	}
 }
 
-// TestEscapedSeparatorRefusalDrawsNoFailedAuthToken pins that a refusal
+// TestSeparatorInSegmentRefusalDrawsNoFailedAuthToken pins that a refusal
 // before routing never reaches the guard: after a flood of wrong tokens on a
 // separator spelling, the canonical path throttles at the same attempt as on
 // a fresh handler.
-func TestEscapedSeparatorRefusalDrawsNoFailedAuthToken(t *testing.T) {
+func TestSeparatorInSegmentRefusalDrawsNoFailedAuthToken(t *testing.T) {
 	send := func(h http.Handler, target string) int {
 		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer wrong")
@@ -442,7 +449,7 @@ func TestEscapedSeparatorRefusalDrawsNoFailedAuthToken(t *testing.T) {
 	if want == 0 {
 		t.Fatalf("a fresh handler answered no 429 within %d wrong tokens", failuresPerKey+1)
 	}
-	for _, target := range []string{"/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping"} {
+	for _, target := range []string{"/api/beats/a%2Fb/ping", "/api/beats/ghost%5C/ping", "/api/beats/ghost\\/ping"} {
 		t.Run(target, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
@@ -552,7 +559,7 @@ func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 
-		// The cleaned spelling comes from the library function Errors counts
+		// The cleaned spelling comes from the library function errorsThrough counts
 		// the reason with, so this exemption cannot drift from the counter's.
 		clean, _ := httpserver.CanonicalRequestPath(path)
 		if !inBeatsNamespace(path) && !inBeatsNamespace(clean) {
@@ -676,6 +683,27 @@ func TestNoStoreOnEveryRoute(t *testing.T) {
 	})
 }
 
+// TestDescriptionRowsAnswer pins that the description adapter's three rows
+// are served where the document says: the document and the reference under
+// /api, and the API catalog at the root, linking both.
+func TestDescriptionRowsAnswer(t *testing.T) {
+	h := newTestHandler(&fakeBeater{known: map[string]bool{"api": true}}, testBeatToken)
+	for path, wantType := range map[string]string{
+		"/api/openapi.json":        "application/json",
+		"/api/reference":           "text/html",
+		"/.well-known/api-catalog": "application/linkset+json",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), wantType) {
+			t.Errorf("GET %s = %d %q, want 200 %s", path, rec.Code, rec.Header().Get("Content-Type"), wantType)
+		}
+		if path == "/.well-known/api-catalog" && (!strings.Contains(rec.Body.String(), "/api/openapi.json") || !strings.Contains(rec.Body.String(), "/api/reference")) {
+			t.Errorf("API catalog %s links neither the document nor the reference", rec.Body.String())
+		}
+	}
+}
+
 // panicBeater panics on every ping, standing in for a bug anywhere below the
 // beat handler.
 type panicBeater struct{}
@@ -739,7 +767,7 @@ func TestBodyNeverReadForAnyVerdict(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true, "other": true}, closed: tc.closed}
-			h := mustNew(b, &Deps{Tokens: set, Covers: [][]string{{"api"}, {"other"}}, Beats: []string{"api", "other"}, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()})
+			h := mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"api"}, {"other"}}, Beats: []string{"api", "other"}, Limiter: mustLimiter(time.Hour), KeyRate: mustKeyRate()})
 			if tc.throttle {
 				for range failuresPerKey {
 					req := httptest.NewRequest(http.MethodPost, tc.path, nil)
@@ -1653,18 +1681,31 @@ const (
 	truncationMarker = "...(truncated)"
 )
 
-// hostPolicy builds the allowlist by calling the SHIPPED builder
-// (HostPolicyOptions), so this file exercises the policy shape knell
-// actually serves (IP addresses and localhost admitted, the
-// ALLOWED_HOSTS-naming 403) rather than a hand-copied twin that cannot fail
-// when production's option set changes.
-func hostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
+// apiWireVersion is the Wire-Version the ping API answers its own rows with,
+// read from its document row under host, a name the handler lists.
+func apiWireVersion(t *testing.T, h http.Handler, host string) string {
 	t.Helper()
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", httpserver.SplitHostSetting(entries), HostPolicyOptions()...)
-	if len(refused.Setting) > 0 {
+	req := httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil)
+	req.Host = host
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/openapi.json = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	return rec.Header().Get("Wire-Version")
+}
+
+// hostEntries splits ALLOWED_HOSTS as config.Load does, for New to build the
+// ping policy from, so these tests exercise the policy shape knell actually
+// serves (IP addresses and localhost admitted, the ALLOWED_HOSTS-naming 403).
+// It fails on an entry the policy would drop: the fixture must be usable.
+func hostEntries(t *testing.T, entries string) []string {
+	t.Helper()
+	split := httpserver.SplitHostSetting(entries)
+	if _, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", split); len(refused.Setting) > 0 {
 		t.Fatalf("ParseHostSetting(%q) refused the entries at indexes %v; the fixture must be usable", entries, refused.Setting)
 	}
-	return policy
+	return split
 }
 
 // opsHostPolicy builds the ops listener's policy as config.Load does: the same
@@ -1688,7 +1729,7 @@ func opsHostPolicy(t *testing.T, entries string) *httpserver.HostPolicy {
 // ping case below proves the allowlist answers before the route's own refusals.
 func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	hosts := hostPolicy(t, "knell.example")
+	hosts := hostEntries(t, "knell.example")
 	h := surface(mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
 		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
@@ -1707,7 +1748,7 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		"foreign host refused on beat":  {host: "attacker.example", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
 		// FIRST, so this is host_not_allowed, not CanonicalPaths' 400. Pins
-		// that CanonicalPaths stays INSIDE deps.Hosts.Middleware() in Chain.
+		// that CanonicalPaths stays INSIDE the Host middleware New chains.
 		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/api/beats/api/ping//", wantStatus: http.StatusForbidden},
 		"allowed host reads the document":                   {host: "knell.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusOK},
 		"foreign host refused on the document":              {host: "attacker.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusForbidden},
@@ -1790,7 +1831,7 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 // gets 403 host_not_allowed until the name is listed.
 func TestUnsetAllowedHostsAnswersDirectHosts(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostPolicy(t, "")))
+	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostEntries(t, "")))
 	tests := []struct {
 		host, peer string
 		want       int
@@ -1841,7 +1882,7 @@ func scrapeAs(t *testing.T, h http.Handler, host string) string {
 // from the access log and the request counter while every other test passed.
 func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	hosts := hostPolicy(t, "knell.example")
+	hosts := hostEntries(t, "knell.example")
 	h := surface(mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
 		testOps(staticHealthz(http.StatusOK), opsHostPolicy(t, "knell.example")))
 
@@ -1869,6 +1910,9 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	}
 	if rec.Header().Get("X-Content-Type-Options") == "" {
 		t.Errorf("host refusal lost SecurityHeaders: %v", rec.Header())
+	}
+	if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, "knell.example"); got == "" || got != want {
+		t.Errorf("host refusal Wire-Version = %q, want the API's %q: the writers in front of the API must refuse through its responder, so a client reads the code as its operation's", got, want)
 	}
 	after := scrapeAs(t, h, "knell.example")
 	if got, ok := seriesValue(t, after, series); !ok || got <= before {

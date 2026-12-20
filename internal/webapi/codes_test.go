@@ -12,16 +12,12 @@ import (
 	"github.com/cplieger/go/httpserver/v3/httpservertest"
 )
 
-// The package writes exactly codeSpecs plus the httpserver codes it answers
-// itself, and every code it writes reaches the client with a remediation.
+// The package writes exactly codeSpecs, and every code it writes reaches the
+// client with a remediation.
 func TestCodeSpecs_matchSource(t *testing.T) {
-	lib := httpserver.CodeSpecs()
 	written := make(map[errcode.Code]errcode.Spec, len(codeSpecs))
 	for code, s := range codeSpecs {
 		written[code] = errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}
-	}
-	for _, code := range []errcode.Code{"too_many_auth_failures"} {
-		written[code] = lib[code]
 	}
 	httpservertest.CheckCodeSpecs(t, ".", written)
 	for code := range written {
@@ -31,15 +27,19 @@ func TestCodeSpecs_matchSource(t *testing.T) {
 	}
 }
 
-// A refusal answers the catalog's status and remediation whatever status the
-// writer passed, and the host refusal names ALLOWED_HOSTS in its remediation.
-func TestErrorsAnswerTheCatalog(t *testing.T) {
-	for code, want := range map[errcode.Code]int{"unknown_beat": http.StatusNotFound, hostNotAllowed: http.StatusForbidden} {
+// An ops refusal answers the catalog's status and remediation whatever status
+// the writer passed, and the host refusal names ALLOWED_HOSTS in its
+// remediation.
+func TestOpsErrorsAnswerTheCatalog(t *testing.T) {
+	for code, want := range map[errcode.Code]int{nonCanonicalPath: http.StatusBadRequest, hostNotAllowed: http.StatusForbidden} {
 		rec := httptest.NewRecorder()
-		Errors(rec, httptest.NewRequest(http.MethodPost, "/api/beats/x/ping", nil), http.StatusTeapot, code, "refused")
+		OpsErrors()(rec, httptest.NewRequest(http.MethodPost, "/api/beats/x/ping", nil), http.StatusTeapot, code, "refused")
 		var body httpserver.ErrorResponse
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != want || body.Code != code || body.Remediation == "" || body.RequestID == "" {
-			t.Errorf("Errors(%s) = %d %s, want %d with a remediation and a request id", code, rec.Code, rec.Body.String(), want)
+			t.Errorf("OpsErrors(%s) = %d %s, want %d with a remediation and a request id", code, rec.Code, rec.Body.String(), want)
+		}
+		if got := rec.Header().Get("Wire-Version"); got != "" {
+			t.Errorf("OpsErrors(%s) Wire-Version = %q, want none: the ops listener serves no API", code, got)
 		}
 		if code == hostNotAllowed && !strings.Contains(body.Remediation, "ALLOWED_HOSTS") {
 			t.Errorf("host refusal remediation = %q, want it to name ALLOWED_HOSTS", body.Remediation)

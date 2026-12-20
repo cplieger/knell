@@ -115,7 +115,7 @@ func run(args []string, stderr io.Writer) error {
 		return fmt.Errorf("%w: the only subcommand is health", errUnknownCommand)
 	}
 
-	cfg, err := loadConfig(notify.MaxNodeNameBytes, webapi.HostPolicyOptions()...)
+	cfg, err := loadConfig(notify.MaxNodeNameBytes)
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
@@ -174,7 +174,7 @@ func run(args []string, stderr io.Writer) error {
 		Metrics:    webapi.MetricsHandler(),
 		Healthz:    healthzHandler(st, loops.Lease(), watcher.Pulses()),
 		Readyz:     readyzHandler(st, loops.Lease()),
-		Errors:     webapi.Errors,
+		Errors:     webapi.OpsErrors(),
 		Setting:    "OPS_LISTEN_ADDR",
 		Addr:       cfg.OpsListenAddr,
 		HostPolicy: func() *httpserver.HostPolicy { return cfg.OpsAllowedHosts },
@@ -378,7 +378,7 @@ func logConfig(cfg *config.Config) {
 		slog.Info("watching beat", "beat", b.ID, "deadline", b.Deadline.String())
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
-	if cfg.AllowedHosts.Size() == 0 {
+	if cfg.OpsAllowedHosts.Size() == 0 {
 		slog.Warn("ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use")
 	}
 }

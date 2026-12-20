@@ -138,7 +138,8 @@ func (*beatGuard) Codes(a httpwire.Access) []errcode.Code { return GuardCodes(a)
 // limiter once. A throttled client gets the same 429 whatever it presented,
 // and a ping whose token covers its beat is recorded behind it within the
 // token's rate, so throttling never causes a missing notice and a guess stays
-// unconfirmed.
+// unconfirmed. That recording is why the 429's code is knell's own and not
+// NoEffect.
 func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 	if a.Class == httpwire.Public {
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
@@ -152,7 +153,7 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		g.throttled(r.PathValue("id"), v, entry)
 		// httpwire rounds the header up to whole seconds already; the floor
 		// gives retry_after_ms the same one-second minimum, as rate_limited has.
-		return refuse(&httpwire.Error{Code: httpwire.CodeTooManyAuthFailures, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
+		return refuse(&httpwire.Error{Code: codeFailureThrottle, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
 	}
 	g.warnUntrustedProxy(res, v)
 	switch v {

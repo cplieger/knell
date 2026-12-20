@@ -43,9 +43,13 @@ type Beater interface {
 
 // Deps carries what the composition root supplies to the ping listener.
 type Deps struct {
-	// Hosts is the exact-match Host allowlist (ALLOWED_HOSTS), what breaks DNS
-	// rebinding. A nil policy accepts every Host.
-	Hosts *httpserver.HostPolicy
+	// Hosts are the ALLOWED_HOSTS entries. New builds the ping listener's Host
+	// policy from them, what breaks DNS rebinding: a listed name, or any Host
+	// that is an IP address or localhost (httpserver.WithDirectHosts), so a
+	// job that pings knell directly, knell's own requests included, needs no
+	// entry. An entry no Host can match is dropped, as config warned. No entry
+	// admits only those direct Hosts.
+	Hosts []string
 	// Limiter bounds failed tokens per client and across clients
 	// (NewLimiter). Required.
 	Limiter *httpserver.FailureLimiter
@@ -72,12 +76,16 @@ func NewKeyRate() (*httpserver.KeyedRateLimiter, error) {
 // /healthz, /readyz and /metrics answer 404 there. It fails when the table,
 // its bindings or deps do not build an API. The beat endpoint keeps no
 // lifecycle state of its own: watch.Watcher decides admission under the
-// mutex that guards the beat mutation.
+// mutex that guards the beat mutation. Every writer in front of the API
+// refuses through the API's responder, so a refusal of a path the API claims
+// carries the API's Wire-Version.
 func New(b Beater, deps *Deps) (http.Handler, error) {
 	api, err := newAPI(b, deps)
 	if err != nil {
 		return nil, err
 	}
+	errs := errorsThrough(api.Responder())
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", deps.Hosts, httpserver.WithDirectHosts(true), httpserver.WithHostResponder(errs))
 	return httpserver.Chain(api,
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
@@ -95,11 +103,11 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 				obs.RecordHTTP(m.Method, m.Path, m.Status, m.Latency)
 			}),
 		),
-		httpserver.Recoverer(httpserver.WithRecoverResponder(Errors)),
-		deps.Hosts.Middleware(),
+		httpserver.Recoverer(httpserver.WithRecoverResponder(errs)),
+		hosts.Middleware(),
 		// Inside the Host policy, so a refused Host is refused as a Host (403)
 		// and not as a non-canonical path.
-		httpserver.CanonicalPaths(Errors),
+		httpserver.CanonicalPaths(errs),
 	), nil
 }
 
@@ -112,7 +120,7 @@ func newAPI(b Beater, deps *Deps) (*httpwire.API, error) {
 		beater: b, tokens: deps.Tokens, covers: deps.Covers, beats: beats,
 		limiter: deps.Limiter, keyRate: deps.KeyRate, trusted: deps.TrustedProxies,
 	}
-	return httpwire.New(Table(), append(descriptionBindings(), httpwire.Bind("beats.ping", g.ping)),
+	return httpwire.New(Table(), []httpwire.Binding{httpwire.Bind("beats.ping", g.ping)},
 		httpwire.WithSchema(docs.OpenAPI),
 		httpwire.WithReference(docs.Reference),
 		httpwire.WithGuard(g),
@@ -141,15 +149,4 @@ func MetricsHandler() http.Handler {
 		httpserver.NoStore(),
 		httpserver.Gzip(httpserver.WithGzipTypes("text/plain")),
 	)
-}
-
-// HostPolicyOptions is the ping listener's ALLOWED_HOSTS policy shape:
-// admitting a Host that is an IP address or localhost
-// (httpserver.WithDirectHosts), so a job that pings knell directly, knell's
-// own requests included, needs no entry, and refusing through Errors.
-func HostPolicyOptions() []httpserver.HostAllowlistOption {
-	return []httpserver.HostAllowlistOption{
-		httpserver.WithDirectHosts(true),
-		httpserver.WithHostResponder(Errors),
-	}
 }

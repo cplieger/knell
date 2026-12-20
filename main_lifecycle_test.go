@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
@@ -253,10 +252,10 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	realLoad := loadConfig
-	loadConfig = func(maxNodeNameBytes int, opts ...httpserver.HostAllowlistOption) (config.Config, error) {
+	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
 		close(entered)
 		<-held
-		return realLoad(maxNodeNameBytes, opts...)
+		return realLoad(maxNodeNameBytes)
 	}
 	t.Cleanup(func() { loadConfig = realLoad })
 	bootFloor := time.Now().Add(-2 * time.Second)
@@ -409,7 +408,7 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 
 // TestRunAppliesConfiguredHostAllowlist pins the other half main owns: the
 // wiring of cfg.AllowedHosts into webapi.New. The config suite pins env-to-
-// policy parsing and the webapi suite receives the policy as an argument, so
+// entry parsing and the webapi suite receives the entries as an argument, so
 // neither can catch a composition root that drops the field — every endpoint
 // would stay reachable through an attacker-controlled Host while startup still
 // reports allowlist(1).
@@ -435,6 +434,9 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 
 	if allowedStatus, allowedBody := getHealthzAsHost(t, opsAddr, "knell.internal"); allowedStatus != http.StatusOK {
 		t.Errorf("request with the configured Host = %d, want 200: the allowlist must admit the hostname the operator configured (body %s)", allowedStatus, allowedBody)
+	}
+	if status := pingAsHost(t, addr, "knell.internal"); status != http.StatusNoContent {
+		t.Errorf("ping with the configured Host = %d, want 204: run() must hand cfg.AllowedHosts to the ping listener, or every sender using that name is locked out", status)
 	}
 	// An unlisted address that names no local host: the ping policy admits it
 	// (IP literals), the ops policy must not, so run() wires the ops listener
@@ -495,6 +497,9 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 			if tt.listed != "" {
 				if status, body := getHealthzAsHost(t, opsAddr, tt.listed); status != http.StatusOK {
 					t.Errorf("request with the listed Host %q = %d, want 200: an entry that parsed must keep applying beside a dropped one (body %s)", tt.listed, status, body)
+				}
+				if status := pingAsHost(t, addr, tt.listed); status != http.StatusNoContent {
+					t.Errorf("ping with the listed Host %q = %d, want 204: the ping listener must keep the entries that parsed", tt.listed, status)
 				}
 			}
 			for _, host := range []string{"attacker.example", "x"} {
@@ -1228,6 +1233,24 @@ func getOps(t *testing.T, addr, path, host string) (status int, body, cacheContr
 func getHealthz(t *testing.T, addr string) (int, string) {
 	t.Helper()
 	return getHealthzAsHost(t, addr, "")
+}
+
+// pingAsHost sends one valid ping of the host-gate beat to the ping listener
+// under host and answers its status.
+func pingAsHost(t *testing.T, addr, host string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/api/beats/host-gate/ping", nil)
+	if err != nil {
+		t.Fatalf("building the beat request: %v", err)
+	}
+	req.Host = host
+	req.Header.Set("Authorization", "Bearer "+testBeatToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/beats/host-gate/ping as %s: %v", host, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }
 
 func getHealthzAsHost(t *testing.T, addr, host string) (int, string) {

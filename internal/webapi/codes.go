@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
@@ -10,21 +11,25 @@ import (
 )
 
 const (
-	codeUnauthorized   errcode.Code = "unauthorized"
-	codeBeatNotAllowed errcode.Code = "beat_not_allowed"
-	codeUnknownBeat    errcode.Code = "unknown_beat"
-	codeShuttingDown   errcode.Code = "shutting_down"
+	codeUnauthorized    errcode.Code = "unauthorized"
+	codeBeatNotAllowed  errcode.Code = "beat_not_allowed"
+	codeUnknownBeat     errcode.Code = "unknown_beat"
+	codeShuttingDown    errcode.Code = "shutting_down"
+	codeFailureThrottle errcode.Code = "too_many_token_failures"
 )
 
 // codeSpecs are the codes knell answers that no library lists;
-// httpservertest.CheckCodeSpecs holds them to the source. None of the refused requests recorded anything, so each
-// is safe to resend once fixed. The guard's codes are PreLookup, as httpwire
-// requires of every code a guard declares.
+// httpservertest.CheckCodeSpecs holds them to the source. The guard's codes
+// are PreLookup, as httpwire requires of every code a guard declares. Every
+// refusal but the throttle's recorded nothing, so it is NoEffect and safe to
+// resend once fixed. The throttle's code is not NoEffect: behind it a ping
+// whose token covers its beat is still recorded within the token's rate.
 var codeSpecs = map[errcode.Code]httpwire.Spec{
-	codeUnauthorized:   {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
-	codeBeatNotAllowed: {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
-	codeUnknownBeat:    {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
-	codeShuttingDown:   {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+	codeUnauthorized:    {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
+	codeBeatNotAllowed:  {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
+	codeUnknownBeat:     {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
+	codeShuttingDown:    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+	codeFailureThrottle: {Status: http.StatusTooManyRequests, Remediation: "Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.", RetryAfter: time.Second, PreLookup: true},
 }
 
 // GuardCodes are the codes the beat guard may answer for a row with Access a.
@@ -32,7 +37,7 @@ func GuardCodes(a httpwire.Access) []errcode.Code {
 	if a.Class == httpwire.Public {
 		return nil
 	}
-	return []errcode.Code{codeUnauthorized, codeBeatNotAllowed, codeUnknownBeat, httpwire.CodeTooManyAuthFailures}
+	return []errcode.Code{codeUnauthorized, codeBeatNotAllowed, codeUnknownBeat, codeFailureThrottle}
 }
 
 const (
@@ -51,23 +56,31 @@ var catalog = func() *httpwire.Catalog {
 	return c
 }()
 
-var respond = catalog.Responder()
-
-// Errors writes, through the catalog, the refusals the ping listener's
-// middleware answers before the API (a refused Host, a non-canonical path, a
-// recovered panic) and every refusal of the ops listener; the API writes its
-// own. A refused Host, and a non-canonical path in the beats namespace before
-// or after cleaning, are also counted by reason.
-func Errors(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
-	switch code {
-	case hostNotAllowed:
-		obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
-	case nonCanonicalPath:
-		// A request can enter the namespace only after cleaning
-		// (//api/beats/a/ping), so both the raw and the cleaned path are checked.
-		if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatsNamespace(r.URL.Path) || inBeatsNamespace(clean) {
-			obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
+// errorsThrough writes through respond the refusals the httpserver writers in
+// front of an API answer (a refused Host, a non-canonical path, a recovered
+// panic), counting a refused Host, and a non-canonical path in the beats
+// namespace before or after cleaning, by reason. New passes the ping API's
+// responder, so a refusal of a path the API claims carries its Wire-Version;
+// OpsErrors passes the catalog's.
+func errorsThrough(respond httpserver.ErrorResponder) httpserver.ErrorResponder {
+	return func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
+		switch code {
+		case hostNotAllowed:
+			obs.RecordPreRouteRefusal(obs.RefusalHostNotAllowed)
+		case nonCanonicalPath:
+			// A request can enter the namespace only after cleaning
+			// (//api/beats/a/ping), so both the raw and the cleaned path are checked.
+			if clean, _ := httpserver.CanonicalRequestPath(r.URL.Path); inBeatsNamespace(r.URL.Path) || inBeatsNamespace(clean) {
+				obs.RecordPreRouteRefusal(obs.RefusalNonCanonicalBeatPath)
+			}
 		}
+		respond(w, r, status, code, msg)
 	}
-	respond(w, r, status, code, msg)
+}
+
+// OpsErrors writes, through the catalog, the refusals the ops listener's
+// writers answer; that listener serves no API, so none carries a
+// Wire-Version. Its health handlers write their own verdicts.
+func OpsErrors() httpserver.ErrorResponder {
+	return errorsThrough(httpwire.ListenerResponder(catalog))
 }
