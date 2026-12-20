@@ -110,32 +110,47 @@ func fillGlobal(t *testing.T, h http.Handler) {
 	t.Fatal("the global window never filled")
 }
 
-// requestID matches the request id, the one field two 429s may differ in.
-var requestID = regexp.MustCompile(`"request_id":"[0-9a-f]+"`)
+var requestIDValue = regexp.MustCompile(`^[0-9a-f]+$`)
 
-// assertSame429 pins that two throttled answers are the same response, byte
-// for byte apart from the request id.
+// assertSame429 pins that two throttled answers are the same response: the
+// recorded status, the header snapshot taken at WriteHeader and the body
+// bytes, apart from the request id that withoutRequestID checks and removes.
 func assertSame429(t *testing.T, right, wrong *httptest.ResponseRecorder) {
 	t.Helper()
 	if right.Code != http.StatusTooManyRequests || wrong.Code != http.StatusTooManyRequests {
 		t.Fatalf("statuses = %d and %d, want 429 for both", right.Code, wrong.Code)
 	}
-	for _, h := range []string{"Content-Type", "Content-Length", "Retry-After", "Cache-Control", "WWW-Authenticate", "Connection"} {
-		if r, w := right.Header().Get(h), wrong.Header().Get(h); r != w {
-			t.Errorf("%s = %q for the right token and %q for the wrong one", h, r, w)
-		}
+	rh, rb := withoutRequestID(t, right)
+	wh, wb := withoutRequestID(t, wrong)
+	if !maps.EqualFunc(rh, wh, slices.Equal) {
+		t.Errorf("headers differ: %v for the right token and %v for the wrong one", rh, wh)
 	}
-	rh, wh := right.Header().Clone(), wrong.Header().Clone()
-	rh.Del("X-Request-Id")
-	wh.Del("X-Request-Id")
-	if !maps.EqualFunc(rh, wh, slices.Equal[[]string]) {
-		t.Errorf("header sets differ apart from X-Request-Id: %v and %v", rh, wh)
+	if rb != wb {
+		t.Errorf("bodies differ: %q and %q", rb, wb)
 	}
-	r := requestID.ReplaceAllString(right.Body.String(), "")
-	w := requestID.ReplaceAllString(wrong.Body.String(), "")
-	if r != w {
-		t.Errorf("bodies differ: %q and %q", r, w)
+}
+
+// withoutRequestID returns a copy of rec's header snapshot and its body, each
+// without the request id, after checking that the one X-Request-Id equals the
+// body's only request_id, a top-level member.
+func withoutRequestID(t *testing.T, rec *httptest.ResponseRecorder) (http.Header, string) {
+	t.Helper()
+	h := rec.Result().Header.Clone()
+	ids := h.Values("X-Request-Id")
+	if len(ids) != 1 || !requestIDValue.MatchString(ids[0]) {
+		t.Fatalf("X-Request-Id = %q, want one request id", ids)
 	}
+	h.Del("X-Request-Id")
+	body := rec.Body.String()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &top); err != nil {
+		t.Fatalf("429 body %q is not a JSON object: %v", body, err)
+	}
+	member := `"request_id":"` + ids[0] + `"`
+	if string(top["request_id"]) != `"`+ids[0]+`"` || strings.Count(body, `"request_id"`) != 1 || !strings.Contains(body, member) {
+		t.Fatalf("429 body %q, want one top-level request_id equal to X-Request-Id %q", body, ids[0])
+	}
+	return h, strings.Replace(body, member, `"request_id":""`, 1)
 }
 
 func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
@@ -531,11 +546,10 @@ func (b *blockingBeater) Beat(id string) watch.BeatOutcome {
 	return b.fakeBeater.Beat(id)
 }
 
-// TestThrottledAnswerDoesNotWaitForRecording pins what keeps a throttled
-// answer verdict-independent: the client receives the whole 429, with a fixed
-// length, while Beat is held, so a right token's answer cannot arrive later
-// than a wrong one's.
-func TestThrottledAnswerDoesNotWaitForRecording(t *testing.T) {
+// TestThrottledAnswerReachesTheClientBeforeTheRecord pins that the client
+// finishes reading the whole throttled 429, with a fixed length, before the
+// test lets Beat return, so a handler that records before it answers fails.
+func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	b := &blockingBeater{entered: make(chan struct{}), release: make(chan struct{})}
 	b.known = map[string]bool{"a": true, "b": true}
 	clock := &gateClock{now: time.Unix(1_700_000_000, 0)}
