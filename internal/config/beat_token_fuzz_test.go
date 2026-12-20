@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,63 @@ func FuzzParseBeatTokens(f *testing.F) {
 			if got := covering(tokens, token); !slices.Equal(got, want) {
 				t.Fatalf("kept line %d %q covers %v, want exactly %v", i+1, line, got, want)
 			}
+		}
+	})
+}
+
+// FuzzParseBeatTokensKeepsEveryValidLine pins that no valid line is dropped,
+// which FuzzParseBeatTokens cannot, since it skips the lines reported dropped.
+// It generates only valid lines, ids repeated or padded, and requires each
+// token to cover exactly the beats its line names.
+func FuzzParseBeatTokensKeepsEveryValidLine(f *testing.F) {
+	f.Add([]byte{1, 2, 4, 7})
+	f.Add([]byte{0x0f, 0x13, 0x1e, 0x00})
+	f.Fuzz(func(t *testing.T, picks []byte) {
+		picks = picks[:min(len(picks), MaxBeatTokenEntries)]
+		var raw strings.Builder
+		want := make([][]string, len(picks))
+		named := make(map[string]bool)
+		for n, p := range picks {
+			var ids []string
+			for i, b := range tokenBeats {
+				if p&(1<<i) != 0 {
+					ids = append(ids, b.ID)
+				}
+			}
+			if len(ids) == 0 {
+				ids = []string{tokenBeats[n%len(tokenBeats)].ID}
+			}
+			want[n] = slices.Clone(ids)
+			for _, id := range ids {
+				named[id] = true
+			}
+			if p&0x08 != 0 {
+				ids = append(ids, ids[0])
+			}
+			left := strings.Join(ids, "+")
+			if p&0x10 != 0 {
+				left = " " + strings.Join(ids, " + ") + " "
+			}
+			raw.WriteString(left + ":" + tokenA + strconv.Itoa(n) + "\n")
+		}
+		tokens, drops := parseBeatTokens(raw.String(), tokenBeats)
+		if len(drops.lines) > 0 {
+			t.Fatalf("dropped lines %v of valid BEAT_TOKENS %q", drops.lines, raw.String())
+		}
+		for n, ids := range want {
+			got := slices.Sorted(slices.Values(covering(tokens, tokenA+strconv.Itoa(n))))
+			if !slices.Equal(got, slices.Sorted(slices.Values(ids))) {
+				t.Fatalf("line %d covers %v, want %v", n+1, got, ids)
+			}
+		}
+		var uncovered []string
+		for _, b := range tokenBeats {
+			if !named[b.ID] {
+				uncovered = append(uncovered, b.ID)
+			}
+		}
+		if !slices.Equal(drops.uncovered, uncovered) {
+			t.Fatalf("uncovered %v, want %v", drops.uncovered, uncovered)
 		}
 	})
 }

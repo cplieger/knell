@@ -622,7 +622,10 @@ func digitRuns(s string) []string {
 // deployments; one too high lets a BEAT_TOKENS_FILE naming the wrong file eat
 // the reserve until every ping is answered 431.
 func TestBeatTokenLengthCeiling(t *testing.T) {
-	atMax := strings.Repeat("a", maxTokenLength)
+	// The guide's 512-character limit as literals with = padding, so a changed
+	// maxTokenLength or a length count that skips the padding fails here.
+	atMax := strings.Repeat("a", 510) + "=="
+	overMax := strings.Repeat("a", 511) + "=="
 
 	t.Run("a token at the maximum starts", func(t *testing.T) {
 		setValidLoadEnv(t)
@@ -631,7 +634,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 
 		cfg, err := Load(maxNodeNameBytes)
 		if err != nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value knell accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", maxTokenLength, err)
+			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value knell accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
 		}
 		if !hasToken(cfg, atMax) {
 			t.Error("BeatToken differs from the configured value: the credential is verified verbatim, so any rewrite 401s every ping")
@@ -653,20 +656,20 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 		}
 	})
 
-	t.Run("one byte past the maximum is dropped and its line logged", func(t *testing.T) {
+	t.Run("one character past the maximum is dropped and its line logged", func(t *testing.T) {
 		setValidLoadEnv(t)
-		t.Setenv("BEAT_TOKENS", "api:"+atMax+"a")
+		t.Setenv("BEAT_TOKENS", "api:"+overMax)
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
 		cfg, err := Load(maxNodeNameBytes)
 		if err != nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", maxTokenLength+1, err)
+			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", len(overMax), err)
 		}
-		if hasToken(cfg, atMax+"a") {
-			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block knell reads", maxTokenLength+1, MaxRequestHeaderBytes)
+		if hasToken(cfg, overMax) {
+			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block knell reads", len(overMax), MaxRequestHeaderBytes)
 		}
-		assertBeatTokenLinesDropped(t, rec, "[1]", 1, atMax)
+		assertBeatTokenLinesDropped(t, rec, "[1]", 1, overMax)
 	})
 }
 
@@ -1165,8 +1168,8 @@ func TestLoadTrimsPaddedPlainWebhook(t *testing.T) {
 
 // TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
 // whitespace is dropped rather than trimmed: the space is outside token68, and
-// trimming " secret" to "secret" would arm the gate for a value the operator
-// never set.
+// trimming " unit-test-beat-token" to "unit-test-beat-token" would arm the gate
+// for a value the operator never set.
 func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 	tests := map[string]string{
 		"leading space":  " unit-test-beat-token",
@@ -1342,21 +1345,40 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 	})
 }
 
-// assertBeatTokenLinesDropped asserts one BEAT_TOKENS lines-dropped warning
-// naming the setting, lines, rendered as slog renders []int, count as
-// dropped_count, the repeated-token outcome and the token68 rule, and that no
+// assertBeatTokenLinesDropped asserts exactly one BEAT_TOKENS lines-dropped
+// WARN and checks that record alone: its setting, lines as slog renders an
+// []int, dropped_count and the parts of its message. It also asserts that no
 // record holds any of secrets.
 func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, count int, secrets ...string) {
 	t.Helper()
-	if n := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS lines dropped"); n != 1 {
-		t.Errorf("BEAT_TOKENS lines dropped warnings = %d, want 1: %v", n, rec.Records())
+	var drops []slog.Record
+	for _, r := range rec.Records() {
+		if r.Level == slog.LevelWarn && strings.HasPrefix(r.Message, "BEAT_TOKENS lines dropped.") {
+			drops = append(drops, r)
+		}
 	}
-	if !rec.HasAttr("BEAT_TOKENS lines dropped", "lines", lines) || !rec.HasAttr("BEAT_TOKENS lines dropped", "setting", "BEAT_TOKENS") ||
-		!rec.HasAttr("BEAT_TOKENS lines dropped", "dropped_count", strconv.Itoa(count)) {
-		t.Errorf("the drop warning does not carry setting=BEAT_TOKENS lines=%s dropped_count=%d: %v", lines, count, rec.Records())
+	if len(drops) != 1 {
+		t.Fatalf("BEAT_TOKENS lines dropped warnings = %d, want 1: %v", len(drops), rec.Records())
 	}
-	if rec.CountLevel(slog.LevelWarn, "a repeated token keeps only its first line's beats") != 1 || rec.CountLevel(slog.LevelWarn, "one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs") != 1 {
-		t.Errorf("the drop warning omits the repeated-token outcome or the token68 rule: %v", rec.Messages())
+	attrs := make(map[string]string)
+	drops[0].Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	for key, want := range map[string]string{"setting": "BEAT_TOKENS", "lines": lines, "dropped_count": strconv.Itoa(count)} {
+		if attrs[key] != want {
+			t.Errorf("the drop warning's %s = %q, want %q: %v", key, attrs[key], want, attrs)
+		}
+	}
+	for _, part := range []string{
+		"A dropped line grants none of the beats it names.",
+		"A token is one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs.",
+		"It is 16 to 512 characters long, its = signs included.",
+		"The configuration guide lists every drop rule",
+	} {
+		if !strings.Contains(drops[0].Message, part) {
+			t.Errorf("the drop warning omits %q: %q", part, drops[0].Message)
+		}
 	}
 	for _, secret := range secrets {
 		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
@@ -1391,21 +1413,21 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 	}
 }
 
-// TestLoadAcceptsABeatTokenAtTheLengthFloor pins the inclusive edge of the
-// refusal: minTokenLength bytes is the SHORTEST accepted token, so an
-// off-by-one would drop a value the README tells the operator to use.
+// TestLoadAcceptsABeatTokenAtTheLengthFloor pins the inclusive floor with the
+// guide's 16 characters as a literal, = padding included, so an off-by-one, a
+// changed minTokenLength or a count that skips the padding fails here.
 func TestLoadAcceptsABeatTokenAtTheLengthFloor(t *testing.T) {
-	token := strings.Repeat("x", minTokenLength)
+	token := strings.Repeat("x", 14) + "=="
 	setValidLoadEnv(t)
 	t.Setenv("BEAT_TOKENS", "api:"+token)
 	unsetEnv(t, "BEAT_TOKENS_FILE")
 
 	cfg, err := Load(maxNodeNameBytes)
 	if err != nil {
-		t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want accepted: the floor is inclusive", minTokenLength, err)
+		t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want accepted: the floor is inclusive", len(token), err)
 	}
 	if !hasToken(cfg, token) {
-		t.Errorf("BeatToken = %q, want the configured %d-byte token", tokenSummary(cfg), minTokenLength)
+		t.Errorf("BeatToken = %q, want the configured %d-byte token", tokenSummary(cfg), len(token))
 	}
 }
 
