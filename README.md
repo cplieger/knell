@@ -63,12 +63,21 @@ services:
 3. Run `openssl rand -hex 16` once per job.
 4. Save the file above as `compose.yaml`. Put the webhook URL in `DISCORD_WEBHOOK_URL`, one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`.
 5. Run `docker compose up -d`.
-6. On each job's host, create a file that holds the one line `Authorization: Bearer <token>` with that job's own token, such as `~/.config/knell/cron-backup.header`, and run `chmod 600` on it. curl reads the header from the file, so the token stays out of the job's command line and the process list.
-7. Add this line at the end of each job, after the commands that must succeed, and put the beat's id in the URL and the file's path after `-H @`. A job that fails earlier sends no ping, and knell never learns why:
+6. As the account that runs the job, or inside the job's container, create a header file only that account can read:
+
+   ```sh
+   mkdir -p -m 700 ~/.config/knell
+   install -m 600 /dev/null ~/.config/knell/cron-backup.header
+   ```
+
+   Open the file in an editor and write the one line `Authorization: Bearer <token>`, with that job's own token. curl reads the header from the file (curl 7.55 or later), so the token stays out of the job's command line and the process list.
+7. End each job with the ping, so that it runs only when the job's commands succeed, and put the beat's id in the URL. On a one-line cron job, join it with `&&`. In a script, make it the last line and stop the script at any earlier failure, for example with `set -e`. A job that fails sends no ping, and knell never learns why:
 
 ```sh
-curl -fsS -X POST -H @"$HOME/.config/knell/cron-backup.header" http://192.0.2.10:9190/api/beats/cron-backup/ping
+backup-command && curl -fsS -X POST -H @"$HOME/.config/knell/cron-backup.header" http://192.0.2.10:9190/api/beats/cron-backup/ping
 ```
+
+Run the ping once from that account to check it: curl prints nothing and exits `0`.
 
 Replace `192.0.2.10` with the address of the host that runs knell, as other devices on your network reach it. A job that runs directly on that host, outside a container, can use `127.0.0.1:9190`.
 

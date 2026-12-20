@@ -433,9 +433,8 @@ func (d *Discord) post(ctx context.Context, label string, n *notice) error {
 	return nil
 }
 
-// safeTransportError reports a failed transport call in knell's own words,
-// which say what to fix. The result keeps the cause's classifications and
-// never the cause itself.
+// safeTransportError reports a failed transport call in knell's own words.
+// The result keeps the cause's classifications and never the cause itself.
 func safeTransportError(err error) error {
 	cause := httpclient.LogSafeError(err)
 	// net.OpError's Op is one of net's own fixed verbs, so it is safe to print;
