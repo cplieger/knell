@@ -434,10 +434,7 @@ func (d *Discord) post(ctx context.Context, label string, n *notice) error {
 }
 
 // safeTransportError reports a failed transport call in knell's own words.
-// httpclient.LogSafeError removes every *url.Error from the chain, but net/http
-// writes some causes from the response's Location header, so the reduced cause
-// can still hold remote text echoing the webhook path. The result therefore
-// keeps the cause's classifications and never the cause itself.
+// The result keeps the cause's classifications and never the cause itself.
 func safeTransportError(err error) error {
 	cause := httpclient.LogSafeError(err)
 	// net.OpError's Op is one of net's own fixed verbs, so it is safe to print;
