@@ -60,8 +60,6 @@ func removedBeatTokenSet() bool {
 	})
 }
 
-// beatTokensKey is BEAT_TOKENS, read through resolveSecret and named as the
-// setting of each drop warning.
 var beatTokensKey = envx.K("BEAT_TOKENS")
 
 // loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and

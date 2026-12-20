@@ -412,8 +412,6 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 	}
 }
 
-// webhookKey is DISCORD_WEBHOOK_URL, read through resolveSecret and named in
-// the refusal of a file-sourced value.
 var webhookKey = envx.K("DISCORD_WEBHOOK_URL")
 
 // errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL with nothing
@@ -448,7 +446,7 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 	}
 	if _, err := parseWebhookURL(webhook); err != nil {
 		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
-			src, fmt.Errorf("DISCORD_WEBHOOK_URL: %w", err))
+			src, fmt.Errorf("%s: %w", webhookKey, err))
 	}
 	return masked.NewSecret(webhook), src, nil
 }
