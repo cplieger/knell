@@ -171,3 +171,5 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a listen address it cannot bind.
 
 Each one logs `knell exited with error` with an `error` field naming the setting and the fix.
+
+A stop, such as `docker stop` or Ctrl-C, that arrives while knell starts ends the start as a shutdown instead. knell logs `shutting down during start-up` at info and exits 0, even when a step fails in the same instant. A setting that is still wrong stops the next start.

@@ -261,7 +261,7 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	bootFloor := time.Now().Add(-2 * time.Second)
 	r := startLifecycleRun(t, os.Stderr)
 	// Registered after startLifecycleRun so it runs first: a held load would
-	// keep run() from ever reaching the signal that cleanup sends.
+	// keep run() from returning after the signal that cleanup sends.
 	t.Cleanup(release)
 
 	select {

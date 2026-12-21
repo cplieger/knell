@@ -115,16 +115,25 @@ func run(args []string, stderr io.Writer) error {
 		return fmt.Errorf("%w: the only subcommand is health", errUnknownCommand)
 	}
 
+	// Caught before the first start-up step, so a stop during start-up ends
+	// the start by startStopped's rule instead of the signal's default action.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runServer(ctx, stop, levelVar, processStart)
+}
+
+// runServer starts knell on ctx and serves until ctx ends or serving fails.
+// stop must cancel ctx. Every start-up step that fails returns through
+// startStopped, and Listen refuses an ended ctx, so a stop that lands while
+// the steps before the binds succeed still ends the start there.
+func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.LevelVar, processStart time.Time) error {
 	cfg, err := loadConfig(notify.MaxNodeNameBytes)
 	if err != nil {
-		return fmt.Errorf("configuration: %w", err)
+		return startStopped(ctx, fmt.Errorf("configuration: %w", err))
 	}
 	levelVar.Set(cfg.LogLevel)
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
 	defer notifier.Close()
@@ -132,21 +141,21 @@ func run(args []string, stderr io.Writer) error {
 	st := health.NewStatus()
 	loops, err := health.NewLoops(st, health.LoopsOptions{})
 	if err != nil {
-		return fmt.Errorf("health: %w", err)
+		return startStopped(ctx, fmt.Errorf("health: %w", err))
 	}
 	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, loops,
 		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart)
 	if err != nil {
-		return fmt.Errorf("health: %w", err)
+		return startStopped(ctx, fmt.Errorf("health: %w", err))
 	}
 
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
-		return fmt.Errorf("failure limiter: %w", err)
+		return startStopped(ctx, fmt.Errorf("failure limiter: %w", err))
 	}
 	keyRate, err := webapi.NewKeyRate()
 	if err != nil {
-		return fmt.Errorf("key rate: %w", err)
+		return startStopped(ctx, fmt.Errorf("key rate: %w", err))
 	}
 	// The watcher is the single owner of beat admission, so the endpoint holds
 	// no lifecycle state and no context of its own.
@@ -160,7 +169,7 @@ func run(args []string, stderr io.Writer) error {
 		TrustedProxies: cfg.TrustedProxies,
 	})
 	if err != nil {
-		return fmt.Errorf("api: %w", err)
+		return startStopped(ctx, fmt.Errorf("api: %w", err))
 	}
 	srv := newServer(api)
 
@@ -168,7 +177,7 @@ func run(args []string, stderr io.Writer) error {
 	// before the verdict goes healthy.
 	ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr})
 	if err != nil {
-		return classifyBindError(ctx, err)
+		return startStopped(ctx, err)
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
@@ -181,7 +190,7 @@ func run(args []string, stderr io.Writer) error {
 	})
 	if err != nil {
 		_ = ln.Close()
-		return classifyBindError(ctx, err)
+		return startStopped(ctx, err)
 	}
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
@@ -302,14 +311,13 @@ func teardownAfterServeExit(exitCtx context.Context, st *health.Status, closeAdm
 	return awaitWatchLoop(exitCtx, watcherDone)
 }
 
-// classifyBindError turns a failed listener bind into run's own contract. A
-// signal that arrives before the bind cancels the Listen itself, so
-// CausedByCancellation distinguishes that from a genuine bind failure (a port
-// conflict coinciding with a SIGTERM is still a port conflict). Any other error
-// is Listen's own, which names the setting and a fixed reason, never the value.
-func classifyBindError(ctx context.Context, err error) error {
-	if httpserver.CausedByCancellation(ctx, err) {
-		slog.Info("shutting down before the listener was bound")
+// startStopped ends a start whose step failed with err. Once ctx has ended
+// the stop wins: the start ends as a shutdown, logged at INFO with the stop's
+// cause, and nil is returned, so a fault that landed in the same instant is
+// reported at the next start if it persists. Otherwise it returns err.
+func startStopped(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		slog.Info("shutting down during start-up", "cause", context.Cause(ctx))
 		return nil
 	}
 	return err
