@@ -172,4 +172,4 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 
 Each one logs `knell exited with error` with an `error` field naming the setting and the fix.
 
-A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `shutting down during start-up` at `info`, which `LOG_LEVEL=warn` hides. A setting that is still wrong stops the next start.
+A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.

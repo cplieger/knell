@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,8 +54,8 @@ var version = "dev"
 var loadConfig = config.Load
 
 // beforeServe is a seam a test uses to land a stop between the binds and
-// RunWithOps.
-var beforeServe = func(context.Context) {}
+// RunWithOps, or to wrap the ping listener there.
+var beforeServe = func(_ context.Context, ln net.Listener) net.Listener { return ln }
 
 func main() {
 	// The Docker healthcheck: the scratch image has no shell and no curl.
@@ -108,8 +109,9 @@ func run(args []string, stderr io.Writer) error {
 	// must count from here.
 	processStart := time.Now()
 
-	// Caught before anything else, so a stop during start-up ends the start
-	// as runServer's shutdown instead of the signal's default action.
+	// Caught before the logger and the configuration, so a stop during
+	// start-up ends the start as runServer's shutdown instead of the signal's
+	// default action.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -134,7 +136,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	bound := false
 	defer func() {
 		if !bound && err != nil && ctx.Err() != nil {
-			slog.Info("shutting down during start-up", "cause", context.Cause(ctx))
+			slog.Info("server.startup.stopped", "cause", context.Cause(ctx))
 			err = nil
 		}
 	}()
@@ -242,7 +244,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		tornDown = true
 		watchLoopStopped = teardownAfterServeExit(exitCtx, st, watcher.StopAccepting, stop, watcherDone)
 	})
-	beforeServe(ctx)
+	ln = beforeServe(ctx, ln)
 	err = httpserver.RunWithOps(ctx, ops, httpserver.Served{
 		Server: srv, Listener: ln,
 		Options: []httpserver.RunOption{httpserver.WithTeardown(onShutdown), httpserver.WithShutdownGrace(shutdownGrace), preDrain, serveExit},

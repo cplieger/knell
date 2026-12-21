@@ -1269,11 +1269,12 @@ func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
 	prepareLifecycleRun(t, "api")
 	logs := &runLog{}
 	realBeforeServe := beforeServe
-	beforeServe = func(ctx context.Context) {
+	beforeServe = func(ctx context.Context, ln net.Listener) net.Listener {
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Errorf("signalling self: %v", err)
 		}
 		<-ctx.Done()
+		return ln
 	}
 	t.Cleanup(func() { beforeServe = realBeforeServe })
 

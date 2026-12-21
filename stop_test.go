@@ -20,7 +20,7 @@ import (
 
 // startUpStopLine is the INFO line runServer logs when a stop ends the start,
 // spelled out here so a reworded production line fails these tests.
-const startUpStopLine = "shutting down during start-up"
+const startUpStopLine = "server.startup.stopped"
 
 func countLines(log string, parts ...string) int {
 	n := 0
@@ -39,20 +39,24 @@ func countLines(log string, parts ...string) int {
 	return n
 }
 
+// errLoad is the configuration failure the loadConfig seam returns.
+var errLoad = errors.New("test load failure")
+
 // TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown holds a
 // configuration load that will fail, stops the start while it is held, then
 // lets the load fail: the start ends as a shutdown naming the stop's cause,
 // with no ERROR. With no stop the same load is the start's error, its cause
-// kept. Not t.Parallel: t.Setenv, the loadConfig seam and slog's default are
+// kept. Not t.Parallel: the loadConfig seam and slog's default are
 // process-global.
 func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T) {
-	installRunEnv(t, "api:20m", "127.0.0.1:0")
-	t.Setenv("BEATS", "not a beat")
 	rec := capture.Default(t)
+	realLoad := loadConfig
+	t.Cleanup(func() { loadConfig = realLoad })
+	loadConfig = func(int) (config.Config, error) { return config.Config{}, errLoad }
 
 	err := runServer(t.Context(), func() {}, new(slog.LevelVar), time.Now())
-	if err == nil || !strings.HasPrefix(err.Error(), "configuration: ") {
-		t.Fatalf("runServer with no stop = %v, want the configuration refusal", err)
+	if !errors.Is(err, errLoad) || !strings.HasPrefix(err.Error(), "configuration: ") {
+		t.Fatalf("runServer with no stop = %v, want the configuration failure with its cause", err)
 	}
 	if rec.Contains(startUpStopLine) {
 		t.Errorf("a refusal with no stop reported itself as a shutdown: %v", rec.Messages())
@@ -60,24 +64,37 @@ func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T)
 
 	entered := make(chan struct{})
 	held := make(chan struct{})
-	realLoad := loadConfig
-	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
+	release := sync.OnceFunc(func() { close(held) })
+	loadConfig = func(int) (config.Config, error) {
 		close(entered)
 		<-held
-		return realLoad(maxNodeNameBytes)
+		return config.Config{}, errLoad
 	}
-	t.Cleanup(func() { loadConfig = realLoad })
 	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
 	done := make(chan error, 1)
-	go func() { done <- runServer(ctx, func() { cancel(nil) }, new(slog.LevelVar), time.Now()) }()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done <- runServer(ctx, func() { cancel(nil) }, new(slog.LevelVar), time.Now())
+	}()
+	// Registered after the loadConfig restore so it runs first: runServer
+	// ends before its seam is restored.
+	t.Cleanup(func() {
+		cancel(nil)
+		release()
+		select {
+		case <-finished:
+		case <-time.After(10 * time.Second):
+			t.Error("runServer still running at the test's end")
+		}
+	})
 	select {
 	case <-entered:
 	case <-time.After(10 * time.Second):
 		t.Fatal("runServer never started loading configuration")
 	}
 	cancel(errors.New("test stop"))
-	close(held)
+	release()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -94,6 +111,43 @@ func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T)
 	}
 	if rec.CountLevel(slog.LevelError, "") != 0 {
 		t.Errorf("a stopped start logged an ERROR line: %v", rec.Messages())
+	}
+}
+
+// closeFailingListener is a ping listener whose Close reports errCloseFailure
+// after closing the real one.
+type closeFailingListener struct{ net.Listener }
+
+var errCloseFailure = errors.New("test close failure")
+
+func (l closeFailingListener) Close() error {
+	_ = l.Listener.Close()
+	return errCloseFailure
+}
+
+// TestRunServer_aFailureAfterBothBindsStaysAFailure lands a stop after both
+// binds, before serving, with a ping listener whose close fails: the start-up
+// check ends once both listeners are bound, so runServer returns the close
+// failure and logs no start-up stop. Not t.Parallel: t.Setenv, the beforeServe
+// seam and slog's default are process-global.
+func TestRunServer_aFailureAfterBothBindsStaysAFailure(t *testing.T) {
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	rec := capture.Default(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	realBeforeServe := beforeServe
+	beforeServe = func(_ context.Context, ln net.Listener) net.Listener {
+		cancel()
+		return closeFailingListener{ln}
+	}
+	t.Cleanup(func() { beforeServe = realBeforeServe })
+
+	err := runServer(ctx, cancel, new(slog.LevelVar), time.Now())
+	if !errors.Is(err, errCloseFailure) {
+		t.Fatalf("runServer after a stop with a failing listener close = %v, want the close failure", err)
+	}
+	if rec.Contains(startUpStopLine) {
+		t.Errorf("a failure after both binds reported itself as a start-up stop: %v", rec.Messages())
 	}
 }
 
