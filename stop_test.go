@@ -191,7 +191,8 @@ func TestRunServer_aStopDuringABindIsAShutdown(t *testing.T) {
 					}
 				default:
 					t.Error("runServer did not end when the stop landed during the bind")
-					<-done // the retry window runs out on the fake clock, so the goroutine ends
+					_ = busy.Close() // frees the port, so a bind that ignores the stop ends too
+					<-done
 				}
 			})
 			if n := rec.CountLevel(slog.LevelInfo, startUpStopLine); n != 1 {
