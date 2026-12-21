@@ -261,7 +261,7 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	bootFloor := time.Now().Add(-2 * time.Second)
 	r := startLifecycleRun(t, os.Stderr)
 	// Registered after startLifecycleRun so it runs first: a held load would
-	// keep run() from ever reaching the signal that cleanup sends.
+	// keep run() from returning after the signal that cleanup sends.
 	t.Cleanup(release)
 
 	select {
@@ -1269,11 +1269,12 @@ func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
 	prepareLifecycleRun(t, "api")
 	logs := &runLog{}
 	realBeforeServe := beforeServe
-	beforeServe = func(ctx context.Context) {
+	beforeServe = func(ctx context.Context, ln net.Listener) net.Listener {
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Errorf("signalling self: %v", err)
 		}
 		<-ctx.Done()
+		return ln
 	}
 	t.Cleanup(func() { beforeServe = realBeforeServe })
 

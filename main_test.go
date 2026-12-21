@@ -308,52 +308,6 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	}
 }
 
-// TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict pins the boot of a
-// container stopped during startup: a signal before the bind cancels Listen, so
-// the error is the shutdown, and reporting it as a bind failure would exit 1
-// into a restart loop. A real port conflict must still surface, even beside a
-// signal, which is why httpserver.CausedByCancellation must prove the error is
-// the cancellation.
-func TestClassifyBindErrorSeparatesAPreBindStopFromAPortConflict(t *testing.T) {
-	// Serial (no t.Parallel): capture.Default swaps the process-global slog
-	// default.
-	rec := capture.Default(t)
-
-	bindFailure := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
-
-	got := classifyBindError(t.Context(), bindFailure)
-	if got == nil {
-		t.Fatal("classifyBindError(live ctx) = nil, want the bind failure surfaced so the boot fails instead of running as a switch nothing can reach")
-	}
-	if !errors.Is(got, syscall.EADDRINUSE) {
-		t.Errorf("classifyBindError = %v, want the errno still unwrappable", got)
-	}
-	if rec.Contains("shutting down before the listener was bound") {
-		t.Errorf("a port conflict reported itself as a clean stop: %v", rec.Messages())
-	}
-
-	stopped, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	// A bind the signal itself cancelled: the error carries the cancellation, so
-	// this is the clean stop.
-	cancelledListen := fmt.Errorf("listen tcp :9190: %w", context.Canceled)
-	if got := classifyBindError(stopped, cancelledListen); got != nil {
-		t.Errorf("classifyBindError(cancelled listen) = %v, want nil: a signal arriving before the bind is a clean stop, not a boot failure", got)
-	}
-	if !rec.Contains("shutting down before the listener was bound") {
-		t.Errorf("messages = %v, want the pre-bind stop reported; otherwise a container stopped mid-boot leaves no trace of why it never served", rec.Messages())
-	}
-
-	// A port conflict that merely COINCIDED with the signal is still a port
-	// conflict: the cancelled context is not evidence about this error, and
-	// swallowing it would exit 0 having never bound the listener a quorum
-	// depends on.
-	if got := classifyBindError(stopped, bindFailure); got == nil {
-		t.Error("classifyBindError(cancelled ctx, genuine bind failure) = nil, want the failure surfaced: a cancelled context is not evidence that THIS error was the shutdown")
-	}
-}
-
 // TestClassifyServeErrorNamesADrainThatOutlivedTheGrace pins the ERROR line a
 // drain out of budget emits: httpserver.Run's ErrShutdownGraceExpired is the only
 // mark of which deadline expired, and classifyServeError names the drain and its

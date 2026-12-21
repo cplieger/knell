@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,8 +54,8 @@ var version = "dev"
 var loadConfig = config.Load
 
 // beforeServe is a seam a test uses to land a stop between the binds and
-// RunWithOps.
-var beforeServe = func(context.Context) {}
+// RunWithOps, or to wrap the ping listener there.
+var beforeServe = func(_ context.Context, ln net.Listener) net.Listener { return ln }
 
 func main() {
 	// The Docker healthcheck: the scratch image has no shell and no curl.
@@ -97,14 +98,22 @@ func exitCode(err error) int {
 	return 1
 }
 
-// run wires the app and blocks until a shutdown signal or a serve error.
-// It returns nil on a clean signal-driven shutdown. args are the command-line
-// arguments after the program name; any argument is an unknown command.
+// run wires the app and serves until a shutdown signal or a serve error. It
+// returns nil on a clean signal-driven shutdown, a stop during start-up
+// included, and otherwise the start-up or serve failure. args are the
+// command-line arguments after the program name; any argument is an unknown
+// command.
 func run(args []string, stderr io.Writer) error {
 	// The boot-armed clock's baseline is process start: mounted-secret reads
 	// delay the point watch.New is reached, and every beat's first deadline
 	// must count from here.
 	processStart := time.Now()
+
+	// Caught before the logger and the configuration, so a stop during
+	// start-up ends the start as runServer's shutdown instead of the signal's
+	// default action.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
@@ -114,6 +123,23 @@ func run(args []string, stderr io.Writer) error {
 		// credential in it.
 		return fmt.Errorf("%w: the only subcommand is health", errUnknownCommand)
 	}
+	return runServer(ctx, stop, levelVar, processStart)
+}
+
+// runServer starts knell on ctx and serves until ctx ends or serving fails.
+// stop must cancel ctx.
+func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.LevelVar, processStart time.Time) (err error) {
+	// Until both listeners are bound, a step that fails once a stop has landed
+	// ends the start as a shutdown, so a fault in the same instant shows at
+	// the next start. Listen refuses an ended ctx, so a stop while the earlier
+	// steps succeed ends the start there.
+	bound := false
+	defer func() {
+		if !bound && err != nil && ctx.Err() != nil {
+			slog.Info("server.startup.stopped", "cause", context.Cause(ctx))
+			err = nil
+		}
+	}()
 
 	cfg, err := loadConfig(notify.MaxNodeNameBytes)
 	if err != nil {
@@ -122,9 +148,6 @@ func run(args []string, stderr io.Writer) error {
 	levelVar.Set(cfg.LogLevel)
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
 	defer notifier.Close()
@@ -168,7 +191,7 @@ func run(args []string, stderr io.Writer) error {
 	// before the verdict goes healthy.
 	ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr})
 	if err != nil {
-		return classifyBindError(ctx, err)
+		return err
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 		Metrics:    webapi.MetricsHandler(),
@@ -181,8 +204,9 @@ func run(args []string, stderr io.Writer) error {
 	})
 	if err != nil {
 		_ = ln.Close()
-		return classifyBindError(ctx, err)
+		return err
 	}
+	bound = true
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
 	// The verdict's owner starts only now, so knell reads unhealthy until both
@@ -220,7 +244,7 @@ func run(args []string, stderr io.Writer) error {
 		tornDown = true
 		watchLoopStopped = teardownAfterServeExit(exitCtx, st, watcher.StopAccepting, stop, watcherDone)
 	})
-	beforeServe(ctx)
+	ln = beforeServe(ctx, ln)
 	err = httpserver.RunWithOps(ctx, ops, httpserver.Served{
 		Server: srv, Listener: ln,
 		Options: []httpserver.RunOption{httpserver.WithTeardown(onShutdown), httpserver.WithShutdownGrace(shutdownGrace), preDrain, serveExit},
@@ -300,19 +324,6 @@ func teardownAfterServeExit(exitCtx context.Context, st *health.Status, closeAdm
 	beginTeardown(st, "serve loop exited, tearing down")
 	stop()
 	return awaitWatchLoop(exitCtx, watcherDone)
-}
-
-// classifyBindError turns a failed listener bind into run's own contract. A
-// signal that arrives before the bind cancels the Listen itself, so
-// CausedByCancellation distinguishes that from a genuine bind failure (a port
-// conflict coinciding with a SIGTERM is still a port conflict). Any other error
-// is Listen's own, which names the setting and a fixed reason, never the value.
-func classifyBindError(ctx context.Context, err error) error {
-	if httpserver.CausedByCancellation(ctx, err) {
-		slog.Info("shutting down before the listener was bound")
-		return nil
-	}
-	return err
 }
 
 // watchBeats translates the config DTOs into the watch package's own input
