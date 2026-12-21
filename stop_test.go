@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -17,11 +18,10 @@ import (
 	"github.com/cplieger/knell/internal/config"
 )
 
-// startStoppedLine is the INFO line a start a stop ended logs, spelled out
-// here so a reworded production line fails these tests.
-const startStoppedLine = "shutting down during start-up"
+// startUpStopLine is the INFO line runServer logs when a stop ends the start,
+// spelled out here so a reworded production line fails these tests.
+const startUpStopLine = "shutting down during start-up"
 
-// countLines counts the log lines that hold every one of parts.
 func countLines(log string, parts ...string) int {
 	n := 0
 	for line := range strings.SplitSeq(log, "\n") {
@@ -39,59 +39,61 @@ func countLines(log string, parts ...string) int {
 	return n
 }
 
-// TestStartStoppedLetsTheStopWinOverAFailedStep pins the stop rule for a
-// failed start-up step: while ctx is live the failure is the start's error,
-// with its cause still unwrappable; once ctx has ended, the start is a
-// shutdown, even for a port conflict that met the stop in the same instant
-// (it is reported at the next start, if it persists).
-func TestStartStoppedLetsTheStopWinOverAFailedStep(t *testing.T) {
-	// Serial (no t.Parallel): capture.Default swaps the process-global slog
-	// default.
-	rec := capture.Default(t)
-	bindFailure := &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
-
-	got := startStopped(t.Context(), bindFailure)
-	if !errors.Is(got, syscall.EADDRINUSE) {
-		t.Fatalf("startStopped(live ctx) = %v, want the bind failure with its errno", got)
-	}
-	if rec.Contains(startStoppedLine) {
-		t.Errorf("a failure with no stop reported itself as a shutdown: %v", rec.Messages())
-	}
-
-	stopped, cancel := context.WithCancelCause(context.Background())
-	cancel(errors.New("test stop"))
-	if got := startStopped(stopped, bindFailure); got != nil {
-		t.Errorf("startStopped(ended ctx) = %v, want nil: the stop wins", got)
-	}
-	if n := rec.CountLevel(slog.LevelInfo, startStoppedLine); n != 1 {
-		t.Errorf("%d %q INFO lines, want 1; messages: %v", n, startStoppedLine, rec.Messages())
-	}
-	if !rec.AttrContains(startStoppedLine, "cause", "test stop") {
-		t.Errorf("the shutdown line does not name the stop's cause; messages: %v", rec.Messages())
-	}
-}
-
-// TestRunServer_aStopEndsAFailedConfigurationAsAShutdown runs the start with a
-// refused configuration: with no stop it is the configuration error, after a
-// stop it is a shutdown with no ERROR. Not t.Parallel: t.Setenv and slog's
-// default are process-global.
-func TestRunServer_aStopEndsAFailedConfigurationAsAShutdown(t *testing.T) {
+// TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown holds a
+// configuration load that will fail, stops the start while it is held, then
+// lets the load fail: the start ends as a shutdown naming the stop's cause,
+// with no ERROR. With no stop the same load is the start's error, its cause
+// kept. Not t.Parallel: t.Setenv, the loadConfig seam and slog's default are
+// process-global.
+func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T) {
 	installRunEnv(t, "api:20m", "127.0.0.1:0")
 	t.Setenv("BEATS", "not a beat")
 	rec := capture.Default(t)
 
 	err := runServer(t.Context(), func() {}, new(slog.LevelVar), time.Now())
 	if err == nil || !strings.HasPrefix(err.Error(), "configuration: ") {
-		t.Fatalf("runServer(live ctx) = %v, want the configuration refusal", err)
+		t.Fatalf("runServer with no stop = %v, want the configuration refusal", err)
+	}
+	if rec.Contains(startUpStopLine) {
+		t.Errorf("a refusal with no stop reported itself as a shutdown: %v", rec.Messages())
 	}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err != nil {
-		t.Errorf("runServer(after a stop) = %v, want nil: the stop wins over the refused configuration", err)
+	entered := make(chan struct{})
+	held := make(chan struct{})
+	realLoad := loadConfig
+	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
+		close(entered)
+		<-held
+		return realLoad(maxNodeNameBytes)
 	}
-	if n := rec.CountLevel(slog.LevelInfo, startStoppedLine); n != 1 {
-		t.Errorf("%d %q INFO lines, want 1; messages: %v", n, startStoppedLine, rec.Messages())
+	t.Cleanup(func() { loadConfig = realLoad })
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	done := make(chan error, 1)
+	go func() { done <- runServer(ctx, func() { cancel(nil) }, new(slog.LevelVar), time.Now()) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runServer never started loading configuration")
+	}
+	cancel(errors.New("test stop"))
+	close(held)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("runServer stopped during a failing load = %v, want nil: the stop wins over the refused configuration", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("runServer did not return after the held load failed")
+	}
+	if n := rec.CountLevel(slog.LevelInfo, startUpStopLine); n != 1 {
+		t.Errorf("%d %q INFO lines, want 1; messages: %v", n, startUpStopLine, rec.Messages())
+	}
+	if !rec.AttrContains(startUpStopLine, "cause", "test stop") {
+		t.Errorf("the shutdown line does not name the stop's cause; messages: %v", rec.Messages())
+	}
+	if rec.CountLevel(slog.LevelError, "") != 0 {
+		t.Errorf("a stopped start logged an ERROR line: %v", rec.Messages())
 	}
 }
 
@@ -138,8 +140,8 @@ func TestRunServer_aStopDuringABindIsAShutdown(t *testing.T) {
 					<-done // the retry window runs out on the fake clock, so the goroutine ends
 				}
 			})
-			if n := rec.CountLevel(slog.LevelInfo, startStoppedLine); n != 1 {
-				t.Errorf("%d %q INFO lines, want 1; messages: %v", n, startStoppedLine, rec.Messages())
+			if n := rec.CountLevel(slog.LevelInfo, startUpStopLine); n != 1 {
+				t.Errorf("%d %q INFO lines, want 1; messages: %v", n, startUpStopLine, rec.Messages())
 			}
 			if rec.CountLevel(slog.LevelError, "") != 0 {
 				t.Errorf("a stopped bind logged an ERROR line: %v", rec.Messages())
@@ -147,7 +149,7 @@ func TestRunServer_aStopDuringABindIsAShutdown(t *testing.T) {
 			if busySetting == "OPS_LISTEN_ADDR" {
 				ln, err := net.Listen("tcp", addr)
 				if err != nil {
-					t.Fatalf("the ping listener is still open after the stopped ops bind: %v", err)
+					t.Fatalf("cannot bind the ping address again after the stopped ops bind (the ping listener was left open, or another process took the reserved port): %v", err)
 				}
 				_ = ln.Close()
 			}
@@ -160,20 +162,22 @@ func TestRunServer_aStopDuringABindIsAShutdown(t *testing.T) {
 // load finish with LISTEN_ADDR in use: run() caught the signal before the
 // load, so the start ends as a shutdown at the bind instead of the bind
 // refusal at the end of the retry window. The test's own SIGTERM registration
-// keeps the process alive if run() has none yet. Serial (no t.Parallel):
-// t.Setenv and a process-wide signal.
+// keeps the process alive if run() has none yet, and startLifecycleRun's
+// cleanup stops and waits for a run() a failure leaves behind. Serial (no
+// t.Parallel): t.Setenv and a process-wide signal.
 func TestRun_aStopSignalDuringTheConfigurationLoadIsAShutdown(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer busy.Close()
+	t.Cleanup(func() { _ = busy.Close() })
 	installRunEnv(t, "api:20m", busy.Addr().String())
 	// run() installs its own slog default; this restores the test's at the end.
 	capture.Default(t)
 
 	entered := make(chan struct{})
 	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
 	realLoad := loadConfig
 	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
 		close(entered)
@@ -184,42 +188,34 @@ func TestRun_aStopSignalDuringTheConfigurationLoadIsAShutdown(t *testing.T) {
 
 	guard := make(chan os.Signal, 1)
 	signal.Notify(guard, syscall.SIGTERM)
-	defer signal.Stop(guard)
+	t.Cleanup(func() { signal.Stop(guard) })
 
 	logs := &runLog{}
-	done := make(chan error, 1)
-	go func() { done <- run(nil, logs) }()
+	r := startLifecycleRun(t, logs)
+	// Registered after startLifecycleRun so it runs first: a held load would
+	// keep run() from returning after the signal that cleanup sends.
+	t.Cleanup(release)
 	select {
 	case <-entered:
-	case err := <-done:
+	case err := <-r.done:
+		r.stopped = true
 		t.Fatalf("run() returned before loading configuration: %v", err)
 	case <-time.After(5 * time.Second):
-		close(held)
 		t.Fatal("run() never started loading configuration")
 	}
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
-		close(held)
 		t.Fatalf("signalling self: %v", err)
 	}
 	select {
 	case <-guard:
 	case <-time.After(5 * time.Second):
-		close(held)
 		t.Fatal("the SIGTERM never arrived")
 	}
-	close(held)
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("run() = %v, want nil: a stop during the configuration load ends the start as a shutdown", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("run() did not return after the stop")
-	}
+	release()
+	r.waitForReturn(t, 15*time.Second, "after a stop during the configuration load")
 	out := logs.String()
-	if n := countLines(out, "level=INFO", startStoppedLine); n != 1 {
-		t.Errorf("%d %q INFO lines, want 1; log:\n%s", n, startStoppedLine, out)
+	if n := countLines(out, "level=INFO", startUpStopLine); n != 1 {
+		t.Errorf("%d %q INFO lines, want 1; log:\n%s", n, startUpStopLine, out)
 	}
 	if strings.Contains(out, "level=ERROR") {
 		t.Errorf("a stopped start logged an ERROR line; log:\n%s", out)
