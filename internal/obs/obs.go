@@ -264,10 +264,9 @@ var httpDuration = measure.NewHistogram(
 
 // buildInfo is the build_info series a rule joins on to scope a family every
 // target serves (process_*, go_*) to knell without naming its job.
-var buildInfo = measure.NewLabeledGauge(
+var buildInfo = measure.NewInfo(
 	"build_info",
 	"Always 1; the version label is the version of the running knell build.",
-	measure.UnitNone,
 	[]string{"version"},
 )
 
@@ -354,7 +353,7 @@ func RecordHTTP(method, path string, status int, d time.Duration) {
 
 // SetBuildInfo publishes knell_build_info{version} at 1. Call it once at start.
 func SetBuildInfo(version string) {
-	buildInfo.Set(1, version)
+	buildInfo.Set(version)
 }
 
 // RecordAcceptError counts one failed accept on the HTTP listener.

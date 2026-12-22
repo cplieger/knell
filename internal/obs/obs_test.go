@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -398,9 +399,19 @@ func rawSeriesValue(t *testing.T, prefix string) (string, bool) {
 }
 
 // TestSetBuildInfoServesTheVersionAtOne pins the build_info pattern a rule
-// joins on: one series whose version label is the build's version, set to 1.
+// joins on: one series whose version label is the build's version, set to 1,
+// which a later SetBuildInfo replaces.
 func TestSetBuildInfoServesTheVersionAtOne(t *testing.T) {
+	SetBuildInfo("v9.8.6-dev.5")
 	SetBuildInfo("v9.8.7-dev.6")
-	t.Cleanup(func() { buildInfo.Delete("v9.8.7-dev.6") })
-	assertExpositionLines(t, []string{`knell_build_info{version="v9.8.7-dev.6"} 1`}, "after SetBuildInfo")
+	t.Cleanup(buildInfo.Delete)
+	var got []string
+	for line := range strings.SplitSeq(exposition(t), "\n") {
+		if strings.HasPrefix(line, "knell_build_info") {
+			got = append(got, line)
+		}
+	}
+	if want := []string{`knell_build_info{version="v9.8.7-dev.6"} 1`}; !slices.Equal(got, want) {
+		t.Errorf("knell_build_info lines after two SetBuildInfo calls = %q, want %q", got, want)
+	}
 }
