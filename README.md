@@ -78,7 +78,7 @@ When a beat goes quiet past its deadline, the channel gets a message naming the 
 
 ## Configuration reference
 
-knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The exceptions are `LOG_LEVEL`, which falls back to `info`, and `BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS`, which log and drop a malformed line or entry. [Configuration](docs/configuration.md) has the full rules for each setting.
+knell reads its settings from environment variables when it starts and never reloads them. An invalid value stops it at startup with an error naming the setting. The exceptions are `LOG_LEVEL`, which falls back to `info`, and `BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS`, which log and drop a malformed line or entry. A required setting stops startup when its value is blank. A set `_FILE` form replaces the plain variable. A `BEAT_TOKENS` value that is not blank but has no usable line still starts knell, which then refuses every ping. [Configuration](docs/configuration.md) has the full rules for each setting.
 
 | Variable | Description | Default |
 | --- | --- | --- |

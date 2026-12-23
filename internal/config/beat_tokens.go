@@ -39,11 +39,12 @@ type tokenDrops struct {
 }
 
 // errBeatTokensBlank and errBeatTokensRequired are the two diagnoses for a
-// BEAT_TOKENS that envx finds blank or unset, kept apart because the operator's
-// next move differs: a blank value, empty included, came from somewhere; an
-// unset one did not. A value that parses to no token gets a WARN instead.
+// BEAT_TOKENS that envx reports blank (envx.ErrBlankSecret) or finds unset,
+// kept apart because the operator's next move differs: a blank value, empty
+// included, came from somewhere; an unset one did not. A value that is not
+// blank but parses to no token gets warnBeatTokenDrops' WARN instead.
 var (
-	errBeatTokensBlank    = errors.New("BEAT_TOKENS holds no visible character. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
+	errBeatTokensBlank    = errors.New("BEAT_TOKENS is blank. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
 	errBeatTokensRequired = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
 )
 
@@ -103,11 +104,8 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 
 // parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
 // split at the first colon, where <beats> is one beat id or several joined
-// with "+". Blank lines are skipped. A line with no colon, a beat not in
-// BEATS, a token under minTokenLength or outside token68, a line past
-// MaxBeatTokenEntries and every token NewTokenSet drops are left out by line
-// number, never a byte, since a line written token-first puts the secret where
-// the beat ids belong.
+// with "+". It reports each line it drops by number, never by a byte, since a
+// line written token-first puts the secret where the beat ids belong.
 func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 	configured := make(map[string]bool, len(beats))
 	for _, b := range beats {

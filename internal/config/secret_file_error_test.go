@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -88,6 +89,13 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		}
 	}
 	oversized := bytes.Repeat([]byte("x"), 1<<20+1)
+	// Every class and filesystem reason the cases name: a case matching one
+	// it does not list fails, so a branch that chains a second class does too.
+	classes := []error{
+		envx.ErrSecretFilePathRejected, envx.ErrSecretFileTooLarge, envx.ErrSecretFileGrew,
+		envx.ErrBlankSecretFilePath, envx.ErrBlankSecret, envx.ErrSecretFileUnreadable,
+		fs.ErrNotExist, fs.ErrPermission,
+	}
 
 	tests := map[string]struct {
 		err       error
@@ -116,7 +124,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		},
 		"a blank file path": {
 			err:      envxSecretFileError(t, " ", nil),
-			wantText: "is set but empty",
+			wantText: "is set but names no path",
 			wantIs:   []error{envx.ErrBlankSecretFilePath},
 		},
 		"a blank file": {
@@ -171,6 +179,11 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 					t.Errorf("errors.Is(secretFileError, %v) = false, want true: a caller classifying the startup failure loses envx's class or reason", want)
 				}
 			}
+			for _, class := range classes {
+				if !slices.Contains(tt.wantIs, class) && errors.Is(got, class) {
+					t.Errorf("errors.Is(secretFileError, %v) = true, want false: a second class or reason sends a caller classifying the startup failure to the wrong remedy", class)
+				}
+			}
 			if tt.wantErrno != 0 {
 				if errno, ok := errors.AsType[syscall.Errno](got); !ok || errno != tt.wantErrno {
 					t.Errorf("errors.AsType[syscall.Errno](secretFileError) = %v, %v, want %v: a wrapper that keeps the generic fs reason but drops the errno hides the platform's own diagnosis", errno, ok, tt.wantErrno)
@@ -213,7 +226,7 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 
 	_, err := Load(maxNodeNameBytes)
 	if err == nil {
-		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup rather than leave the gate unarmed")
+		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before knell runs with a token set that refuses every ping")
 	}
 	if !strings.Contains(err.Error(), "larger than the 1 MiB secret-file limit") {
 		t.Errorf("error = %q, want the too-large diagnosis: it is the only one whose remedy is the mount rather than the file's content", err)

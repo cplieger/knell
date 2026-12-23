@@ -28,12 +28,13 @@ The deadline is the silence knell tolerates. A job that runs once a day with a 2
 
 ## Webhook URL
 
-`DISCORD_WEBHOOK_URL` is the webhook every notice is posted to. Its path is the credential Discord issues, `/api/webhooks/<id>/<token>`, so knell accepts it only when:
+`DISCORD_WEBHOOK_URL` is the webhook every notice is posted to. Its path is the credential Discord issues, `/api/webhooks/<id>/<token>`. A [blank](#secret-files) value stops startup. knell then trims spaces and non-printing characters from both ends of the value. A non-printing character is one that Unicode does not class as a letter, mark, number, punctuation or symbol, such as a tab, a no-break space, a zero-width space or a control character. knell accepts the URL only when:
 
+- something is left after the trim,
 - the scheme is `https`,
 - it has a host, and a port between 1 and 65535 when it names one,
-- it has a path, because a host-only URL cannot deliver anything,
-- it contains no space and no invisible character.
+- it has a path other than `/`, because a host-only URL cannot deliver anything,
+- it contains no space, no non-printing character and no byte that is not valid UTF-8. Percent-encode such a character if the credential holds it.
 
 Any other `https` path is accepted, so a Discord-compatible relay works too, provided it accepts Discord's `content` plus `embeds` message shape.
 
@@ -60,7 +61,7 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 
 ## Beat tokens
 
-`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /api/beats/<id>/ping`, and it is the only gate on that endpoint. knell does not start without it.
+`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /api/beats/<id>/ping`, and it is the only credential that endpoint checks. knell reads the file `BEAT_TOKENS_FILE` names when that variable is set, and `BEAT_TOKENS` otherwise. It does not start when the value it reads is [blank](#secret-files). A value that is not blank starts knell even when no line in it is usable, and knell then refuses every ping, as the drop rules below describe.
 
 ```text
 cron-backup:3f9c0a1b2c3d4e5f6a7b8c9d0e1f2a3b
@@ -78,7 +79,7 @@ backup+backup-offsite:9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d
 
 knell reads the lines in this order and drops each line a step refuses:
 
-1. It skips blank lines.
+1. It skips a line that is empty or holds only ASCII spaces, tabs, carriage returns, vertical tabs or form feeds.
 2. It drops a line unless the line has a colon, beat ids that are all in `BEATS`, and a token in token68 form of at least 16 characters.
 3. It keeps the first 128 of the remaining lines, whatever beats they name, and drops every later line.
 4. Of the lines step 3 keeps, it drops each one whose token is over 512 characters. It also drops each one whose token appears on an earlier line of that group, so a repeated token keeps only its first line.
@@ -87,7 +88,7 @@ knell starts with the lines it kept. It logs one `BEAT_TOKENS lines dropped` war
 
 A dropped line grants none of the beats it names. A sender whose token knell kept on no line is refused like any wrong token, with `401`, or with `429` once its address is [throttled](hardening.md#failed-tokens). A repeated token that knell kept on its first line pings only that line's beats.
 
-To check the token form before you start knell, run this command in a Linux shell on a token file with LF line endings. It prints the number of each nonblank line that has no colon, or whose token breaks the token form or the length limits. It does not check the beat ids, the 128-line limit or repeated tokens.
+To check the token form before you start knell, run this command in a Linux shell on a token file with LF line endings. It prints the number of each line step 1 keeps that has no colon, or whose token breaks the token form or the length limits. It does not check the beat ids, the 128-line limit or repeated tokens.
 
 ```sh
 LC_ALL=C awk '/^[ \t\r\v\f]*$/ {next} {t = substr($0, index($0, ":") + 1)} !index($0, ":") || t !~ /^[A-Za-z0-9._~+\/-]+=*$/ || length(t) < 16 || length(t) > 512 {print "check line " NR}' tokens.txt
@@ -105,11 +106,13 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 
 `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
 
-- A `_FILE` variable that is set but empty, names a missing or unreadable file, or names a file that is empty or holds only whitespace, Unicode format characters or variation selectors stops startup. Only an unset `_FILE` falls back to the plain variable.
+- A value is blank when it is empty or when every character in it has the Unicode `White_Space` or `Default_Ignorable_Code_Point` property, such as a space, a tab, a line ending, a zero-width space or U+3164 HANGUL FILLER. A blank value stops startup on either channel.
+- A `_FILE` variable that is set but empty or only white space, names a missing or unreadable file, or names a blank file stops startup. Only an unset `_FILE` falls back to the plain variable.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
-- The file holds at most 1 MiB. One trailing line ending is removed.
+- The file holds at most 1 MiB. At most one trailing line ending, LF or CRLF, is removed.
 - When both the `_FILE` variable and the plain variable are set, even to an empty value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
-- With the `_FILE` variable unset, a plain variable that is empty or holds only whitespace, Unicode format characters or variation selectors stops startup with an error saying it holds no visible character. The error saying it is required means both the plain variable and its `_FILE` variable are unset.
+- With the `_FILE` variable unset, a blank plain variable stops startup with an error saying it is blank. The error saying it is required means both the plain variable and its `_FILE` variable are unset.
+- The webhook checks and the token parsing run only after a successful read of a value that is not blank. A value made only of characters such as U+0600 ARABIC NUMBER SIGN is not blank. As a webhook URL, nothing is left of it after the trim, so startup stops. As `BEAT_TOKENS`, its line is dropped, so knell starts with no token and refuses every ping.
 
 ## Node name
 
@@ -121,7 +124,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 - `LISTEN_ADDR` is the `host:port` of the pings, `:9190` by default.
 - `OPS_LISTEN_ADDR` is the `host:port` of `/healthz`, `/readyz` and `/metrics`, `:9191` by default. The built-in `knell health` check asks this one.
-- A blank value uses the default. Spaces and invisible characters around a value are removed.
+- Spaces, control characters and format characters such as a zero-width space are removed from both ends of a value. An unset value, or one with nothing left, uses the default.
 - The two must use different ports. `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port stops startup, so if your `LISTEN_ADDR` is `:9191`, set `OPS_LISTEN_ADDR` to another port.
 - A port another process holds stops startup, with the error naming the setting.
 
@@ -159,13 +162,13 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 
 - a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`,
 - a duplicate `BEATS` id, or more than 64 beats,
-- no webhook URL to read: `DISCORD_WEBHOOK_URL_FILE` unset and `DISCORD_WEBHOOK_URL` unset, empty or blank,
-- a webhook URL that is not `https`, has no host or no path, or holds a space or an invisible character,
+- no webhook URL to read: `DISCORD_WEBHOOK_URL_FILE` unset and `DISCORD_WEBHOOK_URL` unset or blank,
+- a webhook URL that breaks a rule of [Webhook URL](#webhook-url) once its ends are trimmed,
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - a `NODE_NAME` over 256 bytes,
 - an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
 - a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
-- no `BEAT_TOKENS` to read: `BEAT_TOKENS_FILE` unset and `BEAT_TOKENS` unset, empty or blank,
+- no `BEAT_TOKENS` to read: `BEAT_TOKENS_FILE` unset and `BEAT_TOKENS` unset or blank,
 - a `_FILE` variable that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
 - a listen address it cannot bind.
