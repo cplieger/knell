@@ -528,6 +528,11 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, errors.New("nothing is left once spaces and non-printing characters are trimmed from both ends")
 	}
+	// Before url.Parse, so such a rune is named even where it also breaks the
+	// URL's syntax, as a Hangul filler before "https://" does.
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, refusedInURL) {
+		return nil, errors.New("contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		// Deliberately not wrapped: a url.Error embeds the raw URL.
@@ -552,9 +557,6 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 	}
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
-	}
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, refusedInURL) {
-		return nil, errors.New("contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
 	}
 	return u, nil
 }

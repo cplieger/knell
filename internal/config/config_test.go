@@ -2010,11 +2010,14 @@ func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
 		value    string
 		fromFile bool
 	}{
+		{name: "a Hangul filler at the start", value: "\u3164" + hook},
 		{name: "a Hangul filler at the end", value: hook + "\u3164"},
 		{name: "a Hangul filler inside", value: "https://discord.example/api/webhooks/1/ab\u3164c"},
 		{name: "a combining grapheme joiner at the end", value: hook + "\u034f"},
 		{name: "a variation selector at the end", value: hook + "\ufe0f"},
+		{name: "a Hangul filler at the start of the file", value: "\u3164" + hook, fromFile: true},
 		{name: "a Hangul filler at the end of the file", value: hook + "\u3164", fromFile: true},
+		{name: "a variation selector inside the file", value: "https://discord.example/api/webhooks/1/ab\ufe0fc", fromFile: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2049,9 +2052,9 @@ func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
 
 // TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
 // FuzzParseWebhookURL leaves open: it passes when every input is refused. A
-// relay path may carry printing non-ASCII runes, a U+FFFD written as valid
-// UTF-8 included, which only the utf8.ValidString gate tells apart from an
-// invalid byte.
+// relay path may carry printing non-ASCII runes, a combining accent and a
+// U+FFFD written as valid UTF-8 included; only the utf8.ValidString gate tells
+// the last apart from an invalid byte.
 func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 	t.Parallel()
 
@@ -2060,6 +2063,7 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 		"a relay with a port":          "https://relay.example:8443/notify/abc",
 		"an accented letter in a path": "https://relay.example/notify/caf\u00e9",
 		"a written U+FFFD in a path":   "https://relay.example/notify/ab\ufffdc",
+		"a combining accent in a path": "https://relay.example/notify/cafe\u0301",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2071,14 +2075,10 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 	}
 }
 
-// TestParseWebhookURLRejectsUndeliverableShapes pins the two refusals that
-// separate a TRANSPORTABLE URL from a DELIVERABLE one. Both are invisible at
-// runtime: startup succeeds, /healthz is healthy, outages are detected, and
-// only the notice fails — forever. This table pins the representative exact
-// rejection shapes and their messages, while FuzzParseWebhookURL independently
-// asserts the same two invariants from the accepted side (an accepted URL
-// carries a non-root path and no space, non-printing or default-ignorable
-// rune).
+// TestParseWebhookURLRejectsUndeliverableShapes pins the startup shape
+// refusals and their exact messages, one row per shape. FuzzParseWebhookURL
+// asserts the same rules from the accepted side (an accepted URL carries a
+// non-root path and no space, non-printing or default-ignorable rune).
 func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 	t.Parallel()
 
