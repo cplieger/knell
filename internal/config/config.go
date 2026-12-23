@@ -350,10 +350,11 @@ func logLevel() slog.Level {
 // diagnoses state it in.
 const secretFileLimitMiB = envx.MaxSecretFileBytes >> 20
 
-// secretFileError puts the operator's next move for an envx secret-file
-// failure's class in front of envx's own error, wrapped with %w so the class
-// sentinel and the filesystem reason stay matchable. envx's message names KEY
-// and KEY_FILE and never the path (envx docs/behavior.md "Secrets").
+// secretFileError puts the operator's next move for each envx secret-file
+// failure class it recognizes in front of envx's own error, wrapped with %w
+// so the class sentinel and the filesystem reason stay matchable. Any other
+// error gets a fixed diagnosis without it. envx's message names KEY and
+// KEY_FILE and never the path (envx docs/behavior.md "Secrets").
 func secretFileError(key string, err error) error {
 	switch {
 	case errors.Is(err, envx.ErrBlankSecretFilePath):
@@ -392,10 +393,9 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair and returns it with the channel that supplied it. A missing value or
-// a blank KEY gets the caller's diagnosis in front of envx's error. Any other
-// failure gets secretFileError's, which wraps envx's error for each class it
-// recognizes and gives a fixed diagnosis for any other. An unusable KEY_FILE
-// never falls back to KEY.
+// a blank KEY gets the caller's diagnosis in front of envx's error, and any
+// other failure secretFileError's. An unusable KEY_FILE never falls back to
+// KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
 	switch {
@@ -438,8 +438,8 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 			src, fmt.Errorf("%s: %w", webhookKey, err))
 	}
 	// An HTTP request carries no fragment, so a '#' cuts the rest of the
-	// value from every POST. Warned about, not refused: a fragment that is
-	// not part of the credential delivers.
+	// value from every POST. Warned about, not refused: a URL whose fragment
+	// is not part of the credential can still deliver.
 	if strings.ContainsRune(webhook, '#') {
 		slog.Warn("config.webhook.fragment_dropped", "webhook", string(src))
 	}

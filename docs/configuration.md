@@ -38,7 +38,7 @@ The deadline is the silence knell tolerates. A job that runs once a day with a 2
 
 A default-ignorable character is one Unicode marks `Default_Ignorable_Code_Point`, such as a zero-width space, U+3164 HANGUL FILLER, U+034F COMBINING GRAPHEME JOINER or a variation selector. Most text shows it as nothing. The trim removes only the non-printing ones, so a Hangul filler, a combining grapheme joiner or a variation selector at an end stops startup.
 
-knell never sends the part of the URL from a `#` on, because an HTTP request carries no fragment. A URL with a `#` still starts, and knell logs one `config.webhook.fragment_dropped` warning, with `webhook` set to `env` or `file` and never the value. Write a `#` that belongs to the credential as `%23`.
+knell never sends the part of the URL from a `#` on, because an HTTP request carries no fragment. A URL that passes these rules still starts when it holds a `#`, and knell logs one `config.webhook.fragment_dropped` warning, with `webhook` set to `env` or `file` and never the value. Write a `#` that belongs to the credential as `%23`.
 
 Any other `https` path is accepted, so a Discord-compatible relay works too, provided it accepts Discord's `content` plus `embeds` message shape.
 

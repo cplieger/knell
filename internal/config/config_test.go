@@ -2061,6 +2061,7 @@ func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
 		name     string
 		value    string
 		fromFile bool
+		refused  bool
 		warns    bool
 	}{
 		{name: "a fragment", value: "https://relay.example/notify/ab#cd", warns: true},
@@ -2068,6 +2069,8 @@ func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
 		{name: "a fragment in the file", value: "https://relay.example/notify/ab#cd", fromFile: true, warns: true},
 		{name: "a percent-encoded number sign", value: "https://relay.example/notify/ab%23cd"},
 		{name: "no fragment", value: "https://relay.example/notify/abcd"},
+		{name: "no fragment in the file", value: "https://relay.example/notify/abcd", fromFile: true},
+		{name: "a fragment in a refused URL", value: "https://relay.example#cd", refused: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2086,21 +2089,35 @@ func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
 			rec := capture.Default(t)
 
 			cfg, err := Load(maxNodeNameBytes)
-			if err != nil {
-				t.Fatalf("Load() = %v, want nil: a fragment is warned about, never refused, because one that is not part of the credential delivers", err)
-			}
-			if cfg.WebhookURL.Reveal() != tt.value {
+			switch {
+			case tt.refused && err == nil:
+				t.Fatal("Load() = nil, want the missing-path refusal: the fragment check runs only on a URL that passes the shape rules")
+			case !tt.refused && err != nil:
+				t.Fatalf("Load() = %v, want nil: a fragment is warned about, never refused, because a URL whose fragment is not part of the credential can still deliver", err)
+			case !tt.refused && cfg.WebhookURL.Reveal() != tt.value:
 				t.Errorf("WebhookURL = %q, want %q byte for byte: the warning changes nothing in the URL", cfg.WebhookURL.Reveal(), tt.value)
 			}
 			want := 0
 			if tt.warns {
 				want = 1
 			}
-			if got := rec.CountLevel(slog.LevelWarn, event); got != want {
-				t.Errorf("%s warnings = %d, want %d: %v", event, got, want, rec.Records())
+			if got := rec.CountExact(event); got != want {
+				t.Errorf("%s records = %d, want %d: %v", event, got, want, rec.Records())
 			}
-			if got := rec.AttrValuesExact(event, "webhook"); tt.warns && (len(got) != 1 || got[0] != source) {
-				t.Errorf("%s webhook fields = %q, want [%s]", event, got, source)
+			for _, r := range rec.Records() {
+				if r.Message != event {
+					continue
+				}
+				attrs := map[string]string{}
+				r.Attrs(func(a slog.Attr) bool {
+					attrs[a.Key] = a.Value.String()
+					return true
+				})
+				// Only the channel: a path, a fragment, a length or an offset
+				// would put part of the credential in the log store.
+				if r.Level != slog.LevelWarn || len(attrs) != 1 || attrs["webhook"] != source {
+					t.Errorf("%s record = level %v, fields %v, want level WARN and only webhook=%s", event, r.Level, attrs, source)
+				}
 			}
 			if _, secret, _ := strings.Cut(tt.value, "://"); rec.Contains(secret) || rec.AttrContains("", "", secret) {
 				t.Errorf("a log record carries the webhook URL, whose path is the credential: %v", rec.Records())
