@@ -393,7 +393,7 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair, returning the channel that answered, and puts this package's diagnosis
 // in front of envx's error: missing for KEY and KEY_FILE both unset, blank for
-// a KEY that is empty or has no visible character while KEY_FILE is unset, and
+// a KEY envx reports blank (envx.ErrBlankSecret) while KEY_FILE is unset, and
 // secretFileError's for a present KEY_FILE that cannot be used, which never
 // falls back to KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
@@ -414,20 +414,14 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 
 var webhookKey = envx.K("DISCORD_WEBHOOK_URL")
 
-// errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL with nothing
-// visible in it: resolveSecret returns it for a value envx finds blank, and
-// loadWebhook for one with nothing left after knell's wider trim, so the two
-// cannot describe one misconfiguration differently.
-var errWebhookBlank = errors.New("DISCORD_WEBHOOK_URL holds no visible character. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
+// errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL that envx
+// reports blank. A value envx passes and nonPrintingInURL trims to nothing is
+// parseWebhookURL's refusal instead, named by the channel that supplied it.
+var errWebhookBlank = errors.New("DISCORD_WEBHOOK_URL is blank. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
 
 // errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that is unset,
 // with no DISCORD_WEBHOOK_URL_FILE.
 var errWebhookRequired = errors.New("DISCORD_WEBHOOK_URL is required")
-
-// errWebhookFileHasNothingVisible is the refusal for a webhook file whose
-// content is only spaces and invisible runes that envx does not count as
-// blank, so the plain variable is not the one to blame.
-var errWebhookFileHasNothingVisible = errors.New("the file named by DISCORD_WEBHOOK_URL_FILE contains no visible characters. Put the HTTPS URL for DISCORD_WEBHOOK_URL in that file")
 
 // loadWebhook reads and shape-checks DISCORD_WEBHOOK_URL, returning the URL
 // and the channel it came from. Only https is accepted: the URL's own path
@@ -437,13 +431,7 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 	if err != nil {
 		return masked.Secret{}, src, err
 	}
-	webhook = strings.TrimFunc(webhook, invisibleInURL)
-	if webhook == "" {
-		if src == envx.SecretSourceFile {
-			return masked.Secret{}, src, errWebhookFileHasNothingVisible
-		}
-		return masked.Secret{}, src, errWebhookBlank
-	}
+	webhook = strings.TrimFunc(webhook, nonPrintingInURL)
 	if _, err := parseWebhookURL(webhook); err != nil {
 		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
 			src, fmt.Errorf("%s: %w", webhookKey, err))
@@ -517,21 +505,26 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	return Beat{ID: id, Deadline: deadline}, nil
 }
 
-// invisibleInURL reports whether r is a rune an operator cannot see inside a
-// configured webhook URL. Such runes survive url.Parse but are
-// percent-encoded on every request, so the host and path that reach the
-// other end are not the configured ones — while startup succeeds and
-// /healthz reports ready. Printable runes are excluded on purpose, so a
-// working non-Discord relay URL is not rejected.
-func invisibleInURL(r rune) bool {
+// nonPrintingInURL reports whether r is the ASCII space or a rune
+// unicode.IsPrint refuses, one outside Unicode's letters, marks, numbers,
+// punctuation and symbols. Such a rune survives url.Parse but is
+// percent-encoded on every request, so the host and path that reach the other
+// end are not the configured ones, while startup succeeds and /healthz reports
+// ready. Every printing rune passes, U+3164 HANGUL FILLER included, so a
+// working non-Discord relay URL is not refused.
+func nonPrintingInURL(r rune) bool {
 	return r == ' ' || !unicode.IsPrint(r)
 }
 
-// parseWebhookURL validates that raw is an absolute HTTPS URL with a host.
-// Errors intentionally exclude operator-supplied text because the URL path
-// contains the webhook credential. This is a configuration shape check, not
-// an SSRF guard.
+// parseWebhookURL validates raw, the webhook value after loadWebhook's edge
+// trim: a nonempty absolute HTTPS URL with a host and a path. Errors
+// intentionally exclude operator-supplied text because the URL path contains
+// the webhook credential. This is a configuration shape check, not an SSRF
+// guard.
 func parseWebhookURL(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, errors.New("nothing is left once spaces and non-printing characters are trimmed from both ends")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		// Deliberately not wrapped: a url.Error embeds the raw URL.
@@ -557,8 +550,8 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
 	}
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, invisibleInURL) {
-		return nil, errors.New("contains a space or an invisible character. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it")
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, nonPrintingInURL) {
+		return nil, errors.New("contains a space, a non-printing character or a byte that is not valid UTF-8. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it")
 	}
 	return u, nil
 }

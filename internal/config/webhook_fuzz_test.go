@@ -65,7 +65,7 @@ func FuzzParseWebhookURL(f *testing.F) {
 			if !utf8.ValidString(raw) {
 				t.Fatal("accepted a URL carrying an invalid UTF-8 byte: it is percent-encoded on every request, so the host or path that reaches the other end is not the configured one")
 			}
-			// Keep this oracle independent of invisibleInURL: using the
+			// Keep this oracle independent of nonPrintingInURL: using the
 			// production predicate here would let a narrowed predicate relax the
 			// parser and its test together. unicode.IsPrint states the configured
 			// contract without calling the implementation helper.
@@ -81,12 +81,13 @@ func FuzzParseWebhookURL(f *testing.F) {
 		// message set is what a path substring check cannot do: a future wrap
 		// that leaks a slash-free secret fails here too.
 		switch err.Error() {
-		case "not a valid URL",
+		case "nothing is left once spaces and non-printing characters are trimmed from both ends",
+			"not a valid URL",
 			"scheme must be https, because the webhook URL's own path is the credential and plain http would send it in cleartext",
 			"missing host",
 			"port must be between 1 and 65535",
 			"missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification",
-			"contains a space or an invisible character. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it":
+			"contains a space, a non-printing character or a byte that is not valid UTF-8. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it":
 		default:
 			t.Fatalf("unexpected rejection message %q: a new message must be a fixed constant that cannot embed the operator-supplied URL", err)
 		}

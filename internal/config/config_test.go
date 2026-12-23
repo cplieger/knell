@@ -325,7 +325,7 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 			t.Setenv("DISCORD_WEBHOOK_URL", value)
 			_, err := Load(maxNodeNameBytes)
 			if err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) ||
-				!strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL holds no visible character.") {
+				!strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is blank.") {
 				t.Errorf("Load() error = %v, want the blank diagnosis over envx.ErrBlankSecret: a set variable came from somewhere, so the refusal points at what delivered it", err)
 			}
 		})
@@ -491,7 +491,7 @@ func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
 }
 
 // TestLoadRejectsMissingOrBlankBeatTokensSetting pins the required credential:
-// a BEAT_TOKENS that is unset, empty or holds nothing visible stops startup,
+// a BEAT_TOKENS that is unset or that envx reports blank stops startup,
 // each with the diagnosis that names the operator's next move, since a knell
 // with no token would refuse every ping and report every beat missing.
 func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
@@ -514,7 +514,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 				unsetEnv(t, "BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS holds no visible character.",
+			diagnosis: "BEAT_TOKENS is blank.",
 		},
 		"only whitespace": {
 			setup: func(t *testing.T) {
@@ -522,7 +522,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 				unsetEnv(t, "BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS holds no visible character.",
+			diagnosis: "BEAT_TOKENS is blank.",
 		},
 		"only a zero-width space": {
 			setup: func(t *testing.T) {
@@ -530,7 +530,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 				unsetEnv(t, "BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS holds no visible character.",
+			diagnosis: "BEAT_TOKENS is blank.",
 		},
 	}
 	for name, tt := range tests {
@@ -540,13 +540,13 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
-				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: an ungated /api/beats/{id}/ping lets anything that reaches the port keep the switch armed", name)
+				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: a knell with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
 			}
 			// The message has to name the variable and what to do next: this is
 			// the refusal a first deployment meets, and the container
 			// crash-loops on it.
 			if !errors.Is(err, tt.want) {
-				t.Errorf("Load() error = %q, want %q: an unset variable and one set to nothing visible get different next moves", err, tt.want)
+				t.Errorf("Load() error = %q, want %q: an unset variable and a blank one get different next moves", err, tt.want)
 			}
 			if errors.Is(tt.want, errBeatTokensBlank) && !errors.Is(err, envx.ErrBlankSecret) {
 				t.Errorf("Load() error = %q, want envx.ErrBlankSecret kept under knell's diagnosis", err)
@@ -1042,25 +1042,32 @@ func TestLoadRejectsBlankWebhookFileVar(t *testing.T) {
 	}
 }
 
-// TestLoadRejectsAWebhookWithNothingVisible pins the webhook refusal for a
-// value with nothing visible in it. envx refuses whitespace and format
-// characters such as U+200B itself; a control character such as U+0001 it
-// passes on as a value, and only knell's own trim empties it. A file-borne value
-// is blamed on the file, even with a working plain variable beside it, since the
-// file wins and the plain variable is not the fault.
-func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
+// TestLoadRejectsAWebhookWithNoURL pins the two refusals for a webhook value
+// with no URL in it, on both channels. A value envx reports blank (spaces, a
+// zero-width space, a Hangul filler) is envx.ErrBlankSecret under the
+// channel's diagnosis. One envx passes that knell's trim empties (U+0001,
+// U+0600, U+FFF9) is the empty-after-trim refusal, blamed on the file when the
+// file supplied it, even beside a working plain variable, since the file wins.
+func TestLoadRejectsAWebhookWithNoURL(t *testing.T) {
 	tests := []struct {
 		name     string
 		plain    string
 		file     string
 		fromFile bool
-		want     error
+		blank    bool
 	}{
-		{name: "plain variable holding only spaces", plain: "  ", want: errWebhookBlank},
-		{name: "plain variable holding only a control character", plain: "\x01", want: errWebhookBlank},
-		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, want: envx.ErrBlankSecret},
-		{name: "secret file holding only a control character", file: "\x01\n", fromFile: true, want: errWebhookFileHasNothingVisible},
-		{name: "control-character file beside a valid plain URL", plain: "https://discord.example/hook", file: "\x01\n", fromFile: true, want: errWebhookFileHasNothingVisible},
+		{name: "plain variable holding only spaces", plain: "  ", blank: true},
+		{name: "plain variable holding only a zero-width space", plain: "\u200b", blank: true},
+		{name: "plain variable holding only a Hangul filler", plain: "\u3164", blank: true},
+		{name: "plain variable holding only a control character", plain: "\x01"},
+		{name: "plain variable holding only an Arabic number sign", plain: "\u0600"},
+		{name: "plain variable holding only an annotation anchor", plain: "\ufff9"},
+		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, blank: true},
+		{name: "secret file holding only a Hangul filler", file: "\u3164\n", fromFile: true, blank: true},
+		{name: "secret file holding only a control character", file: "\x01\n", fromFile: true},
+		{name: "secret file holding only an Arabic number sign", file: "\u0600\n", fromFile: true},
+		{name: "secret file holding only an annotation anchor", file: "\ufff9\n", fromFile: true},
+		{name: "control-character file beside a valid plain URL", plain: "https://discord.example/hook", file: "\x01\n", fromFile: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1080,18 +1087,102 @@ func TestLoadRejectsAWebhookWithNothingVisible(t *testing.T) {
 
 			_, err := Load(maxNodeNameBytes)
 			if err == nil {
-				t.Fatal("Load() with a webhook holding nothing visible = nil, want a startup refusal: every notice would POST to a URL with no host at all and the bell never rings")
+				t.Fatal("Load() with a webhook holding no URL = nil, want a startup refusal: every notice would POST to a URL with no host at all and the bell never rings")
 			}
-			if !errors.Is(err, tt.want) {
-				t.Errorf("error = %v, want %v: the refusal must name the channel that delivered nothing", err, tt.want)
+			if got := errors.Is(err, envx.ErrBlankSecret); got != tt.blank {
+				t.Errorf("errors.Is(err, envx.ErrBlankSecret) = %v for %q, want %v: envx's blank rule decides which refusal applies", got, err, tt.blank)
 			}
-			if tt.fromFile && errors.Is(err, errWebhookBlank) {
-				t.Errorf("error = %q blames DISCORD_WEBHOOK_URL, but the file supplied the value", err)
+			if got := errors.Is(err, errWebhookBlank); got != (tt.blank && !tt.fromFile) {
+				t.Errorf("errors.Is(err, errWebhookBlank) = %v for %q, want it exactly for a blank plain variable", got, err)
 			}
-			if errors.Is(tt.want, errWebhookFileHasNothingVisible) && (!strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE") ||
-				!plainWebhookKey.MatchString(err.Error()) ||
-				!strings.Contains(err.Error(), "Put the HTTPS URL for DISCORD_WEBHOOK_URL in that file")) {
-				t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE and DISCORD_WEBHOOK_URL named as separate words with the remedy to put the URL in that file", err)
+			const fromFile = "This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content"
+			switch {
+			case tt.blank && tt.fromFile:
+				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL_FILE points to a blank secret file") {
+					t.Errorf("error = %q, want the blank-file diagnosis", err)
+				}
+			case tt.blank:
+				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is blank.") {
+					t.Errorf("error = %q, want the blank diagnosis of the plain variable", err)
+				}
+			default:
+				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL: nothing is left once spaces and non-printing characters are trimmed from both ends") {
+					t.Errorf("error = %q, want the empty-after-trim refusal", err)
+				}
+				if strings.Contains(err.Error(), fromFile) != tt.fromFile {
+					t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE blamed exactly when the file supplied the value", err)
+				}
+			}
+		})
+	}
+}
+
+// TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule pins where each edge rune
+// of envx's blank rule lands, on both channels. A value of only a zero-width
+// space or a Hangul filler is blank, so the start stops with
+// envx.ErrBlankSecret under the channel's diagnosis. A value of only U+0600 or
+// U+FFF9 is not blank, so knell starts, drops line 1 and keeps no token.
+func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    string
+		fromFile bool
+		blank    bool
+	}{
+		{name: "plain zero-width space", value: "\u200b", blank: true},
+		{name: "plain Hangul filler", value: "\u3164", blank: true},
+		{name: "plain Arabic number sign", value: "\u0600"},
+		{name: "plain annotation anchor", value: "\ufff9"},
+		{name: "file zero-width space", value: "\u200b", fromFile: true, blank: true},
+		{name: "file Hangul filler", value: "\u3164", fromFile: true, blank: true},
+		{name: "file Arabic number sign", value: "\u0600", fromFile: true},
+		{name: "file annotation anchor", value: "\ufff9", fromFile: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			unsetEnv(t, "BEAT_TOKENS")
+			unsetEnv(t, "BEAT_TOKENS_FILE")
+			if tt.fromFile {
+				path := filepath.Join(t.TempDir(), "beat_tokens")
+				if err := os.WriteFile(path, []byte(tt.value+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("BEAT_TOKENS_FILE", path)
+			} else {
+				t.Setenv("BEAT_TOKENS", tt.value)
+			}
+			rec := capture.Default(t)
+
+			cfg, err := Load(maxNodeNameBytes)
+			if !tt.blank {
+				if err != nil {
+					t.Fatalf("Load() = %v, want nil: envx passes this value, so knell drops its line instead of refusing the start", err)
+				}
+				if cfg.BeatTokens.Set.Len() != 0 {
+					t.Errorf("Load() kept %s, want none", tokenSummary(cfg))
+				}
+				assertBeatTokenLinesDropped(t, rec, "[1]", 1)
+				if !rec.Contains("BEAT_TOKENS kept no token, so knell refuses every ping") {
+					t.Errorf("no kept-no-token warning, the one sign that every ping is refused: %v", rec.Messages())
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Load() = nil, want a startup refusal: envx reports this value blank")
+			}
+			if !errors.Is(err, envx.ErrBlankSecret) || errors.Is(err, errBeatTokensRequired) {
+				t.Errorf("Load() error = %q, want envx.ErrBlankSecret and not the is-required diagnosis", err)
+			}
+			if got := errors.Is(err, errBeatTokensBlank); got == tt.fromFile {
+				t.Errorf("errors.Is(err, errBeatTokensBlank) = %v for %q, want it exactly for the plain variable", got, err)
+			}
+			want := "BEAT_TOKENS is blank."
+			if tt.fromFile {
+				want = "BEAT_TOKENS_FILE points to a blank secret file"
+			}
+			if !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("Load() error = %q, want it to start with %q", err, want)
 			}
 		})
 	}
@@ -1445,13 +1536,13 @@ func TestHostnameNodeFallsBackWhenTheOSCannotAnswer(t *testing.T) {
 }
 
 // TestLoadReadsTheOpsListenAddr pins OPS_LISTEN_ADDR's trim, its default for a
-// value with nothing visible in it, and that Load carries it into Config.
+// value the trim empties, and that Load carries it into Config.
 func TestLoadReadsTheOpsListenAddr(t *testing.T) {
 	cases := map[string]struct{ raw, want string }{
-		"set":             {"127.0.0.1:19191", "127.0.0.1:19191"},
-		"padded":          {"  0.0.0.0:19191\u200b", "0.0.0.0:19191"},
-		"blank":           {"", defaultOpsListenAddr},
-		"nothing visible": {"\u200b\ufeff", defaultOpsListenAddr},
+		"set":               {"127.0.0.1:19191", "127.0.0.1:19191"},
+		"padded":            {"  0.0.0.0:19191\u200b", "0.0.0.0:19191"},
+		"blank":             {"", defaultOpsListenAddr},
+		"format runes only": {"\u200b\ufeff", defaultOpsListenAddr},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1527,13 +1618,14 @@ func TestLoadTrimsPaddedListenAddr(t *testing.T) {
 	}
 }
 
-// TestLoadTrimsInvisibleConfigPadding pins the part of LISTEN_ADDR's and
+// TestLoadTrimsFormatRunePadding pins the part of LISTEN_ADDR's and
 // DISCORD_WEBHOOK_URL's trim that strings.TrimSpace does not do: a zero-width
-// space, a soft hyphen and a BOM are format runes, not White_Space, so
-// reverting either TrimFunc(…, invisibleInURL) to TrimSpace fails a case here.
-// Unpinned, a padded LISTEN_ADDR crash-loops on a bind error whose cause the
-// log line cannot show.
-func TestLoadTrimsInvisibleConfigPadding(t *testing.T) {
+// space, a soft hyphen and a BOM are format runes, not White_Space.
+// httpserver.ListenAddr owns the listener trim and nonPrintingInURL the
+// webhook's, so reverting either to TrimSpace fails a case here. Unpinned, a
+// padded LISTEN_ADDR crash-loops on a bind error whose cause the log line
+// cannot show.
+func TestLoadTrimsFormatRunePadding(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	const (
 		zeroWidthSpace = "\u200b"
@@ -1541,7 +1633,7 @@ func TestLoadTrimsInvisibleConfigPadding(t *testing.T) {
 		byteOrderMark  = "\ufeff"
 	)
 
-	t.Run("a LISTEN_ADDR padded with invisible runes is trimmed", func(t *testing.T) {
+	t.Run("a LISTEN_ADDR padded with format runes is trimmed", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("LISTEN_ADDR", zeroWidthSpace+"0.0.0.0:9999"+softHyphen)
 
@@ -1554,7 +1646,7 @@ func TestLoadTrimsInvisibleConfigPadding(t *testing.T) {
 		}
 	})
 
-	t.Run("a DISCORD_WEBHOOK_URL padded with invisible runes is trimmed", func(t *testing.T) {
+	t.Run("a DISCORD_WEBHOOK_URL padded with format runes is trimmed", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("DISCORD_WEBHOOK_URL", zeroWidthSpace+"https://discord.example/api/webhooks/1/abc"+byteOrderMark)
 
@@ -1563,11 +1655,11 @@ func TestLoadTrimsInvisibleConfigPadding(t *testing.T) {
 			t.Fatalf("Load() error: %v: TrimSpace keeps these runes, so parseWebhookURL refuses a URL pasted out of a rendered page and the observer never starts", err)
 		}
 		if cfg.WebhookURL.Reveal() != "https://discord.example/api/webhooks/1/abc" {
-			t.Errorf("WebhookURL = %q, want the invisible padding trimmed: an untrimmed rune is percent-encoded on every POST, so Discord answers 404 forever and the switch can never ring", cfg.WebhookURL.Reveal())
+			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: an untrimmed rune is percent-encoded on every POST, so Discord answers 404 forever and the switch can never ring", cfg.WebhookURL.Reveal())
 		}
 	})
 
-	t.Run("an entirely invisible LISTEN_ADDR falls back to the default", func(t *testing.T) {
+	t.Run("a LISTEN_ADDR of format runes only falls back to the default", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("LISTEN_ADDR", zeroWidthSpace+byteOrderMark)
 
@@ -1576,7 +1668,7 @@ func TestLoadTrimsInvisibleConfigPadding(t *testing.T) {
 			t.Fatalf("Load() error: %v", err)
 		}
 		if cfg.ListenAddr != defaultListenAddr {
-			t.Errorf("ListenAddr = %q, want the default %q: a value with nothing visible in it reaches the documented blank path, not a bind failure", cfg.ListenAddr, defaultListenAddr)
+			t.Errorf("ListenAddr = %q, want the default %q: a value the trim empties reaches the documented blank path, not a bind failure", cfg.ListenAddr, defaultListenAddr)
 		}
 	})
 }
@@ -1887,7 +1979,7 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 // only the notice fails — forever. This table pins the representative exact
 // rejection shapes and their messages, while FuzzParseWebhookURL independently
 // asserts the same two invariants from the accepted side (an accepted URL
-// carries a non-root path and no invisible rune).
+// carries a non-root path and no space or non-printing rune).
 func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 	t.Parallel()
 
@@ -1917,14 +2009,17 @@ func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 		// check missed: url.Parse accepts a non-ASCII space or a zero-width
 		// rune and percent-encodes it on every request, in the host as well as
 		// the path, so startup succeeds and no notice can ever be delivered.
-		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "invisible character"},
-		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "invisible character"},
+		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing character"},
+		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing character"},
 		// The byte-level twin of the two rows above: an invalid UTF-8 byte
 		// decodes to U+FFFD, which unicode.IsPrint accepts, so only the
 		// utf8.ValidString gate refuses it — and the committed fuzz seeds are
 		// all valid UTF-8, so without this row no per-PR test fails when that
 		// gate is reverted (the weekly fuzz corpus does not persist).
-		"invalid UTF-8 byte in path": {raw: "https://discord.example/api/webhooks/1/ab\x80c", wantErr: "invisible character"},
+		"invalid UTF-8 byte in path": {raw: "https://discord.example/api/webhooks/1/ab\x80c", wantErr: "a byte that is not valid UTF-8"},
+		// loadWebhook trims before this check, so an empty value is one whose
+		// every rune was trimmed: url.Parse accepts "" and would blame the scheme.
+		"nothing left after the trim": {raw: "", wantErr: "nothing is left once spaces and non-printing characters are trimmed"},
 		// url.Parse checks a port's syntax, not its range: an out-of-range port
 		// starts the process healthy and then fails EVERY POST inside net/http
 		// ("invalid port"), so the switch arms and can never ring. Both edges of
