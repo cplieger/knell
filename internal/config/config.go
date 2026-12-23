@@ -391,10 +391,11 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 }
 
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
-// pair and returns it with the channel that supplied it. Its error puts the
-// caller's missing or blank diagnosis, or secretFileError's for an unusable
-// KEY_FILE, in front of envx's error. An unusable KEY_FILE never falls back
-// to KEY.
+// pair and returns it with the channel that supplied it. A missing value or
+// a blank KEY gets the caller's diagnosis in front of envx's error. Any other
+// failure gets secretFileError's, which wraps envx's error for each class it
+// recognizes and gives a fixed diagnosis for any other. An unusable KEY_FILE
+// never falls back to KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
 	switch {

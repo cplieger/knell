@@ -76,7 +76,7 @@ func setValidLoadEnv(t *testing.T) {
 	t.Setenv("BEATS", "api:20m")
 	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/hook")
 	t.Setenv("NODE_NAME", "node-1")
-	// BEAT_TOKENS is required: the bearer gate is /api/beats/{id}/ping's only gate, so Load
+	// BEAT_TOKENS is required: the bearer token is /api/beats/{id}/ping's only credential, so Load
 	// refuses to start without it and every variant test needs one.
 	t.Setenv("BEAT_TOKENS", "api:"+validBeatToken)
 }
@@ -572,7 +572,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 }
 
 // TestLoadDropsAShortBeatTokenWithoutLeakingIt pins the length floor: the
-// token is the endpoint's only gate and the throttle only slows a guessing run,
+// token is the endpoint's only credential and the throttle only slows a guessing run,
 // so a guessable token is never kept. The warning names the bounds and the line
 // and nothing about the value, since the startup log reaches a wider audience
 // than the token's file.
@@ -587,7 +587,7 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 		t.Fatalf("Load() with a 6-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", err)
 	}
 	if hasToken(cfg, "shorty") {
-		t.Fatal("Load() kept a 6-byte token: the token is the only gate, so a guessable one is a bypassable one")
+		t.Fatal("Load() kept a 6-byte token: the token is the only credential, so a guessable one is a bypassable one")
 	}
 	assertBeatTokenLinesDropped(t, rec, "[1]", 1, "shorty")
 	// Every number in a message must be a bound: the token's own length is an
@@ -1172,7 +1172,7 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 				}
 				assertBeatTokenLinesDropped(t, rec, "[1]", 1)
 				if got := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping"); got != 1 {
-					t.Errorf("kept-no-token warnings at WARN = %d, want 1: it is the one sign that every ping is refused: %v", got, rec.Records())
+					t.Errorf("kept-no-token warnings at WARN = %d, want 1: it states that every ping is refused: %v", got, rec.Records())
 				}
 				return
 			}
@@ -1663,7 +1663,7 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 			t.Fatalf("Load() error: %v: TrimSpace keeps these runes, so parseWebhookURL refuses a URL pasted out of a rendered page and the observer never starts", err)
 		}
 		if cfg.WebhookURL.Reveal() != "https://discord.example/api/webhooks/1/abc" {
-			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: an untrimmed rune is percent-encoded into the request path, so the credential that reaches Discord is not the configured one and no notice arrives", cfg.WebhookURL.Reveal())
+			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: a leading rune leaves no https scheme to read, and a trailing one adds a character Discord never issued to the credential", cfg.WebhookURL.Reveal())
 		}
 	})
 

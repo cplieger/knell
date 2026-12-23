@@ -185,7 +185,7 @@ func surface(ping, ops http.Handler) http.Handler {
 }
 
 // newBeatRequest builds a request presenting testBeatToken. The bearer gate is
-// the beat endpoint's only gate and it is required, so every test that is not
+// the beat endpoint's only credential and it is required, so every test that is not
 // about the credential itself has to authenticate to reach the behaviour it is
 // pinning.
 func newBeatRequest(method, target string, body io.Reader) *http.Request {
@@ -2005,7 +2005,7 @@ func TestFailedAuthDrawsATokenForEverySpellingTheGateAnswers(t *testing.T) {
 				}
 			}
 			if !throttled {
-				t.Errorf("POST %s answered %d failed authentications unthrottled: the token is the row's only gate, so every spelling the guard answers must draw from the same bucket",
+				t.Errorf("POST %s answered %d failed authentications unthrottled: the token is the row's only credential, so every spelling the guard answers must draw from the same bucket",
 					target, failuresPerKey*3)
 			}
 			if len(b.seen) != 0 {
