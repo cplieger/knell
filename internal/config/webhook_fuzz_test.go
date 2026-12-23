@@ -15,6 +15,7 @@ import (
 // embed any part of the operator-supplied value (startup errors are logged).
 func FuzzParseWebhookURL(f *testing.F) {
 	f.Add("https://discord.com/api/webhooks/1/abc")
+	f.Add("")
 	f.Add("http://127.0.0.1:9/hook")
 	f.Add("ftp://discord.com/api/webhooks/1234567890/verysecrettoken")
 	f.Add("discord.com/api/webhooks/1/abc")
