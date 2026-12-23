@@ -116,7 +116,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		},
 		"a blank file path": {
 			err:      envxSecretFileError(t, " ", nil),
-			wantText: "is set but empty",
+			wantText: "is set but names no path",
 			wantIs:   []error{envx.ErrBlankSecretFilePath},
 		},
 		"a blank file": {
@@ -213,7 +213,7 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 
 	_, err := Load(maxNodeNameBytes)
 	if err == nil {
-		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup rather than leave the gate unarmed")
+		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before knell runs with a token set that refuses every ping")
 	}
 	if !strings.Contains(err.Error(), "larger than the 1 MiB secret-file limit") {
 		t.Errorf("error = %q, want the too-large diagnosis: it is the only one whose remedy is the mount rather than the file's content", err)

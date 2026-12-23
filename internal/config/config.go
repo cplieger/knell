@@ -273,9 +273,9 @@ func hostnameNode() string {
 	return host
 }
 
-// ListenAddr resolves the ping listener's address: LISTEN_ADDR when set to a
-// non-blank value, else the default :9190. A blank value falls back to the
-// default rather than to "", which would bind an ephemeral port.
+// ListenAddr resolves the ping listener's address: LISTEN_ADDR as
+// httpserver.ListenAddr trims it, else the default :9190 when the trim leaves
+// nothing, never "", which would bind an ephemeral port.
 func ListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("LISTEN_ADDR"), defaultListenAddr)
 }
@@ -357,7 +357,7 @@ const secretFileLimitMiB = envx.MaxSecretFileBytes >> 20
 func secretFileError(key string, err error) error {
 	switch {
 	case errors.Is(err, envx.ErrBlankSecretFilePath):
-		return fmt.Errorf("%s_FILE is set but empty (%w). Unset %s_FILE to configure %s directly, or point it at a secret file", key, err, key, key)
+		return fmt.Errorf("%s_FILE is set but names no path (%w). Unset %s_FILE to configure %s directly, or point it at a secret file", key, err, key, key)
 	case errors.Is(err, envx.ErrBlankSecret):
 		return fmt.Errorf("%s_FILE points to a blank secret file (%w). Point it at a file containing the secret, or unset it to configure %s directly", key, err, key)
 	case errors.Is(err, envx.ErrSecretFilePathRejected):
@@ -505,13 +505,10 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	return Beat{ID: id, Deadline: deadline}, nil
 }
 
-// nonPrintingInURL reports whether r is the ASCII space or a rune
-// unicode.IsPrint refuses, one outside Unicode's letters, marks, numbers,
-// punctuation and symbols. Such a rune survives url.Parse but is
-// percent-encoded on every request, so the host and path that reach the other
-// end are not the configured ones, while startup succeeds and /healthz reports
-// ready. Every printing rune passes, U+3164 HANGUL FILLER included, so a
-// working non-Discord relay URL is not refused.
+// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends and
+// parseWebhookURL refuses inside it: the ASCII space and every rune
+// unicode.IsPrint refuses. Any other printing rune passes, so a relay URL with
+// non-ASCII text still works.
 func nonPrintingInURL(r rune) bool {
 	return r == ' ' || !unicode.IsPrint(r)
 }
@@ -551,7 +548,7 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
 	}
 	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, nonPrintingInURL) {
-		return nil, errors.New("contains a space, a non-printing character or a byte that is not valid UTF-8. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it")
+		return nil, errors.New("contains a space, a non-printing character or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
 	}
 	return u, nil
 }

@@ -104,7 +104,7 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 
 // parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
 // split at the first colon, where <beats> is one beat id or several joined
-// with "+". Blank lines are skipped. A line with no colon, a beat not in
+// with "+". Lines of only ASCII whitespace are skipped. A line with no colon, a beat not in
 // BEATS, a token under minTokenLength or outside token68, a line past
 // MaxBeatTokenEntries and every token NewTokenSet drops are left out by line
 // number, never a byte, since a line written token-first puts the secret where

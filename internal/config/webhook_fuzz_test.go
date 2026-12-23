@@ -15,7 +15,6 @@ import (
 // embed any part of the operator-supplied value (startup errors are logged).
 func FuzzParseWebhookURL(f *testing.F) {
 	f.Add("https://discord.com/api/webhooks/1/abc")
-	f.Add("")
 	f.Add("http://127.0.0.1:9/hook")
 	f.Add("ftp://discord.com/api/webhooks/1234567890/verysecrettoken")
 	f.Add("discord.com/api/webhooks/1/abc")
@@ -56,22 +55,21 @@ func FuzzParseWebhookURL(f *testing.F) {
 				}
 			}
 			// Deliverability, not only transportability: a path-less URL posts every
-			// notice to the origin's root, and a space or other non-printable rune is
-			// percent-encoded on the wire, so the host or path reaching Discord is not the
-			// configured one. Startup and /healthz succeed either way and no notice arrives,
+			// notice to the origin's root, and a space, a non-printable rune or invalid
+			// UTF-8 does not reach Discord as configured. Startup and /healthz succeed either way and no notice arrives,
 			// so both guards are asserted on the accepted side.
 			if u.Path == "" || u.Path == "/" {
 				t.Fatalf("accepted a URL whose path is %q: the webhook path IS the Discord credential, so this URL delivers nothing", u.Path)
 			}
 			if !utf8.ValidString(raw) {
-				t.Fatal("accepted a URL carrying an invalid UTF-8 byte: it is percent-encoded on every request, so the host or path that reaches the other end is not the configured one")
+				t.Fatal("accepted a URL carrying an invalid UTF-8 byte: it does not reach the other end as configured")
 			}
 			// Keep this oracle independent of nonPrintingInURL: using the
 			// production predicate here would let a narrowed predicate relax the
 			// parser and its test together. unicode.IsPrint states the configured
 			// contract without calling the implementation helper.
 			if strings.ContainsFunc(raw, func(r rune) bool { return r == ' ' || !unicode.IsPrint(r) }) {
-				t.Fatal("accepted a URL containing a space or non-printable rune: it is percent-encoded on every request, so the host or path that reaches the other end is not the configured one")
+				t.Fatal("accepted a URL containing a space or non-printable rune: it does not reach the other end as configured")
 			}
 			return
 		}
@@ -88,7 +86,7 @@ func FuzzParseWebhookURL(f *testing.F) {
 			"missing host",
 			"port must be between 1 and 65535",
 			"missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification",
-			"contains a space, a non-printing character or a byte that is not valid UTF-8. It is percent-encoded on every request, so the webhook host and path that reach the other end are not the configured ones. If it really belongs to the credential, percent-encode it yourself, otherwise remove it":
+			"contains a space, a non-printing character or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it":
 		default:
 			t.Fatalf("unexpected rejection message %q: a new message must be a fixed constant that cannot embed the operator-supplied URL", err)
 		}

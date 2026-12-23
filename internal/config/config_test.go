@@ -359,7 +359,7 @@ func TestLoadRefusesWithoutAWebhook(t *testing.T) {
 	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is required") {
 		t.Errorf("error = %q, want the is-required diagnosis: the operator has to supply a webhook, and any other wording sends them to the wrong next move", err)
 	}
-	if errors.Is(err, errWebhookBlank) {
+	if errors.Is(err, errWebhookBlank) || errors.Is(err, envx.ErrBlankSecret) {
 		t.Errorf("error = %q uses the blank-value diagnosis for an unset variable; the two refusals deliberately ask for different next moves (supply a value vs fix the pipeline that delivered nothing)", err)
 	}
 }
@@ -548,8 +548,13 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 			if !errors.Is(err, tt.want) {
 				t.Errorf("Load() error = %q, want %q: an unset variable and a blank one get different next moves", err, tt.want)
 			}
-			if errors.Is(tt.want, errBeatTokensBlank) && !errors.Is(err, envx.ErrBlankSecret) {
-				t.Errorf("Load() error = %q, want envx.ErrBlankSecret kept under knell's diagnosis", err)
+			if got := errors.Is(err, envx.ErrBlankSecret); got != errors.Is(tt.want, errBeatTokensBlank) {
+				t.Errorf("errors.Is(err, envx.ErrBlankSecret) = %v for %q, want it exactly under the blank diagnosis", got, err)
+			}
+			for _, other := range []error{errBeatTokensBlank, errBeatTokensRequired} {
+				if other != tt.want && errors.Is(err, other) {
+					t.Errorf("Load() error = %q also carries %q: the two diagnoses exclude each other", err, other)
+				}
 			}
 			if !strings.Contains(err.Error(), tt.diagnosis) {
 				t.Errorf("Load() error = %q, want the diagnosis %q", err, tt.diagnosis)
@@ -1013,12 +1018,12 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /api/beats/{id}/ping with the plain BEAT_TOKENS, a credential the operator did not choose")
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE is set but empty") ||
+	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE is set but names no path") ||
 		!strings.Contains(err.Error(), "Unset BEAT_TOKENS_FILE to configure BEAT_TOKENS directly, or point it at a secret file") {
 		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset BEAT_TOKENS_FILE or point it at a file, never unset the working BEAT_TOKENS", err)
 	}
-	if !errors.Is(err, envx.ErrBlankSecretFilePath) {
-		t.Errorf("errors.Is(err, envx.ErrBlankSecretFilePath) = false for %q", err)
+	if !errors.Is(err, envx.ErrBlankSecretFilePath) || errors.Is(err, envx.ErrBlankSecret) {
+		t.Errorf("error = %q, want envx.ErrBlankSecretFilePath and not envx.ErrBlankSecret: no file was read", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -1031,14 +1036,14 @@ func TestLoadRejectsBlankWebhookFileVar(t *testing.T) {
 
 	_, err := Load(maxNodeNameBytes)
 	if err == nil {
-		t.Fatal("Load() with a present-but-empty DISCORD_WEBHOOK_URL_FILE = nil, want error rather than a silent fallback to the plain variable")
+		t.Fatal("Load() with a DISCORD_WEBHOOK_URL_FILE of only spaces = nil, want error rather than a silent fallback to the plain variable")
 	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE is set but empty") ||
+	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE is set but names no path") ||
 		!strings.Contains(err.Error(), "Unset DISCORD_WEBHOOK_URL_FILE to configure DISCORD_WEBHOOK_URL directly, or point it at a secret file") {
 		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset DISCORD_WEBHOOK_URL_FILE or point it at a file, never unset the working DISCORD_WEBHOOK_URL", err)
 	}
-	if !errors.Is(err, envx.ErrBlankSecretFilePath) {
-		t.Errorf("errors.Is(err, envx.ErrBlankSecretFilePath) = false for %q", err)
+	if !errors.Is(err, envx.ErrBlankSecretFilePath) || errors.Is(err, envx.ErrBlankSecret) {
+		t.Errorf("error = %q, want envx.ErrBlankSecretFilePath and not envx.ErrBlankSecret: no file was read", err)
 	}
 }
 
@@ -1095,7 +1100,6 @@ func TestLoadRejectsAWebhookWithNoURL(t *testing.T) {
 			if got := errors.Is(err, errWebhookBlank); got != (tt.blank && !tt.fromFile) {
 				t.Errorf("errors.Is(err, errWebhookBlank) = %v for %q, want it exactly for a blank plain variable", got, err)
 			}
-			const fromFile = "This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content"
 			switch {
 			case tt.blank && tt.fromFile:
 				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL_FILE points to a blank secret file") {
@@ -1106,11 +1110,12 @@ func TestLoadRejectsAWebhookWithNoURL(t *testing.T) {
 					t.Errorf("error = %q, want the blank diagnosis of the plain variable", err)
 				}
 			default:
-				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL: nothing is left once spaces and non-printing characters are trimmed from both ends") {
-					t.Errorf("error = %q, want the empty-after-trim refusal", err)
+				want := "DISCORD_WEBHOOK_URL: nothing is left once spaces and non-printing characters are trimmed from both ends"
+				if tt.fromFile {
+					want += ". This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content or the mount it points at"
 				}
-				if strings.Contains(err.Error(), fromFile) != tt.fromFile {
-					t.Errorf("error = %q, want DISCORD_WEBHOOK_URL_FILE blamed exactly when the file supplied the value", err)
+				if err.Error() != want {
+					t.Errorf("error = %q, want %q", err, want)
 				}
 			}
 		})
@@ -1622,9 +1627,9 @@ func TestLoadTrimsPaddedListenAddr(t *testing.T) {
 // DISCORD_WEBHOOK_URL's trim that strings.TrimSpace does not do: a zero-width
 // space, a soft hyphen and a BOM are format runes, not White_Space.
 // httpserver.ListenAddr owns the listener trim and nonPrintingInURL the
-// webhook's, so reverting either to TrimSpace fails a case here. Unpinned, a
-// padded LISTEN_ADDR crash-loops on a bind error whose cause the log line
-// cannot show.
+// webhook's, so reverting either to TrimSpace fails a case, and a printing
+// rune at the URL's end must stay. Unpinned, a padded LISTEN_ADDR crash-loops
+// on a bind error whose cause the log line cannot show.
 func TestLoadTrimsFormatRunePadding(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	const (
@@ -1656,6 +1661,20 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 		}
 		if cfg.WebhookURL.Reveal() != "https://discord.example/api/webhooks/1/abc" {
 			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: an untrimmed rune is percent-encoded on every POST, so Discord answers 404 forever and the switch can never ring", cfg.WebhookURL.Reveal())
+		}
+	})
+
+	t.Run("a printing rune at a DISCORD_WEBHOOK_URL's end is kept", func(t *testing.T) {
+		setValidLoadEnv(t)
+		const hook = "https://discord.example/api/webhooks/1/abc\u3164"
+		t.Setenv("DISCORD_WEBHOOK_URL", hook)
+
+		cfg, err := Load(maxNodeNameBytes)
+		if err != nil {
+			t.Fatalf("Load() error: %v: a Hangul filler is a printing letter, so the URL is valid", err)
+		}
+		if cfg.WebhookURL.Reveal() != hook {
+			t.Errorf("WebhookURL = %q, want %q byte for byte: the trim takes only spaces and non-printing runes", cfg.WebhookURL.Reveal(), hook)
 		}
 	})
 
@@ -2013,9 +2032,7 @@ func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing character"},
 		// The byte-level twin of the two rows above: an invalid UTF-8 byte
 		// decodes to U+FFFD, which unicode.IsPrint accepts, so only the
-		// utf8.ValidString gate refuses it — and the committed fuzz seeds are
-		// all valid UTF-8, so without this row no per-PR test fails when that
-		// gate is reverted (the weekly fuzz corpus does not persist).
+		// utf8.ValidString gate refuses it.
 		"invalid UTF-8 byte in path": {raw: "https://discord.example/api/webhooks/1/ab\x80c", wantErr: "a byte that is not valid UTF-8"},
 		// loadWebhook trims before this check, so an empty value is one whose
 		// every rune was trimmed: url.Parse accepts "" and would blame the scheme.
