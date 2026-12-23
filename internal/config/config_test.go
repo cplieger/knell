@@ -1995,11 +1995,142 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 	}
 }
 
+// TestLoadRefusesADefaultIgnorableInTheWebhook pins the refusal of a webhook
+// URL that holds a Default_Ignorable_Code_Point letter or mark, at its end or
+// inside, on both channels. unicode.IsPrint calls such a rune printing, so the
+// edge trim keeps it. Kept in the path, it adds a character Discord never
+// issued to the credential: startup would succeed and no notice would arrive.
+// Before "https://" it leaves no scheme to read.
+func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
+	const (
+		hook = "https://discord.example/api/webhooks/1/abc"
+		want = "DISCORD_WEBHOOK_URL: contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it"
+	)
+	tests := []struct {
+		name     string
+		value    string
+		fromFile bool
+	}{
+		{name: "a Hangul filler at the start", value: "\u3164" + hook},
+		{name: "a Hangul filler at the end", value: hook + "\u3164"},
+		{name: "a Hangul filler inside", value: "https://discord.example/api/webhooks/1/ab\u3164c"},
+		{name: "a combining grapheme joiner at the end", value: hook + "\u034f"},
+		{name: "a variation selector at the end", value: hook + "\ufe0f"},
+		{name: "a Hangul filler at the start of the file", value: "\u3164" + hook, fromFile: true},
+		{name: "a Hangul filler at the end of the file", value: hook + "\u3164", fromFile: true},
+		{name: "a variation selector inside the file", value: "https://discord.example/api/webhooks/1/ab\ufe0fc", fromFile: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			if tt.fromFile {
+				hookFile := filepath.Join(t.TempDir(), "webhook-url")
+				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
+			} else {
+				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
+			}
+
+			_, err := Load(maxNodeNameBytes)
+			if err == nil {
+				t.Fatal("Load() = nil, want a startup refusal: the rune would reach Discord percent-encoded inside the credential, so no notice arrives")
+			}
+			wantErr := want
+			if tt.fromFile {
+				wantErr += ". This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content or the mount it points at"
+			}
+			if err.Error() != wantErr {
+				t.Errorf("Load() error = %q, want %q", err, wantErr)
+			}
+			if errors.Is(err, envx.ErrBlankSecret) {
+				t.Errorf("Load() error = %q matches envx.ErrBlankSecret: the value is not blank, only its URL is refused", err)
+			}
+		})
+	}
+}
+
+// TestLoadWarnsOnAWebhookFragment pins the fragment warning. An HTTP request
+// carries no fragment, so a '#' cuts the rest of the value from every POST.
+// Such a URL still starts, since a fragment that is not part of the
+// credential delivers, and the one warning names the channel, never the value.
+func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
+	const event = "config.webhook.fragment_dropped"
+	tests := []struct {
+		name     string
+		value    string
+		fromFile bool
+		refused  bool
+		warns    bool
+	}{
+		{name: "a fragment", value: "https://relay.example/notify/ab#cd", warns: true},
+		{name: "an empty fragment", value: "https://relay.example/notify/ab#", warns: true},
+		{name: "a fragment in the file", value: "https://relay.example/notify/ab#cd", fromFile: true, warns: true},
+		{name: "a percent-encoded number sign", value: "https://relay.example/notify/ab%23cd"},
+		{name: "no fragment", value: "https://relay.example/notify/abcd"},
+		{name: "no fragment in the file", value: "https://relay.example/notify/abcd", fromFile: true},
+		{name: "a fragment in a refused URL", value: "https://relay.example#cd", refused: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			source := "env"
+			if tt.fromFile {
+				source = "file"
+				hookFile := filepath.Join(t.TempDir(), "webhook-url")
+				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
+			} else {
+				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
+			}
+			rec := capture.Default(t)
+
+			cfg, err := Load(maxNodeNameBytes)
+			switch {
+			case tt.refused && err == nil:
+				t.Fatal("Load() = nil, want the missing-path refusal: the fragment check runs only on a URL that passes the shape rules")
+			case !tt.refused && err != nil:
+				t.Fatalf("Load() = %v, want nil: a fragment is warned about, never refused, because a URL whose fragment is not part of the credential can still deliver", err)
+			case !tt.refused && cfg.WebhookURL.Reveal() != tt.value:
+				t.Errorf("WebhookURL = %q, want %q byte for byte: the warning changes nothing in the URL", cfg.WebhookURL.Reveal(), tt.value)
+			}
+			want := 0
+			if tt.warns {
+				want = 1
+			}
+			if got := rec.CountExact(event); got != want {
+				t.Errorf("%s records = %d, want %d: %v", event, got, want, rec.Records())
+			}
+			for _, r := range rec.Records() {
+				if r.Message != event {
+					continue
+				}
+				attrs := map[string]string{}
+				r.Attrs(func(a slog.Attr) bool {
+					attrs[a.Key] = a.Value.String()
+					return true
+				})
+				// Only the channel: a path, a fragment, a length or an offset
+				// would put part of the credential in the log store.
+				if r.Level != slog.LevelWarn || len(attrs) != 1 || attrs["webhook"] != source {
+					t.Errorf("%s record = level %v, fields %v, want level WARN and only webhook=%s", event, r.Level, attrs, source)
+				}
+			}
+			if _, secret, _ := strings.Cut(tt.value, "://"); rec.Contains(secret) || rec.AttrContains("", "", secret) {
+				t.Errorf("a log record carries the webhook URL, whose path is the credential: %v", rec.Records())
+			}
+		})
+	}
+}
+
 // TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
 // FuzzParseWebhookURL leaves open: it passes when every input is refused. A
-// relay path may carry printing non-ASCII runes, a U+FFFD written as valid
-// UTF-8 included, which only the utf8.ValidString gate tells apart from an
-// invalid byte.
+// relay path may carry printing non-ASCII runes, a combining accent and a
+// U+FFFD written as valid UTF-8 included; only the utf8.ValidString gate tells
+// the last apart from an invalid byte.
 func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 	t.Parallel()
 
@@ -2008,6 +2139,7 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 		"a relay with a port":          "https://relay.example:8443/notify/abc",
 		"an accented letter in a path": "https://relay.example/notify/caf\u00e9",
 		"a written U+FFFD in a path":   "https://relay.example/notify/ab\ufffdc",
+		"a combining accent in a path": "https://relay.example/notify/cafe\u0301",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2019,13 +2151,10 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 	}
 }
 
-// TestParseWebhookURLRejectsUndeliverableShapes pins the two refusals that
-// separate a TRANSPORTABLE URL from a DELIVERABLE one. Both are invisible at
-// runtime: startup succeeds, /healthz is healthy, outages are detected, and
-// only the notice fails — forever. This table pins the representative exact
-// rejection shapes and their messages, while FuzzParseWebhookURL independently
-// asserts the same two invariants from the accepted side (an accepted URL
-// carries a non-root path and no space or non-printing rune).
+// TestParseWebhookURLRejectsUndeliverableShapes pins the startup shape
+// refusals and a diagnostic substring of each, one row per shape. FuzzParseWebhookURL
+// asserts the same rules from the accepted side (an accepted URL carries a
+// non-root path and no space, non-printing or default-ignorable rune).
 func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 	t.Parallel()
 
@@ -2056,8 +2185,12 @@ func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 		// rune. In the path, net/http percent-encodes it, so the credential
 		// Discord receives is not the configured one while startup succeeds.
 		// The rule refuses such a rune anywhere in the URL, the host included.
-		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing character"},
-		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing character"},
+		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing or default-ignorable character"},
+		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing or default-ignorable character"},
+		// A default-ignorable letter or mark is printing to unicode.IsPrint,
+		// so only the default-ignorable part of the rule refuses it.
+		"Hangul filler at the path's end":    {raw: "https://discord.example/api/webhooks/1/abc\u3164", wantErr: "a non-printing or default-ignorable character"},
+		"variation selector inside the path": {raw: "https://discord.example/api/webhooks/1/ab\ufe0fc", wantErr: "a non-printing or default-ignorable character"},
 		// The byte-level twin of the two rows above: an invalid UTF-8 byte
 		// decodes to U+FFFD, which unicode.IsPrint accepts, so only the
 		// utf8.ValidString gate refuses it.

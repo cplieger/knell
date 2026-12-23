@@ -184,10 +184,8 @@ func surface(ping, ops http.Handler) http.Handler {
 	})
 }
 
-// newBeatRequest builds a request presenting testBeatToken. The bearer gate is
-// the beat endpoint's only credential and it is required, so every test that is not
-// about the credential itself has to authenticate to reach the behaviour it is
-// pinning.
+// newBeatRequest builds a request presenting testBeatToken, for a test that
+// must reach the behaviour behind the bearer check.
 func newBeatRequest(method, target string, body io.Reader) *http.Request {
 	req := httptest.NewRequest(method, target, body)
 	req.Header.Set("Authorization", "Bearer "+testBeatToken)

@@ -350,10 +350,11 @@ func logLevel() slog.Level {
 // diagnoses state it in.
 const secretFileLimitMiB = envx.MaxSecretFileBytes >> 20
 
-// secretFileError puts the operator's next move for an envx secret-file
-// failure's class in front of envx's own error, wrapped with %w so the class
-// sentinel and the filesystem reason stay matchable. envx's message names KEY
-// and KEY_FILE and never the path (envx docs/behavior.md "Secrets").
+// secretFileError puts the operator's next move for each envx secret-file
+// failure class it recognizes in front of envx's own error, wrapped with %w
+// so the class sentinel and the filesystem reason stay matchable. Any other
+// error gets a fixed diagnosis without it. envx's message names KEY and
+// KEY_FILE and never the path (envx docs/behavior.md "Secrets").
 func secretFileError(key string, err error) error {
 	switch {
 	case errors.Is(err, envx.ErrBlankSecretFilePath):
@@ -392,10 +393,9 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair and returns it with the channel that supplied it. A missing value or
-// a blank KEY gets the caller's diagnosis in front of envx's error. Any other
-// failure gets secretFileError's, which wraps envx's error for each class it
-// recognizes and gives a fixed diagnosis for any other. An unusable KEY_FILE
-// never falls back to KEY.
+// a blank KEY gets the caller's diagnosis in front of envx's error, and any
+// other failure secretFileError's. An unusable KEY_FILE never falls back to
+// KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
 	switch {
@@ -436,6 +436,12 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 	if _, err := parseWebhookURL(webhook); err != nil {
 		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
 			src, fmt.Errorf("%s: %w", webhookKey, err))
+	}
+	// An HTTP request carries no fragment, so a '#' cuts the rest of the
+	// value from every POST. Warned about, not refused: a URL whose fragment
+	// is not part of the credential can still deliver.
+	if strings.ContainsRune(webhook, '#') {
+		slog.Warn("config.webhook.fragment_dropped", "webhook", string(src))
 	}
 	return masked.NewSecret(webhook), src, nil
 }
@@ -506,11 +512,18 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	return Beat{ID: id, Deadline: deadline}, nil
 }
 
-// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends and
-// parseWebhookURL refuses inside it: the ASCII space and every rune
-// unicode.IsPrint refuses.
+// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends:
+// the ASCII space and every rune unicode.IsPrint refuses.
 func nonPrintingInURL(r rune) bool {
 	return r == ' ' || !unicode.IsPrint(r)
+}
+
+// refusedInURL reports the runes parseWebhookURL refuses anywhere in the URL:
+// nonPrintingInURL's and every Default_Ignorable_Code_Point rune, which most
+// text shows as nothing. The format runes of that property are non-printing
+// already, so its other two tables complete it.
+func refusedInURL(r rune) bool {
+	return nonPrintingInURL(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // parseWebhookURL checks raw, the webhook value after loadWebhook's edge
@@ -520,6 +533,11 @@ func nonPrintingInURL(r rune) bool {
 func parseWebhookURL(raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, errors.New("nothing is left once spaces and non-printing characters are trimmed from both ends")
+	}
+	// Before url.Parse, so such a rune is named even where it also breaks the
+	// URL's syntax, as a Hangul filler before "https://" does.
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, refusedInURL) {
+		return nil, errors.New("contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -545,9 +563,6 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 	}
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
-	}
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, nonPrintingInURL) {
-		return nil, errors.New("contains a space, a non-printing character or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
 	}
 	return u, nil
 }
