@@ -506,11 +506,18 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	return Beat{ID: id, Deadline: deadline}, nil
 }
 
-// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends and
-// parseWebhookURL refuses inside it: the ASCII space and every rune
-// unicode.IsPrint refuses.
+// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends:
+// the ASCII space and every rune unicode.IsPrint refuses.
 func nonPrintingInURL(r rune) bool {
 	return r == ' ' || !unicode.IsPrint(r)
+}
+
+// refusedInURL reports the runes parseWebhookURL refuses anywhere in the URL:
+// nonPrintingInURL's and every Default_Ignorable_Code_Point rune, which most
+// text shows as nothing. The format runes of that property are non-printing
+// already, so its other two tables complete it.
+func refusedInURL(r rune) bool {
+	return nonPrintingInURL(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // parseWebhookURL checks raw, the webhook value after loadWebhook's edge
@@ -546,8 +553,8 @@ func parseWebhookURL(raw string) (*url.URL, error) {
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
 	}
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, nonPrintingInURL) {
-		return nil, errors.New("contains a space, a non-printing character or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, refusedInURL) {
+		return nil, errors.New("contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
 	}
 	return u, nil
 }

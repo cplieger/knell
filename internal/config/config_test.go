@@ -1995,6 +1995,58 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 	}
 }
 
+// TestLoadRefusesADefaultIgnorableInTheWebhook pins the refusal of a webhook
+// URL that holds a Default_Ignorable_Code_Point letter or mark, at its end or
+// inside, on both channels. unicode.IsPrint calls such a rune printing, so the
+// edge trim keeps it, and net/http would percent-encode it into the credential
+// Discord receives: startup would succeed and no notice would arrive.
+func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
+	const (
+		hook = "https://discord.example/api/webhooks/1/abc"
+		want = "DISCORD_WEBHOOK_URL: contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it"
+	)
+	tests := []struct {
+		name     string
+		value    string
+		fromFile bool
+	}{
+		{name: "a Hangul filler at the end", value: hook + "\u3164"},
+		{name: "a Hangul filler inside", value: "https://discord.example/api/webhooks/1/ab\u3164c"},
+		{name: "a combining grapheme joiner at the end", value: hook + "\u034f"},
+		{name: "a variation selector at the end", value: hook + "\ufe0f"},
+		{name: "a Hangul filler at the end of the file", value: hook + "\u3164", fromFile: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			if tt.fromFile {
+				hookFile := filepath.Join(t.TempDir(), "webhook-url")
+				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
+			} else {
+				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
+			}
+
+			_, err := Load(maxNodeNameBytes)
+			if err == nil {
+				t.Fatal("Load() = nil, want a startup refusal: the rune would reach Discord percent-encoded inside the credential, so no notice arrives")
+			}
+			wantErr := want
+			if tt.fromFile {
+				wantErr += ". This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content or the mount it points at"
+			}
+			if err.Error() != wantErr {
+				t.Errorf("Load() error = %q, want %q", err, wantErr)
+			}
+			if errors.Is(err, envx.ErrBlankSecret) {
+				t.Errorf("Load() error = %q matches envx.ErrBlankSecret: the value is not blank, only its URL is refused", err)
+			}
+		})
+	}
+}
+
 // TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
 // FuzzParseWebhookURL leaves open: it passes when every input is refused. A
 // relay path may carry printing non-ASCII runes, a U+FFFD written as valid
@@ -2025,7 +2077,8 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 // only the notice fails — forever. This table pins the representative exact
 // rejection shapes and their messages, while FuzzParseWebhookURL independently
 // asserts the same two invariants from the accepted side (an accepted URL
-// carries a non-root path and no space or non-printing rune).
+// carries a non-root path and no space, non-printing or default-ignorable
+// rune).
 func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 	t.Parallel()
 
@@ -2056,8 +2109,12 @@ func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 		// rune. In the path, net/http percent-encodes it, so the credential
 		// Discord receives is not the configured one while startup succeeds.
 		// The rule refuses such a rune anywhere in the URL, the host included.
-		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing character"},
-		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing character"},
+		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing or default-ignorable character"},
+		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing or default-ignorable character"},
+		// A default-ignorable letter or mark is printing to unicode.IsPrint,
+		// so only the default-ignorable part of the rule refuses it.
+		"Hangul filler at the path's end":    {raw: "https://discord.example/api/webhooks/1/abc\u3164", wantErr: "a non-printing or default-ignorable character"},
+		"variation selector inside the path": {raw: "https://discord.example/api/webhooks/1/ab\ufe0fc", wantErr: "a non-printing or default-ignorable character"},
 		// The byte-level twin of the two rows above: an invalid UTF-8 byte
 		// decodes to U+FFFD, which unicode.IsPrint accepts, so only the
 		// utf8.ValidString gate refuses it.
