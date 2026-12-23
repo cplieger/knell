@@ -1998,8 +1998,9 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 // TestLoadRefusesADefaultIgnorableInTheWebhook pins the refusal of a webhook
 // URL that holds a Default_Ignorable_Code_Point letter or mark, at its end or
 // inside, on both channels. unicode.IsPrint calls such a rune printing, so the
-// edge trim keeps it, and net/http would percent-encode it into the credential
-// Discord receives: startup would succeed and no notice would arrive.
+// edge trim keeps it. Kept in the path, it adds a character Discord never
+// issued to the credential: startup would succeed and no notice would arrive.
+// Before "https://" it leaves no scheme to read.
 func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
 	const (
 		hook = "https://discord.example/api/webhooks/1/abc"
@@ -2050,6 +2051,64 @@ func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
 	}
 }
 
+// TestLoadWarnsOnAWebhookFragment pins the fragment warning. An HTTP request
+// carries no fragment, so a '#' cuts the rest of the value from every POST.
+// Such a URL still starts, since a fragment that is not part of the
+// credential delivers, and the one warning names the channel, never the value.
+func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
+	const event = "config.webhook.fragment_dropped"
+	tests := []struct {
+		name     string
+		value    string
+		fromFile bool
+		warns    bool
+	}{
+		{name: "a fragment", value: "https://relay.example/notify/ab#cd", warns: true},
+		{name: "an empty fragment", value: "https://relay.example/notify/ab#", warns: true},
+		{name: "a fragment in the file", value: "https://relay.example/notify/ab#cd", fromFile: true, warns: true},
+		{name: "a percent-encoded number sign", value: "https://relay.example/notify/ab%23cd"},
+		{name: "no fragment", value: "https://relay.example/notify/abcd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			source := "env"
+			if tt.fromFile {
+				source = "file"
+				hookFile := filepath.Join(t.TempDir(), "webhook-url")
+				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
+			} else {
+				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
+			}
+			rec := capture.Default(t)
+
+			cfg, err := Load(maxNodeNameBytes)
+			if err != nil {
+				t.Fatalf("Load() = %v, want nil: a fragment is warned about, never refused, because one that is not part of the credential delivers", err)
+			}
+			if cfg.WebhookURL.Reveal() != tt.value {
+				t.Errorf("WebhookURL = %q, want %q byte for byte: the warning changes nothing in the URL", cfg.WebhookURL.Reveal(), tt.value)
+			}
+			want := 0
+			if tt.warns {
+				want = 1
+			}
+			if got := rec.CountLevel(slog.LevelWarn, event); got != want {
+				t.Errorf("%s warnings = %d, want %d: %v", event, got, want, rec.Records())
+			}
+			if got := rec.AttrValuesExact(event, "webhook"); tt.warns && (len(got) != 1 || got[0] != source) {
+				t.Errorf("%s webhook fields = %q, want [%s]", event, got, source)
+			}
+			if _, secret, _ := strings.Cut(tt.value, "://"); rec.Contains(secret) || rec.AttrContains("", "", secret) {
+				t.Errorf("a log record carries the webhook URL, whose path is the credential: %v", rec.Records())
+			}
+		})
+	}
+}
+
 // TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
 // FuzzParseWebhookURL leaves open: it passes when every input is refused. A
 // relay path may carry printing non-ASCII runes, a combining accent and a
@@ -2076,7 +2135,7 @@ func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
 }
 
 // TestParseWebhookURLRejectsUndeliverableShapes pins the startup shape
-// refusals and their exact messages, one row per shape. FuzzParseWebhookURL
+// refusals and a diagnostic substring of each, one row per shape. FuzzParseWebhookURL
 // asserts the same rules from the accepted side (an accepted URL carries a
 // non-root path and no space, non-printing or default-ignorable rune).
 func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {

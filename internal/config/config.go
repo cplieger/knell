@@ -437,6 +437,12 @@ func loadWebhook() (masked.Secret, envx.SecretSource, error) {
 		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
 			src, fmt.Errorf("%s: %w", webhookKey, err))
 	}
+	// An HTTP request carries no fragment, so a '#' cuts the rest of the
+	// value from every POST. Warned about, not refused: a fragment that is
+	// not part of the credential delivers.
+	if strings.ContainsRune(webhook, '#') {
+		slog.Warn("config.webhook.fragment_dropped", "webhook", string(src))
+	}
 	return masked.NewSecret(webhook), src, nil
 }
 
