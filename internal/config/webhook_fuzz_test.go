@@ -54,10 +54,11 @@ func FuzzParseWebhookURL(f *testing.F) {
 					t.Fatalf("accepted port %q: net/http refuses it on every request, so this URL can never deliver a notice", port)
 				}
 			}
-			// Deliverability, not only transportability: a path-less URL posts every
-			// notice to the origin's root, and a space, a non-printable rune or invalid
-			// UTF-8 does not reach Discord as configured. Startup and /healthz succeed either way and no notice arrives,
-			// so both guards are asserted on the accepted side.
+			// Deliverability, not only transportability: a path-less URL posts
+			// every notice to the origin's root, and a space, a non-printable
+			// rune or invalid UTF-8 does not reach Discord as configured.
+			// Startup and /healthz succeed either way and no notice arrives, so
+			// both guards are asserted on the accepted side.
 			if u.Path == "" || u.Path == "/" {
 				t.Fatalf("accepted a URL whose path is %q: the webhook path IS the Discord credential, so this URL delivers nothing", u.Path)
 			}

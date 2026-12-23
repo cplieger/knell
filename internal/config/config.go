@@ -391,11 +391,10 @@ func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
 }
 
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
-// pair, returning the channel that answered, and puts this package's diagnosis
-// in front of envx's error: missing for KEY and KEY_FILE both unset, blank for
-// a KEY envx reports blank (envx.ErrBlankSecret) while KEY_FILE is unset, and
-// secretFileError's for a present KEY_FILE that cannot be used, which never
-// falls back to KEY.
+// pair and returns it with the channel that supplied it. Its error puts the
+// caller's missing or blank diagnosis, or secretFileError's for an unusable
+// KEY_FILE, in front of envx's error. An unusable KEY_FILE never falls back
+// to KEY.
 func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSource, error) {
 	value, src, err := envx.SecretWithSource(key)
 	switch {
@@ -415,8 +414,9 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 var webhookKey = envx.K("DISCORD_WEBHOOK_URL")
 
 // errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL that envx
-// reports blank. A value envx passes and nonPrintingInURL trims to nothing is
-// parseWebhookURL's refusal instead, named by the channel that supplied it.
+// reports blank (envx.ErrBlankSecret). A value envx passes and
+// nonPrintingInURL trims to nothing is parseWebhookURL's refusal instead,
+// named by the channel that supplied it.
 var errWebhookBlank = errors.New("DISCORD_WEBHOOK_URL is blank. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
 
 // errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that is unset,
@@ -507,17 +507,15 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 
 // nonPrintingInURL reports the runes loadWebhook trims from the URL's ends and
 // parseWebhookURL refuses inside it: the ASCII space and every rune
-// unicode.IsPrint refuses. Any other printing rune passes, so a relay URL with
-// non-ASCII text still works.
+// unicode.IsPrint refuses.
 func nonPrintingInURL(r rune) bool {
 	return r == ' ' || !unicode.IsPrint(r)
 }
 
-// parseWebhookURL validates raw, the webhook value after loadWebhook's edge
-// trim: a nonempty absolute HTTPS URL with a host and a path. Errors
-// intentionally exclude operator-supplied text because the URL path contains
-// the webhook credential. This is a configuration shape check, not an SSRF
-// guard.
+// parseWebhookURL checks raw, the webhook value after loadWebhook's edge
+// trim, for a nonempty absolute https URL with a host and a path. Its errors
+// never quote raw, whose path is the webhook credential. It is a shape check,
+// not an SSRF guard.
 func parseWebhookURL(raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, errors.New("nothing is left once spaces and non-printing characters are trimmed from both ends")

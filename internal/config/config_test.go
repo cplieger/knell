@@ -356,8 +356,11 @@ func TestLoadRefusesWithoutAWebhook(t *testing.T) {
 	if err == nil {
 		t.Fatal("Load() with no webhook configured = nil, want a startup refusal: a dead-man switch with no webhook can never ring, and startup is the only moment the operator is watching")
 	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL is required") {
+	if !errors.Is(err, errWebhookRequired) || !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is required") {
 		t.Errorf("error = %q, want the is-required diagnosis: the operator has to supply a webhook, and any other wording sends them to the wrong next move", err)
+	}
+	if _, ok := errors.AsType[*envx.MissingError](err); !ok {
+		t.Errorf("error = %q, want envx's *MissingError kept under the is-required diagnosis", err)
 	}
 	if errors.Is(err, errWebhookBlank) || errors.Is(err, envx.ErrBlankSecret) {
 		t.Errorf("error = %q uses the blank-value diagnosis for an unset variable; the two refusals deliberately ask for different next moves (supply a value vs fix the pipeline that delivered nothing)", err)
@@ -1168,8 +1171,8 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 					t.Errorf("Load() kept %s, want none", tokenSummary(cfg))
 				}
 				assertBeatTokenLinesDropped(t, rec, "[1]", 1)
-				if !rec.Contains("BEAT_TOKENS kept no token, so knell refuses every ping") {
-					t.Errorf("no kept-no-token warning, the one sign that every ping is refused: %v", rec.Messages())
+				if got := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping"); got != 1 {
+					t.Errorf("kept-no-token warnings at WARN = %d, want 1: it is the one sign that every ping is refused: %v", got, rec.Records())
 				}
 				return
 			}
@@ -1660,18 +1663,18 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 			t.Fatalf("Load() error: %v: TrimSpace keeps these runes, so parseWebhookURL refuses a URL pasted out of a rendered page and the observer never starts", err)
 		}
 		if cfg.WebhookURL.Reveal() != "https://discord.example/api/webhooks/1/abc" {
-			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: an untrimmed rune is percent-encoded on every POST, so Discord answers 404 forever and the switch can never ring", cfg.WebhookURL.Reveal())
+			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: an untrimmed rune is percent-encoded into the request path, so the credential that reaches Discord is not the configured one and no notice arrives", cfg.WebhookURL.Reveal())
 		}
 	})
 
 	t.Run("a printing rune at a DISCORD_WEBHOOK_URL's end is kept", func(t *testing.T) {
 		setValidLoadEnv(t)
-		const hook = "https://discord.example/api/webhooks/1/abc\u3164"
+		const hook = "https://relay.example/notify/caf\u00e9"
 		t.Setenv("DISCORD_WEBHOOK_URL", hook)
 
 		cfg, err := Load(maxNodeNameBytes)
 		if err != nil {
-			t.Fatalf("Load() error: %v: a Hangul filler is a printing letter, so the URL is valid", err)
+			t.Fatalf("Load() error: %v: an accented letter is a printing rune, so the relay URL is valid", err)
 		}
 		if cfg.WebhookURL.Reveal() != hook {
 			t.Errorf("WebhookURL = %q, want %q byte for byte: the trim takes only spaces and non-printing runes", cfg.WebhookURL.Reveal(), hook)
@@ -1992,6 +1995,30 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 	}
 }
 
+// TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
+// FuzzParseWebhookURL leaves open: it passes when every input is refused. A
+// relay path may carry printing non-ASCII runes, a U+FFFD written as valid
+// UTF-8 included, which only the utf8.ValidString gate tells apart from an
+// invalid byte.
+func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
+	t.Parallel()
+
+	for name, raw := range map[string]string{
+		"a Discord webhook":            "https://discord.com/api/webhooks/1/abc",
+		"a relay with a port":          "https://relay.example:8443/notify/abc",
+		"an accented letter in a path": "https://relay.example/notify/caf\u00e9",
+		"a written U+FFFD in a path":   "https://relay.example/notify/ab\ufffdc",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := parseWebhookURL(raw); err != nil {
+				t.Errorf("parseWebhookURL(%q) = %v, want it accepted: a refused deliverable URL stops knell at startup", raw, err)
+			}
+		})
+	}
+}
+
 // TestParseWebhookURLRejectsUndeliverableShapes pins the two refusals that
 // separate a TRANSPORTABLE URL from a DELIVERABLE one. Both are invisible at
 // runtime: startup succeeds, /healthz is healthy, outages are detected, and
@@ -2026,8 +2053,9 @@ func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
 		"query-only credential": {raw: "https://relay.example?token=abc", wantErr: "missing path"},
 		// The same defect class as the interior space above, one the ASCII-only
 		// check missed: url.Parse accepts a non-ASCII space or a zero-width
-		// rune and percent-encodes it on every request, in the host as well as
-		// the path, so startup succeeds and no notice can ever be delivered.
+		// rune. In the path, net/http percent-encodes it, so the credential
+		// Discord receives is not the configured one while startup succeeds.
+		// The rule refuses such a rune anywhere in the URL, the host included.
 		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing character"},
 		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing character"},
 		// The byte-level twin of the two rows above: an invalid UTF-8 byte

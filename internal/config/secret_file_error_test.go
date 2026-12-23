@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -88,6 +89,13 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		}
 	}
 	oversized := bytes.Repeat([]byte("x"), 1<<20+1)
+	// Every class and filesystem reason the cases name: a case matching one
+	// it does not list fails, so a branch that chains a second class does too.
+	classes := []error{
+		envx.ErrSecretFilePathRejected, envx.ErrSecretFileTooLarge, envx.ErrSecretFileGrew,
+		envx.ErrBlankSecretFilePath, envx.ErrBlankSecret, envx.ErrSecretFileUnreadable,
+		fs.ErrNotExist, fs.ErrPermission,
+	}
 
 	tests := map[string]struct {
 		err       error
@@ -169,6 +177,11 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 			for _, want := range tt.wantIs {
 				if !errors.Is(got, want) {
 					t.Errorf("errors.Is(secretFileError, %v) = false, want true: a caller classifying the startup failure loses envx's class or reason", want)
+				}
+			}
+			for _, class := range classes {
+				if !slices.Contains(tt.wantIs, class) && errors.Is(got, class) {
+					t.Errorf("errors.Is(secretFileError, %v) = true, want false: a second class or reason sends a caller classifying the startup failure to the wrong remedy", class)
 				}
 			}
 			if tt.wantErrno != 0 {

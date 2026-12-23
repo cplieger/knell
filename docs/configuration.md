@@ -61,7 +61,7 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 
 ## Beat tokens
 
-`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /api/beats/<id>/ping`, and it is the only gate on that endpoint. knell does not start unless `BEAT_TOKENS`, or the file `BEAT_TOKENS_FILE` names, holds a value that is not [blank](#secret-files). Such a value starts knell even when no line in it is usable, and knell then refuses every ping, as the drop rules below describe.
+`BEAT_TOKENS` gives each beat its own token. A sender presents it as `Authorization: Bearer <token>` on `POST /api/beats/<id>/ping`, and it is the only gate on that endpoint. knell reads the file `BEAT_TOKENS_FILE` names when that variable is set, and `BEAT_TOKENS` otherwise. It does not start when the value it reads is [blank](#secret-files). A value that is not blank starts knell even when no line in it is usable, and knell then refuses every ping, as the drop rules below describe.
 
 ```text
 cron-backup:3f9c0a1b2c3d4e5f6a7b8c9d0e1f2a3b
