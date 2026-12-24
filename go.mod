@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.9
 	github.com/cplieger/go/health/v2 v2.1.0-dev.15
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.30
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.62
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.63
 	github.com/cplieger/go/httpwire v1.0.0-dev.90
 	github.com/cplieger/go/masked v1.1.0-dev.3
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.6
