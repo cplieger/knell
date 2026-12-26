@@ -135,8 +135,6 @@ type Config struct {
 // out: this line precedes the bind, which may refuse them, and the
 // "listening" line carries the bound ones. The value receiver is load-bearing: a *Config method set
 // would leave the bare Config Load returns outside slog.LogValuer.
-//
-//nolint:gocritic // hugeParam: slog.LogValuer must sit on the value receiver so a bare Config redacts too; the copy happens at most once per config log line.
 func (c Config) LogValue() slog.Value {
 	// An empty list is the state that needs publishing: a misspelled variable
 	// name is indistinguishable from unset. Size is nil-safe, so a zero Config
