@@ -412,6 +412,43 @@ func TestPermanentFailureDoesNotRetry(t *testing.T) {
 	}
 }
 
+// TestUnsavedMessageIsNotDelivery answers as Discord documents for a message it
+// does not save: no error unless the request asks with wait=true
+// (https://docs.discord.com/developers/resources/webhook#execute-webhook).
+func TestUnsavedMessageIsNotDelivery(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ configured, sent string }{
+		"no query":                             {configured: "", sent: "wait=true"},
+		"a thread":                             {configured: "?thread_id=1", sent: "thread_id=1&wait=true"},
+		"wait switched off":                    {configured: "?wait=false&%77ait=0&thread_id=1", sent: "thread_id=1&wait=true"},
+		"a relay key re-encoding would change": {configured: "?&key=a;b%20c&&v=1", sent: "&key=a;b%20c&&v=1&wait=true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var sent string
+			d := newTestNotifier(t, "https://discord.example/api/webhooks/1234567890/plainsegment"+tc.configured, "node-1")
+			t.Cleanup(d.Close)
+			d.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				sent = r.URL.RawQuery
+				status := http.StatusNoContent
+				if r.URL.Query().Get("wait") == "true" {
+					status = http.StatusBadRequest
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+			})
+
+			if err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour)); err == nil {
+				t.Error("BeatMissing for a message Discord did not save = nil, want error")
+			}
+			if sent != tc.sent {
+				t.Errorf("query sent = %q, want %q", sent, tc.sent)
+			}
+		})
+	}
+}
+
 // webhookURLRemedies are the fragments a redirect diagnostic must carry:
 // DISCORD_WEBHOOK_URL holds the endpoint URL, DISCORD_WEBHOOK_URL_FILE names
 // the secret file holding it, so neither is told to "point at" the endpoint.
@@ -1727,6 +1764,9 @@ func TestSameOriginRedirectIsFollowedAndDelivers(t *testing.T) {
 		finishHits.Add(1)
 		if r.Method != http.MethodPost {
 			t.Errorf("followed hop method = %s, want POST (body must survive the hop)", r.Method)
+		}
+		if got := r.URL.Query().Get("wait"); got != "true" {
+			t.Errorf("followed hop wait = %q, want true: Discord reports an unsaved message only then", got)
 		}
 		if ref, ok := r.Header["Referer"]; ok {
 			t.Errorf("followed hop Referer = %q, want no Referer header: net/http writes the previous request's full URL there, and for a webhook that path IS the credential", ref)
