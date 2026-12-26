@@ -215,6 +215,12 @@ func TestStatusDetailSuppressesACodeEchoingTheWebhookURL(t *testing.T) {
 			want:       ": unrecognized Discord error code",
 			notWant:    "50035",
 		},
+		"numeric code equal to an encoded value behind a semicolon": {
+			webhookURL: "https://relay.example/hooks/1?route=alerts;key=500%335",
+			body:       `{"code":50035}`,
+			want:       ": unrecognized Discord error code",
+			notWant:    "50035",
+		},
 		"field name key equal to a path segment": {
 			webhookURL: "https://discord.example/api/webhooks/1234567890/description",
 			body:       `{"code":50035,"errors":{"embeds":{"0":{"description":{"_errors":[{"code":"BASE_TYPE_REQUIRED"}]}}}}}`,
