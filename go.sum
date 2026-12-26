@@ -40,8 +40,8 @@ github.com/cplieger/go/textsafe v1.2.0-dev.3 h1:TvyPxET3BOu9Rflte2zXyILuVtDh3Cv0
 github.com/cplieger/go/textsafe v1.2.0-dev.3/go.mod h1:Rtaf+NDDYytxacLjtKbcyyf1BByRHr89W4Dr0FZ6dfI=
 github.com/cplieger/go/urlform v1.3.0-dev.3 h1:a/0ix+iWtqQlt5MCXPgi7P4P0QowjKSU79mIEwT2dp8=
 github.com/cplieger/go/urlform v1.3.0-dev.3/go.mod h1:YkfZlnh8zFjWs7RuwHuM9NGEDQPX0tZPx+TSou+LU/U=
-github.com/cplieger/go/wiregen/v3 v3.0.0-dev.81 h1:8LjSO78Y6lpPKr653LVraufmaWz1PAbXd1NbjqkMu6I=
-github.com/cplieger/go/wiregen/v3 v3.0.0-dev.81/go.mod h1:IdDWso+SWBX8YmZ+KxzDrY7jFIYOy1GUe75Az6UVvLQ=
+github.com/cplieger/go/wiregen/v3 v3.0.0-dev.88 h1:KsNeyHTLJ+PR2lUbA1RybExsTA+0qvCCFmuSPqVm3SQ=
+github.com/cplieger/go/wiregen/v3 v3.0.0-dev.88/go.mod h1:Jjzy1jVbwGqnYXetHCLusWVuqh2bNCkb6y5VKwvgLjU=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
