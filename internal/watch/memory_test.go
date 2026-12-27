@@ -276,6 +276,16 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 		n.expect(t)
 		stop()
 	})
+	// The outage that begins at the new deadline is a new one, of which nobody was
+	// told, however often a loop looks at it.
+	clock := newFakeClock()
+	w := mustNew(t, []Beat{{ID: "job", Deadline: time.Hour}}, &fakeNotifier{}, time.Hour, clock.Now, kept(state.ToldNo).memory())
+	clock.Advance(40 * time.Minute)
+	w.observeBeats()
+	w.observeBeats()
+	if r := w.beats["job"].running; r == nil || r.Told != state.ToldNo {
+		t.Errorf("the outage at the new deadline = %+v, want one nobody was told of", r)
+	}
 }
 
 // The stop comes while "it is back" is on its way and the disk is slow.

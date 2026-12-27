@@ -164,6 +164,18 @@ tests:
         alertname: KnellNotifyFailing
         exp_alerts: []
 
+  - name: two failed attempts stay quiet, also when the beat came back before a third
+    interval: 1m
+    input_series:
+      - series: 'knell_notifications_failed_total{job="knell", instance="e", kind="missing"}'
+        values: "7 7 7 9x40"
+      - series: 'knell_notifications_sent_total{job="knell", instance="e", kind="missing"}'
+        values: "3x43"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KnellNotifyFailing
+        exp_alerts: []
+
   - name: a state file that is not written pages, one that is written does not, even by a clock that jumps back
     interval: 1m
     input_series:

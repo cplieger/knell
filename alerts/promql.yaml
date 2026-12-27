@@ -88,7 +88,7 @@ groups:
       - alert: KnellNotifyFailing
         expr: >
           (
-            increase(knell_notifications_failed_total[5m]) > 2
+            increase(knell_notifications_failed_total[5m]) > 3
             unless
             increase(knell_notifications_sent_total[5m]) > 0
           )

@@ -131,11 +131,11 @@ func (st *beatState) restore(kept *state.Beat, now time.Time) {
 	if kept.Running == nil {
 		return
 	}
-	// An outage nobody was told of ends here when the deadline is longer now.
-	st.again = !st.overdue(kept.Silence)
-	if !st.again || *kept.Running != state.ToldNo {
-		st.running = &state.Outage{Started: kept.LastSeen, Told: *kept.Running}
+	longer := !st.overdue(kept.Silence)
+	if longer && *kept.Running == state.ToldNo {
+		return // nobody was told of it, and by the deadline of today it is none
 	}
+	st.running, st.again = &state.Outage{Started: kept.LastSeen, Told: *kept.Running}, longer
 }
 
 // keep is the beat's memory at now.

@@ -113,7 +113,7 @@ func TestTheFormOfTheFile(t *testing.T) {
 func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
 	t.Parallel()
 	for told, want := range map[Told]Told{ToldNo: ToldNo, ToldPerhaps: ToldPerhaps, ToldYes: ToldPerhaps} {
-		for _, off := range []time.Duration{staleAfter + time.Second, -staleAfter - time.Second} {
+		for _, off := range []time.Duration{staleAfter + time.Second, -time.Second} {
 			data, err := encode(map[string]Beat{"job": {LastSeen: saved, Running: &told}, "quiet": {LastSeen: saved}}, saved)
 			if err != nil {
 				t.Fatal(err)
