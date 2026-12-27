@@ -106,6 +106,13 @@ The 512-character limit keeps a token inside knell's 8704-byte request-header li
 
 knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS_FILE` unset, `BEAT_TOKENS` unset or blank, and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` set, the refusal says so. When `BEAT_TOKENS` or `BEAT_TOKENS_FILE` supplies the tokens and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` is still set, knell starts and warns you to unset it.
 
+## Pinging from a job
+
+- Give each job its own header file, as the [quick start](../README.md#quick-start) shows, readable only by the account that runs the job. `curl -H @file` needs curl 7.55 or later.
+- A job that runs directly on knell's host, outside a container, can use `127.0.0.1:9190`.
+- In a bash script, `set -o pipefail` beside `set -e` stops the script when a command inside a pipe fails. A job that fails sends no ping, and knell never learns why.
+- Let the ping be tried again for some minutes, with `--retry` in curl. A job that pings once a day, just while knell restarts, is reported missing otherwise, and knell cannot tell that from a job that failed.
+
 ## Secret files
 
 `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
@@ -151,6 +158,23 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 - List exactly those hops, each by its own address.
 - A malformed entry, or one naming a subnet such as `192.0.2.0/24`, is logged and dropped, and startup goes on.
+
+## The state folder
+
+knell keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65534 without it. `mkdir -m 700 data && sudo chown 1000:1000 data` creates it for the shipped compose file. Use a folder on a local disk or on a network share that supports file locks. One folder serves one knell.
+
+| At the start knell finds | It does |
+| --- | --- |
+| No `/data` | Runs without a memory and logs `state.folder.absent` once |
+| An empty folder | Begins a new memory |
+| A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
+| A folder or file of another user, a link in place of the file, a file from a newer knell, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+
+knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
+
+`state.json` holds the ids of your beats, dates and lengths, and no token and no webhook URL. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` is forgotten at the next start.
+
+A deadline you change counts for the silence so far. When the new deadline is longer, an outage nobody was told of ends without a notice.
 
 ## Log level
 

@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/obs"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 )
 
@@ -1014,22 +1015,22 @@ func (n *gatedNotifier) hold() error {
 	return nil
 }
 
-func (n *gatedNotifier) BeatMissing(context.Context, string, watch.Transition) error {
+func (n *gatedNotifier) BeatMissing(context.Context, string, state.Outage) error {
 	return n.hold()
 }
 
-func (n *gatedNotifier) BeatRecovered(context.Context, string, watch.Transition) error {
+func (n *gatedNotifier) BeatRecovered(context.Context, string, state.Outage) error {
 	return n.hold()
 }
 
-func (n *gatedNotifier) BeatOutageHistory(context.Context, string, []watch.Outage) error {
+func (n *gatedNotifier) BeatOutageHistory(context.Context, string, []state.Outage) error {
 	return n.hold()
 }
 
 // healthProbes is run()'s health wiring around a real Watcher, with fast ticks
 // for a synctest bubble: the owner sets the verdict every 100ms, its own lease
 // is 300ms, both loops tick every second, the observer's lease is 3s and the
-// sender's 4s.
+// sender's 6s: one second for the delivery and two for the note before it.
 type healthProbes struct {
 	st      *health.Status
 	loops   *health.Loops
@@ -1046,7 +1047,7 @@ func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthPro
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := watch.New([]watch.Beat{beat}, n, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now())
+	w, err := watch.New([]watch.Beat{beat}, n, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now(), watch.Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1152,7 +1153,7 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 		case <-time.After(time.Minute):
 			t.Fatal("the beat's missing notice was never delivered")
 		}
-		time.Sleep(4*time.Second + 10*time.Millisecond)
+		time.Sleep(6*time.Second + 10*time.Millisecond)
 		synctest.Wait()
 		p.expect(t, "just past the sender's lease, before the owner samples it", []string{wantSenderStop}, nil)
 		time.Sleep(50 * time.Millisecond)

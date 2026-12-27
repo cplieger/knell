@@ -6,7 +6,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 
 | You run | You get | You set up |
 | --- | --- | --- |
-| Prometheus, Mimir or VictoriaMetrics, with Alertmanager | Every Discord notice, the eight PromQL alerts about knell itself, `up` and the [dashboard](dashboard.md) | A scrape job named `knell` for port `9191`, and [`alerts/promql.yaml`](../alerts/promql.yaml) on a ruler that does not run beside knell |
+| Prometheus, Mimir or VictoriaMetrics, with Alertmanager | Every Discord notice, the nine PromQL alerts about knell itself, `up` and the [dashboard](dashboard.md) | A scrape job named `knell` for port `9191`, and [`alerts/promql.yaml`](../alerts/promql.yaml) on a ruler that does not run beside knell |
 | Loki and Alertmanager, no metric store | Every Discord notice, and the two LogQL alerts: knell exited with an error, or a notice was lost for good | [`alerts/logql.yaml`](../alerts/logql.yaml) on Loki's ruler, with `LOG_LEVEL` at `info` |
 | Grafana-managed alerting only | The same rules, imported into Grafana | A Prometheus or Loki data source, and the rules |
 | Docker or Unraid only | Every Discord notice, and Docker health | An uptime prober on `/healthz`, because nothing else tells you that knell itself stopped |
@@ -17,15 +17,15 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 
 | Metric | Type | Notes |
 | --- | --- | --- |
-| `knell_beat_fresh{beat}` | gauge | `1` while the beat is within its deadline, `0` when overdue. Silence counts from process start, so an unpinged beat reads `1` for one deadline |
-| `knell_beat_last_seen_timestamp_seconds{beat}` | gauge | Unix time of the last accepted ping, or of process start until the first ping |
+| `knell_beat_fresh{beat}` | gauge | `1` while the beat is within its deadline, `0` when overdue. [What counts as silence](how-it-works.md#what-counts-as-silence) says how knell measures it |
+| `knell_beat_last_seen_timestamp_seconds{beat}` | gauge | Unix time of the last accepted ping, also one before a restart when knell has a state folder. Until the first ping, the time knell started |
 | `knell_beat_deadline_seconds{beat}` | gauge | The configured deadline. Add it to the last-seen gauge to get when a beat fires. Compare it across instances to catch a `BEATS` mismatch |
 | `knell_beats_received_total{beat}` | counter | Accepted pings. Unknown ids are refused and not counted |
 | `knell_beat_outages_total{beat}` | counter | Outages detected, counted when the deadline passes and independent of delivery. Count outages with this one |
-| `knell_outage_records_dropped_total{beat}` | counter | Ended-outage records discarded because the beat's queue was full, one per record. No notice for that outage will ever arrive |
+| `knell_outage_records_dropped_total{beat}` | counter | Outages dropped because 8 older ones of the beat were waiting to be told. No notice of them will ever arrive |
 | `knell_notifications_sent_total{kind}` | counter | Delivered notices by kind, `missing`, `recovered` or `history`, one per message, a repeat counting as `missing`. A history notice covering several outages counts once |
-| `knell_notifications_failed_total{kind}` | counter | Sends that failed after their retries, one per message, with the record still queued. In practice `missing` and `history`, which the next sweep retries |
-| `knell_notifications_dropped_total{kind}` | counter | Notices that will never be delivered, one per message. In practice `recovered`, the one kind sent once. Nothing retries a drop |
+| `knell_notifications_failed_total{kind}` | counter | Attempts to send a notice that failed. knell tries each notice again until it arrives |
+| `knell_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. Absent when no state folder is mounted |
 | `knell_listener_accept_errors_total` | counter | Failed accepts on the ping listener, port `9190`, usually an exhausted file-descriptor budget. The server retries each one. A shutdown is not counted |
 | `knell_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `knell_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |
@@ -38,7 +38,7 @@ The page also carries the Go runtime and process families (`go_*`, `process_*`) 
 
 Every `kind`, `reason` and configured `beat` series, and the accept-error counter, starts at zero, so `increase()` sees the first event after a cold start. `knell_http_requests_total` is the exception, because a status series appears with its first request.
 
-A lost outage record counts on `knell_outage_records_dropped_total`, not on the notification counters, because a record is not a message. Rebuild its window from `knell_beat_last_seen_timestamp_seconds`. `failed` means wait, the notice is retried. Either `dropped` counter means nothing will arrive.
+`failed` means wait, because the notice is tried again. `knell_outage_records_dropped_total` means that no notice of that outage will arrive. The log line of that moment names the beat and both dates.
 
 ### Why a ping stopped landing
 
@@ -50,7 +50,7 @@ One refusal is missing from it by design. A request whose headers exceed the 870
 
 knell writes logfmt to standard error, so `docker logs knell` and any Docker log collector read it with no configuration. Go renders the level in capitals, `level=ERROR`. At startup it logs one `watching beat` line per beat, one `configuration loaded` line with the settings it runs with and then `listening`.
 
-Every line that reports a lost or delayed notice carries a `retryable` field. `retryable=true` means the next sweep tries again, so the notice is late. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
+Every line about a notice that failed or was lost carries a `retryable` field. `retryable=true` means that knell tries it again, also after a restart when it has a state folder. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
 
 The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
 
@@ -58,7 +58,7 @@ The LogQL rules read two things in the log. One is the `knell exited with error`
 
 knell is the alert path for the things it watches, so rules about knell itself have to come from a second vantage point. That is your metrics stack scraping `/metrics` and your log stack reading its container log.
 
-The eight PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files. They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. The two log rules exist because their conditions leave no series. Either knell exits with an error, most often before it opens its port, or a stop discards notices.
+The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files. They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. The two log rules exist because their conditions leave no series. Either knell exits with an error, most often before it opens its port, or a stop discards notices.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -66,12 +66,13 @@ The eight PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pr
 | `KnellTargetAbsent` | `absent(up{job="knell"})` for 15m, so knell is not a scrape target at all | critical |
 | `KnellBeatOverdue` | `knell_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
 | `KnellAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`knell_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
-| `KnellNotifyFailing` | a send failed after retries, or a notice or an outage record was dropped for good | warning |
+| `KnellNotifyFailing` | an attempt to send a notice failed, or an outage was dropped before it could be told | warning |
+| `KnellStateNotSaved` | knell has a state folder and has not written its file for more than 10 minutes | warning |
 | `KnellRestartChurn` | knell restarted more than once inside a beat's deadline window | warning |
 | `KnellAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
 | `KnellPingsThrottled` | knell answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |
 | `KnellExitedWithError` | knell logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
-| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the queued records a stop discards, which move no counter | warning |
+| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards without a state folder, which move no counter | warning |
 
 [What the alerts mean](alerts.md) says what each rule means when it fires and what to check, except `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`, which this page explains below.
 
@@ -81,7 +82,7 @@ They are two rules because neither covers the other. `up == 0` catches a target 
 
 Use an exact `job` matcher, never a regex. A regex `absent()` asks whether any matching target is up. With several observers, one survivor would then hide every dead one, and its result carries no `job` label to route on. With several observers, alert per node on the `instance` label of the `up == 0` rule. Evaluate both rules somewhere other than the box knell runs on.
 
-Every restart re-arms each beat's full deadline, so an instance restarting more often than a beat's deadline never fires that beat's alert. `KnellRestartChurn` covers this. The shipped window is 26h, so set it to your longest beat deadline.
+Without a state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. With one, the silence goes on, but knell hears no ping while it is down. `KnellRestartChurn` covers both. The shipped window is 26h, so set it to your longest beat deadline.
 
 With several instances, point each sender at all of them, then uncomment `KnellBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `KnellBeatOverdue`. It alerts when `sum by (beat) (knell_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
 
@@ -95,11 +96,11 @@ Thresholds and windows are starting points. Set the churn window to your longest
 | `/readyz` | `GET`, `HEAD` | the same port | none. `ALLOWED_HOSTS` applies as it does to `/healthz` | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}`. `HEAD` gets the status only |
 | `/metrics` | `GET` | the same port | none. Keep the port on your monitoring network | Prometheus text format |
 
-**What healthy means.** knell answers `/healthz` itself, so a `200` proves port `9191` accepts and serves requests. It also proves both watch loops still turn: the one that judges beats and the one that sends notices. Each loop has an allowance: 45 seconds, three of its 15-second ticks, for the one that judges beats, and 105 seconds, those 45 plus the 60-second limit on one notice's retries, for the one that sends notices. `/healthz` checks each allowance on every request, so a loop past its allowance is in `reasons` at once. knell also checks its loops every 5 seconds: a check that finds a loop past its allowance logs `health.loop.stalled` at `warn` with `loop_id` `beat_observer` or `notice_sender`, and turns the health verdict unhealthy, so both endpoints answer `503` until the first check that finds the loop turning again, which logs `health.loop.resumed`. A loop that goes past its allowance and turns again between two checks shows only in the `reasons` of the `/healthz` requests made in between, and logs no `health.loop` line. If the verdict stays healthy but is not refreshed for 15 seconds, both endpoints answer `503` and say so in `reasons`. A ping port that stops accepting shows on `knell_listener_accept_errors_total` and `KnellAcceptFailing`, not here.
+**What healthy means.** knell answers `/healthz` itself, so a `200` proves port `9191` accepts and serves requests. It also proves both watch loops still turn: the one that judges beats and the one that sends notices. Each loop has an allowance: 45 seconds, three of its 15-second ticks, for the one that judges beats, and 57 seconds, those 45 plus 10 for one attempt to send and 2 for writing the state file before it, for the one that sends notices. `/healthz` checks each allowance on every request, so a loop past its allowance is in `reasons` at once. knell also checks its loops every 5 seconds: a check that finds a loop past its allowance logs `health.loop.stalled` at `warn` with `loop_id` `beat_observer` or `notice_sender`, and turns the health verdict unhealthy, so both endpoints answer `503` until the first check that finds the loop turning again, which logs `health.loop.resumed`. A loop that goes past its allowance and turns again between two checks shows only in the `reasons` of the `/healthz` requests made in between, and logs no `health.loop` line. If the verdict stays healthy but is not refreshed for 15 seconds, both endpoints answer `503` and say so in `reasons`. A ping port that stops accepting shows on `knell_listener_accept_errors_total` and `KnellAcceptFailing`, not here.
 
-Nothing answers before the listeners are up. From the moment knell begins to shut down, it answers `503`. It keeps answering until the ping port has drained. If port `9191` stops on its own, knell stops too and exits with an error. Your restart policy then brings both ports back. knell keeps this verdict in memory, so a read-only root filesystem never makes it unhealthy. Discord being unreachable never makes knell unhealthy, because each send has a time limit and the sender loop counts as turning before and after every send. It shows on `knell_notifications_failed_total` and in the log.
+Nothing answers before the listeners are up. From the moment knell begins to shut down, it answers `503`. It keeps answering until the ping port has drained. If port `9191` stops on its own, knell stops too and exits with an error. Your restart policy then brings both ports back. knell keeps this verdict in memory, so neither a read-only root filesystem nor a state folder it cannot write makes it unhealthy. `KnellStateNotSaved` watches that folder. Discord being unreachable never makes knell unhealthy, because each send has a time limit and the sender loop counts as turning before and after every send. It shows on `knell_notifications_failed_total` and in the log.
 
-**What ready means.** `/readyz` answers `200` once both ports are bound and knell records pings. It answers `503` from the moment knell begins to shut down, when it stops recording them, until the ping port has drained. It follows the same verdict as `/healthz`, so a stopped watch loop makes knell unready too, from knell's next 5-second check, but its `reasons` never name the loop. Discord being unreachable never makes knell unready, because knell still records pings. A missing notice that fails, whether Discord refused it or never answered, is tried again at later sweeps while the beat stays missing. If the beat comes back first, that outage is reported later in a history notice. A recovered notice gets one send of up to 3 attempts. If all of them fail, it is lost and counted on `knell_notifications_dropped_total{kind="recovered"}`. One cut short by a shutdown is logged instead. A beat keeps a bounded number of ended outages, so a long outage can lose notices too: [Metrics](#metrics) names the counters that show it.
+**What ready means.** `/readyz` answers `200` once both ports are bound and knell records pings. It answers `503` from the moment knell begins to shut down, when it stops recording them, until the ping port has drained. It follows the same verdict as `/healthz`, so a stopped watch loop makes knell unready too, from knell's next 5-second check, but its `reasons` never name the loop. Discord being unreachable never makes knell unready, because knell still records pings. A notice that fails is tried again until it arrives. A beat keeps at most 8 ended outages, so a long Discord outage can lose some: [Metrics](#metrics) names the counter that shows it.
 
 **Docker health.** The image checks itself every 30 seconds with `knell health`, which asks `/healthz` on port `9191` on the container's loopback, or on the address `OPS_LISTEN_ADDR` names. A check fails on any answer other than `2xx`, or when no answer comes within 4 seconds. Docker marks the container unhealthy after 3 failed checks in a row, healthy again at the next check that passes, and allows 15 seconds after a start, so a stall shorter than three checks may never show. `docker ps` shows the health state the checks set, and `docker inspect` keeps the recent results. Each result names only the status code, such as `answered 503 Service Unavailable`, or why no answer came. While knell answers `503`, a `GET` on `/healthz` lists the `reasons`. A check answered `403` means `OPS_LISTEN_ADDR` names a host name that `ALLOWED_HOSTS` does not list. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container.
 

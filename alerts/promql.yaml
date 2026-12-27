@@ -1,4 +1,4 @@
-# Recommended alert rules for knell, the PromQL half: eight rules for
+# Recommended alert rules for knell, the PromQL half: nine rules for
 # Prometheus, or any ruler that reads Prometheus rules, and one commented rule
 # for several instances. alerts/logql.yaml is complementary: load both, each
 # into its own ruler.
@@ -82,19 +82,31 @@ groups:
             lasts. Check the container's file-descriptor limit and the rate of
             incoming connections.
 
-      # Three legs, three consequences. `failed` means the notice is late and
-      # retried. Either `dropped` means nothing will arrive. A full queue
-      # discarding an ended outage moves only the third leg.
+      # `failed` means that the notice is late, and knell keeps trying.
+      # `dropped` means that no notice of that outage will ever arrive.
       - alert: KnellNotifyFailing
         expr: >
           increase(knell_notifications_failed_total[15m]) > 0
-          or increase(knell_notifications_dropped_total[15m]) > 0
           or increase(knell_outage_records_dropped_total[15m]) > 0
         for: 0m
         labels:
           severity: warning
         annotations:
           summary: "knell on {{ $labels.instance }} failed or dropped a notification"
+
+      # The series exists only when a state folder is mounted.
+      - alert: KnellStateNotSaved
+        expr: time() - knell_state_saved_timestamp_seconds > 600
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "knell on {{ $labels.instance }} cannot write its state file"
+          description: >
+            knell still watches its beats, but a restart now would make it
+            forget what it saw and which notices still wait. Read its log for
+            the cause, and check the owner, the free space and the mount of
+            /data.
 
       # Set the window to your longest beat deadline (26h here).
       - alert: KnellRestartChurn

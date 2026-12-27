@@ -19,8 +19,7 @@ import (
 // statuses and bodies cannot place the configured webhook URL or a
 // credential-bearing path fragment in a delivery error, and that non-2xx
 // responses retain the typed errors retry classification depends on.
-// postAttempt is invoked directly because that is the exact error httpclient.Do
-// logs, without retry backoff or rate-limit waits.
+// attempt is invoked directly: post only puts the notice's name in front.
 func FuzzDeliveryErrorNeverCarriesWebhookURL(f *testing.F) {
 	// Seeds avoid secret-shaped keywords ("token", "secret", …): those trip
 	// the repo's secret scan even as fuzz seed data.
@@ -87,7 +86,7 @@ func assertDeliveryErrorHidesWebhookURL(t *testing.T, rawURL string, status int,
 		// regression — a non-2xx reported as a successful delivery, which
 		// silently disarms the switch — pass this target.
 		if requested && (status < 200 || status >= 300) {
-			t.Errorf("postAttempt status %d returned nil, want a typed status error", status)
+			t.Errorf("attempt status %d returned nil, want a typed status error", status)
 		}
 		return
 	}
@@ -210,7 +209,7 @@ func assertTypedStatusError(t *testing.T, gotErr error, requested bool, status i
 	}
 }
 
-// attemptAgainstStub performs one postAttempt against a stub transport that
+// attemptAgainstStub performs one attempt against a stub transport that
 // answers with status and body, reporting the resulting error and whether the
 // transport was reached at all (a fuzzed URL that no request can be built from
 // fails earlier, and then no status branch ran).
@@ -232,7 +231,7 @@ func attemptAgainstStub(t *testing.T, rawURL string, status int, body string) (r
 			Request:    r,
 		}, nil
 	})
-	_, err = d.postAttempt(t.Context(), []byte(`{"content":"fuzz"}`))
+	err = d.attempt(t.Context(), []byte(`{"content":"fuzz"}`))
 	return requested, err
 }
 
@@ -348,7 +347,7 @@ func FuzzRedirectResponsesNeverCarryLocationText(f *testing.F) {
 		if gotErr == nil {
 			// Every status here is a non-2xx, so a nil would report an
 			// undelivered notification as delivered.
-			t.Fatalf("postAttempt against a %d response returned nil, want a non-delivery error", status)
+			t.Fatalf("attempt against a %d response returned nil, want a non-delivery error", status)
 		}
 		needles := append(webhookNeedles(rawURL), locationNeedles(location)...)
 		subject := fmt.Sprintf("Location %q (status %d)", location, status)
@@ -372,7 +371,7 @@ func TestRedirectToACredentialHostKeepsOnlyTheReason(t *testing.T) {
 	err := attemptAgainstRedirectStub(t, rawURL, http.StatusTemporaryRedirect, "https://plainsegment.redirect.example/hooks/1")
 	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
 	if !ok || refused.Reason != httpclient.RedirectOtherOrigin {
-		t.Fatalf("postAttempt through a 307 to another host = %v, want httpclient's RedirectOtherOrigin refusal in its chain", err)
+		t.Fatalf("attempt through a 307 to another host = %v, want httpclient's RedirectOtherOrigin refusal in its chain", err)
 	}
 	if refused.Origin != "" {
 		t.Errorf("the recovered refusal keeps Origin %q, want none", refused.Origin)
@@ -400,7 +399,7 @@ func locationNeedles(location string) []string {
 	return withQuotedForms(needles)
 }
 
-// attemptAgainstRedirectStub performs one postAttempt against a stub transport
+// attemptAgainstRedirectStub performs one attempt against a stub transport
 // that answers every request with status and the given Location header,
 // reporting the resulting error. A stub rather than a listener because the
 // redirect machinery lives in http.Client, above the transport: this exercises
@@ -425,6 +424,6 @@ func attemptAgainstRedirectStub(t *testing.T, rawURL string, status int, locatio
 			Request:    r,
 		}, nil
 	})
-	_, err := d.postAttempt(t.Context(), []byte(`{"content":"fuzz"}`))
+	err := d.attempt(t.Context(), []byte(`{"content":"fuzz"}`))
 	return err
 }

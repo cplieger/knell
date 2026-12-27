@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -23,29 +22,18 @@ import (
 
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 )
 
-// attemptTimeout bounds each delivery attempt inside httpclient's retry loop, so
-// its expiry is retryable rather than extending the caller's own budget.
-const attemptTimeout = 10 * time.Second
+// SendBudget is the time limit of one delivery, which is one attempt: the
+// watcher owns the retries.
+const SendBudget = 10 * time.Second
 
 // MaxNodeNameBytes is the maximum UTF-8 byte length of NODE_NAME, enforced by
 // internal/config. The name is interpolated into every notice, so an
 // unbounded value would make Discord reject all of them.
 const MaxNodeNameBytes = 256
-
-// maxAttempts is the total delivery attempts per notification (httpclient
-// semantics: total, including the first).
-const maxAttempts = 3
-
-// SendBudget is the timeout of one delivery's retry context, which covers every
-// attempt and rate-limit wait once the notice is rendered.
-const SendBudget = maxAttempts*attemptTimeout + rateLimitMaxWait
-
-// rateLimitMaxWait caps one rate-limited attempt's wait, and is the wait used
-// whenever a 429 carries no positive Retry-After header.
-const rateLimitMaxWait = 30 * time.Second
 
 // maxErrorBodyBytes caps how much of a rejected response's body is read. Two
 // things are published from it and nothing else: the numeric "code" field when
@@ -80,10 +68,8 @@ type Discord struct {
 	// slot that RENDERS markdown (the content line, an embed field value).
 	// Escaping it again at a render site would publish the backslashes.
 	node string
-	// Fields only so a test can shorten them.
-	attemptTimeout   time.Duration
-	rateLimitMaxWait time.Duration
-	sendBudget       time.Duration
+	// budget is a field only so a test can shorten it.
+	budget time.Duration
 }
 
 var _ watch.Notifier = (*Discord)(nil)
@@ -92,7 +78,7 @@ var _ watch.Notifier = (*Discord)(nil)
 // observer instance in every message so multi-node deployments read as
 // distinct reports. proxy picks each request's proxy; nil dials direct.
 func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.URL, error)) *Discord {
-	client := httpclient.New(attemptTimeout+5*time.Second, httpclient.WithProxy(proxy))
+	client := httpclient.New(SendBudget+5*time.Second, httpclient.WithProxy(proxy))
 	// Follow only a same-origin hop, never one net/http would rewrite to another
 	// method: the webhook POST must not be replayed as a bodyless GET, nor sent
 	// with its credential path to another port. The policy also keeps that path
@@ -103,12 +89,10 @@ func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.
 		return follow(req, via)
 	}
 	return &Discord{
-		client:           client,
-		url:              webhookURL,
-		node:             escapeMarkdown(node),
-		attemptTimeout:   attemptTimeout,
-		rateLimitMaxWait: rateLimitMaxWait,
-		sendBudget:       SendBudget,
+		client: client,
+		url:    webhookURL,
+		node:   escapeMarkdown(node),
+		budget: SendBudget,
 	}
 }
 
@@ -266,65 +250,72 @@ func (d *Discord) message(n *notice) webhookMessage {
 
 // BeatMissing announces that a beat's deadline of silence has passed. The
 // wording names what to check without presuming the beat ever pinged, since
-// watch.Transition cannot distinguish "never wired up" from "pinged for weeks
-// and stopped".
-func (d *Discord) BeatMissing(ctx context.Context, id string, live watch.Transition) error {
+// an outage cannot distinguish "never wired up" from "pinged for weeks and
+// stopped".
+func (d *Discord) BeatMissing(ctx context.Context, id string, o state.Outage) error {
 	return d.post(ctx, "missing "+id, &notice{
 		kind:     kindMissing,
 		id:       id,
-		guidance: "Nothing has pinged it in time, so check the sender, its path to this observer, and that anything is pinging this beat id at all.",
-		at:       live.Observed,
-		fields:   liveFields(live),
+		guidance: restartClause(o.Restarted) + "Nothing has pinged it in time, so check the sender, its path to this observer, and that anything is pinging this beat id at all.",
+		at:       o.Observed,
+		fields:   liveFields(o),
 	})
 }
 
 // BeatRecovered announces the first ping after a missing alert.
-func (d *Discord) BeatRecovered(ctx context.Context, id string, live watch.Transition) error {
+func (d *Discord) BeatRecovered(ctx context.Context, id string, o state.Outage) error {
 	return d.post(ctx, "recovered "+id, &notice{
 		kind:     kindRecovered,
 		id:       id,
-		guidance: "Pings are arriving again. The outage is over.",
-		at:       live.Observed,
-		fields:   liveFields(live),
+		guidance: restartClause(o.Restarted) + "Pings are arriving again. The outage is over.",
+		at:       o.Observed,
+		fields:   liveFields(o),
 	})
 }
 
 // liveFields are the two facts both live notices carry.
-func liveFields(live watch.Transition) []embedField {
+func liveFields(o state.Outage) []embedField {
 	return []embedField{
-		{Name: "Silent for", Value: live.DownFor().Truncate(time.Second).String(), Inline: true},
-		{Name: "Silence began", Value: noticeTime(live.Started), Inline: true},
+		{Name: "Silent for", Value: o.Silence.Truncate(time.Second).String(), Inline: true},
+		{Name: "Silence began", Value: noticeTime(o.Started), Inline: true},
 	}
+}
+
+// restartClause explains why a silence can be shorter than its dates say.
+func restartClause(restarted bool) string {
+	if restarted {
+		return "knell was restarted during this silence and counts only the time it was listening. "
+	}
+	return ""
 }
 
 // BeatOutageHistory announces outages already over by the time this observer
 // could send anything, in one past-tense message per call. outages must be
 // non-empty and ascend by recovery point (guaranteed by watch).
-func (d *Discord) BeatOutageHistory(ctx context.Context, id string, outages []watch.Outage) error {
+func (d *Discord) BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error {
 	return d.post(ctx, "history "+id, historyNotice(id, outages))
 }
 
-// historyNotice renders the history notice for id. The lateness clause comes
-// from watch's delivery blame rather than being guessed here.
-func historyNotice(id string, outages []watch.Outage) *notice {
+// historyNotice renders the history notice for id.
+func historyNotice(id string, outages []state.Outage) *notice {
 	last := outages[len(outages)-1]
-	n := &notice{kind: kindHistory, id: id, at: last.Recovered}
+	n := &notice{kind: kindHistory, id: id, at: last.Observed}
 	if len(outages) == 1 {
-		n.guidance = lateClause(last.Undelivered)
+		n.guidance = restartClause(last.Restarted) + lateClause(last.Told)
 		n.fields = []embedField{
-			{Name: "Was missing for", Value: last.DownFor().Truncate(time.Second).String(), Inline: true},
+			{Name: "Was missing for", Value: last.Silence.Truncate(time.Second).String(), Inline: true},
 			{Name: "Silence began", Value: noticeTime(last.Started), Inline: true},
-			{Name: "Recovered at", Value: noticeTime(last.Recovered), Inline: true},
-			{Name: "Delivery", Value: deliveryBlame(outages), Inline: true},
+			{Name: "Recovered at", Value: noticeTime(last.Observed), Inline: true},
+			{Name: "Told before", Value: toldWords[last.Told], Inline: true},
 		}
 		return n
 	}
 	n.guidance = batchLateClause(outages)
 	n.fields = []embedField{
 		{Name: "Outages", Value: strconv.Itoa(len(outages)), Inline: true},
-		{Name: "Longest outage", Value: watch.LongestOutage(outages).Truncate(time.Second).String(), Inline: true},
-		{Name: "Last recovered at", Value: noticeTime(last.Recovered), Inline: true},
-		{Name: "Delivery", Value: deliveryBlame(outages), Inline: true},
+		{Name: "Longest outage", Value: state.Longest(outages).Truncate(time.Second).String(), Inline: true},
+		{Name: "Last recovered at", Value: noticeTime(last.Observed), Inline: true},
+		{Name: "Told before", Value: toldSplit(outages), Inline: true},
 	}
 	return n
 }
@@ -358,81 +349,61 @@ func escapeMarkdown(s string) string {
 	return markdownEscaper.Replace(s)
 }
 
-// lateClause explains why one ended outage is reported after the fact.
-func lateClause(undelivered bool) string {
-	if undelivered {
-		return "This notice is late because delivery was delayed, so check the webhook."
-	}
-	return "This notice is late because no delivery was ever attempted for it, so the webhook is not the place to look."
-}
-
-// batchLateClause explains why a whole run of ended outages is reported after
-// the fact. A mixed batch names both counts rather than picking a majority and
-// stating something false about the rest.
-func batchLateClause(outages []watch.Outage) string {
-	switch total, undelivered := len(outages), countUndelivered(outages); undelivered {
-	case total:
-		return "Delivery was delayed for every outage, so check the webhook."
-	case 0:
-		return "No delivery was ever attempted for any of them, so the webhook is not the place to look."
+// lateClause says what the channel knew of an ended outage before this notice.
+func lateClause(told state.Told) string {
+	switch told {
+	case state.ToldYes:
+		return "You were told when it began."
+	case state.ToldPerhaps:
+		return "An earlier notice of it failed or may not have arrived, so check the webhook."
 	default:
-		return fmt.Sprintf(
-			"Delivery was delayed for %d of them, so check the webhook. For the other %d, no delivery was ever attempted.",
-			undelivered, total-undelivered,
-		)
+		return "No notice of it was attempted before this one, so the webhook is not the place to look."
 	}
 }
 
-// deliveryBlame is the same delivery split as a compact field value.
-// lateClause and batchLateClause own the SENTENCE an operator acts on, so a
-// change to what the split means belongs in all three.
-func deliveryBlame(outages []watch.Outage) string {
-	total, undelivered := len(outages), countUndelivered(outages)
-	if total == 1 {
-		if undelivered == 1 {
-			return "refused"
+// batchLateClause is lateClause for a run of ended outages.
+func batchLateClause(outages []state.Outage) string {
+	if countTold(outages, state.ToldPerhaps) > 0 {
+		return "Earlier notices failed or may not have arrived, so check the webhook."
+	}
+	return "The webhook is not the place to look, because no notice of them has failed."
+}
+
+var toldWords = [...]string{state.ToldNo: "not attempted", state.ToldPerhaps: "perhaps", state.ToldYes: "yes"}
+
+// toldSplit counts the outages by what was told of them, such as "1 yes, 3 not
+// attempted".
+func toldSplit(outages []state.Outage) string {
+	var parts []string
+	for _, told := range []state.Told{state.ToldYes, state.ToldPerhaps, state.ToldNo} {
+		if n := countTold(outages, told); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, toldWords[told]))
 		}
-		return "never attempted"
 	}
-	switch undelivered {
-	case total:
-		return "all refused"
-	case 0:
-		return "none attempted"
-	default:
-		return fmt.Sprintf("%d refused, %d never attempted", undelivered, total-undelivered)
-	}
+	return strings.Join(parts, ", ")
 }
 
-// countUndelivered counts the outages whose own delivery was refused.
-func countUndelivered(outages []watch.Outage) int {
-	var undelivered int
+func countTold(outages []state.Outage, told state.Told) int {
+	n := 0
 	for _, o := range outages {
-		if o.Undelivered {
-			undelivered++
+		if o.Told == told {
+			n++
 		}
 	}
-	return undelivered
+	return n
 }
 
-// post delivers one notice, retrying transient failures. The webhook URL never
-// appears in returned errors or logs: the two places remote text could enter
-// are reduced structurally rather than filtered (safeTransportError renders
-// none of its cause, statusDetail projects the blamed paths onto this
-// package's own field names).
+// post makes one attempt to deliver the notice. The webhook URL never appears in
+// a returned error: the two places remote text could enter are reduced
+// structurally rather than filtered (safeTransportError renders none of its
+// cause, statusDetail projects the blamed paths onto this package's own field
+// names). A rate limit's wait stays readable in the chain, as httpclient's
+// StatusError.RetryAfter.
 func (d *Discord) post(ctx context.Context, label string, n *notice) error {
 	body, _ := json.Marshal(d.message(n))
-	ctx, cancel := httpclient.ContextWithDefaultTimeout(ctx, d.sendBudget)
+	ctx, cancel := context.WithTimeout(ctx, d.budget)
 	defer cancel()
-	_, err := httpclient.Do(ctx, func(ctx context.Context) (struct{}, error) {
-		return d.postAttempt(ctx, body)
-	}, httpclient.WithLabel("discord webhook "+label), httpclient.WithMaxAttempts(maxAttempts),
-		// Retryable so httpclient does not classify this bound's expiry as terminal.
-		httpclient.WithAttemptTimeout(d.attemptTimeout),
-		httpclient.WithRateLimitRetry(d.rateLimitMaxWait),
-		// watch already logs the terminal verdict; keep httpclient's own line at Debug.
-		httpclient.WithExhaustedLevel(slog.LevelDebug))
-	if err != nil {
+	if err := d.attempt(ctx, body); err != nil {
 		return fmt.Errorf("delivering %s notification: %w", label, err)
 	}
 	return nil
@@ -447,9 +418,8 @@ func safeTransportError(err error) error {
 	// went quiet after accepting).
 	phrase := "webhook transport failed"
 	te := transportError{
-		canceled:  errors.Is(cause, context.Canceled),
-		deadline:  errors.Is(cause, context.DeadlineExceeded),
-		transient: httpclient.IsTransient(cause),
+		canceled: errors.Is(cause, context.Canceled),
+		deadline: errors.Is(cause, context.DeadlineExceeded),
 	}
 	if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](cause); ok {
 		// Reason only: Origin is the hop target's, which a relay holding the
@@ -493,24 +463,17 @@ func proxyConnectPhrase(reason httpclient.ProxyConnectReason) string {
 }
 
 // transportError is a transport failure whose message is knell's alone and
-// whose chain holds no byte of the cause: errors.Is answers for cancellation
-// and deadline, httpclient.IsTransient reads the transient verdict through the
-// Transient interface, and errors.AsType finds httpclient's redirect refusal
-// with its Reason and no Origin.
+// whose chain holds no byte of the cause: errors.Is answers for cancellation and
+// deadline, and errors.AsType finds httpclient's redirect refusal with its Reason
+// and no Origin.
 type transportError struct {
-	redirect  *httpclient.RedirectRefusedError
-	phrase    string
-	canceled  bool
-	deadline  bool
-	transient bool
+	redirect *httpclient.RedirectRefusedError
+	phrase   string
+	canceled bool
+	deadline bool
 }
 
-var _ httpclient.Transient = transportError{}
-
 func (e transportError) Error() string { return e.phrase }
-
-// IsTransient is httpclient.IsTransient of the cause, decided at construction.
-func (e transportError) IsTransient() bool { return e.transient }
 
 func (e transportError) Is(target error) bool {
 	return (e.canceled && target == context.Canceled) ||
@@ -524,25 +487,23 @@ func (e transportError) Unwrap() error {
 	return e.redirect
 }
 
-// postAttempt performs one delivery attempt: request construction, transport
-// call, and response cleanup, leaving the verdict to deliveryError. Every
-// error it returns is URL-free by construction.
-func (d *Discord) postAttempt(ctx context.Context, body []byte) (struct{}, error) {
+// attempt posts body once. Every error it returns is URL-free by construction.
+func (d *Discord) attempt(ctx context.Context, body []byte) error {
 	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, d.url.Reveal(), bytes.NewReader(body))
 	if reqErr != nil {
 		// The raw error would embed the URL; report the cause only.
-		return struct{}{}, fmt.Errorf("building webhook request: %w", httpclient.LogSafeError(reqErr))
+		return fmt.Errorf("building webhook request: %w", httpclient.LogSafeError(reqErr))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 	req.URL.RawQuery = withWait(req.URL.RawQuery)
 	resp, doErr := d.client.Do(req) //nolint:bodyclose // closed via the deferred httpclient.DrainClose below
 	if doErr != nil {
-		return struct{}{}, safeTransportError(doErr)
+		return safeTransportError(doErr)
 	}
 	// Drain up to 64 KiB and close so the connection can be reused.
 	defer httpclient.DrainClose(resp.Body)
-	return struct{}{}, deliveryError(resp, d.url)
+	return deliveryError(resp, d.url)
 }
 
 // withWait sets wait=true in a webhook URL's query. Without it Discord answers
@@ -562,36 +523,11 @@ func withWait(query string) string {
 	return strings.Join(append(pairs, "wait=true"), "&")
 }
 
-// deliveryError reports what a response says about delivery: nil for success
-// (exactly 2xx), otherwise CheckStatus's typed error plus whatever knell
-// can safely add, so httpclient.Do can still classify a retryable status and the
-// 429 wait. A 5xx other than a gateway answer (502, 503, 504) is marked
-// Permanent: it can come after Discord posted the message, and the webhook
-// takes no idempotency key, so the call does not repeat it and leaves the
-// re-send to the watch sweep.
-func deliveryError(resp *http.Response, webhookURL masked.Secret) error {
-	err := statusVerdict(resp, webhookURL)
-	if err != nil && resp.StatusCode >= 500 && !gatewayStatus(resp.StatusCode) {
-		return httpclient.Permanent(err)
-	}
-	return err
-}
-
-// gatewayStatus reports the 5xx answers knell retries within the call, as it
-// retries an attempt timeout.
-func gatewayStatus(code int) bool {
-	switch code {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return true
-	}
-	return false
-}
-
-// statusVerdict is deliveryError before the 5xx split: nil for exactly 2xx,
-// otherwise CheckStatus's typed error and knell's safe detail. The webhook
+// deliveryError is nil for exactly 2xx, otherwise CheckStatus's typed error and
+// knell's safe detail. The webhook
 // URL's components are split out only here, on a rejection, so no plain copy
 // of them outlives the call.
-func statusVerdict(resp *http.Response, webhookURL masked.Secret) error {
+func deliveryError(resp *http.Response, webhookURL masked.Secret) error {
 	statusErr := httpclient.CheckStatus(resp)
 	if statusErr == nil {
 		return nil

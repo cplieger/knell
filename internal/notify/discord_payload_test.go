@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/knell/internal/watch"
+	"github.com/cplieger/knell/internal/state"
 )
 
 // Discord's documented limits on one Execute Webhook payload. Every count is
@@ -193,17 +193,17 @@ func noticeShapes(t *testing.T, id string) map[string]func(*Discord) error {
 	t.Helper()
 
 	started := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
-	live := watch.Transition{Started: started, Observed: started.Add(37 * time.Minute)}
-	one := watch.Outage{Started: started, Recovered: started.Add(12 * time.Minute), Undelivered: true}
-	other := watch.Outage{Started: started, Recovered: started.Add(47 * time.Minute)}
+	live := state.Outage{Started: started, Observed: started.Add(37 * time.Minute), Silence: 37 * time.Minute}
+	one := state.Outage{Started: started, Observed: started.Add(12 * time.Minute), Silence: 12 * time.Minute, Told: state.ToldPerhaps}
+	other := state.Outage{Started: started, Observed: started.Add(47 * time.Minute), Silence: 47 * time.Minute}
 	return map[string]func(*Discord) error{
 		"missing":   func(d *Discord) error { return d.BeatMissing(t.Context(), id, live) },
 		"recovered": func(d *Discord) error { return d.BeatRecovered(t.Context(), id, live) },
 		"history one": func(d *Discord) error {
-			return d.BeatOutageHistory(t.Context(), id, []watch.Outage{one})
+			return d.BeatOutageHistory(t.Context(), id, []state.Outage{one})
 		},
 		"history several": func(d *Discord) error {
-			return d.BeatOutageHistory(t.Context(), id, []watch.Outage{one, other})
+			return d.BeatOutageHistory(t.Context(), id, []state.Outage{one, other})
 		},
 	}
 }
@@ -330,14 +330,14 @@ func TestNoticeEmbedOmitsTypeAndURL(t *testing.T) {
 	}
 }
 
-// TestLiveNoticeTimestampsTheObservation pins WHICH of watch.Transition's two
+// TestLiveNoticeTimestampsTheObservation pins WHICH of the outage's two
 // instants the card is stamped with. Both are present on the value, so a swap
 // is invisible in every other assertion.
 func TestLiveNoticeTimestampsTheObservation(t *testing.T) {
 	t.Parallel()
 
 	started := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
-	live := watch.Transition{Started: started, Observed: started.Add(37 * time.Minute)}
+	live := state.Outage{Started: started, Observed: started.Add(37 * time.Minute), Silence: 37 * time.Minute}
 	for name, send := range map[string]func(*Discord) error{
 		"missing":   func(d *Discord) error { return d.BeatMissing(t.Context(), "api", live) },
 		"recovered": func(d *Discord) error { return d.BeatRecovered(t.Context(), "api", live) },

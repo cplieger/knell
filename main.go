@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/notify"
 	"github.com/cplieger/knell/internal/obs"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 	"github.com/cplieger/knell/internal/webapi"
 )
@@ -52,6 +53,10 @@ var version = "dev"
 // loadConfig is a seam over config.Load so a test can hold configuration
 // loading open after run has captured its boot baseline.
 var loadConfig = config.Load
+
+// stateDir is where an operator mounts the folder of knell's memory. It is a
+// variable so a test can point it elsewhere.
+var stateDir = "/data"
 
 // beforeServe is a seam a test uses to land a stop between the binds and
 // RunWithOps, or to wrap the ping listener there.
@@ -157,8 +162,10 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
+	memory, closeMemory := openMemory(ctx)
+	defer closeMemory()
 	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, loops,
-		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart)
+		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart, memory)
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
@@ -256,6 +263,23 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		return withWatchResult(stopBeforeServing(st, watcher.StopAccepting, watcherDone, err), watchResult)
 	}
 	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
+}
+
+// openMemory reads what an earlier knell knew. No fault here stops the start: a
+// knell that cannot remember still watches.
+func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func()) {
+	file, restored, err := state.Open(ctx, stateDir)
+	if errors.Is(err, state.ErrNoFolder) {
+		slog.Info("state.folder.absent", "folder", stateDir, "effect", "knell forgets everything at a restart")
+		return watch.Memory{}, func() {}
+	}
+	obs.InitState()
+	if err != nil {
+		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "knell watches but forgets everything at a restart", "error", err)
+		return watch.Memory{}, func() {}
+	}
+	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
+	return watch.Memory{Restored: restored, Save: file.Save}, file.Close
 }
 
 // withWatchResult joins the watch loop's own error to err once the loop has

@@ -2,13 +2,17 @@
 
 This page explains how knell decides a beat is missing, which notices it sends and when, and how its HTTP endpoints answer. It is for operators who want to know exactly what a notice means or why a ping was refused.
 
-## Deadlines start at boot
+## What counts as silence
 
-Every beat's deadline counts from the moment knell starts. A beat that never pings at all is reported missing one deadline after start, so a restart can never quietly disarm the switch.
+A beat is missing once knell has listened for longer than its deadline and heard nothing. Silence counts from the beat's last ping, or from knell's first start for a beat that has never pinged. A job that never checks in is therefore reported one deadline after knell starts.
 
-The other side of this is that every restart re-arms each beat's full deadline. A knell instance that restarts more often than a beat's deadline never reports that beat. The `KnellRestartChurn` alert rule in [Monitoring and alerts](monitoring.md) covers this case.
+Time when knell itself did not run is not silence, because nobody listened. With a [state folder](configuration.md#the-state-folder), the silence goes on after a restart from where it stood. If knell is down for two hours, no beat turns late because of it, and a weekly job is still reported after a week of silence. A notice about such an outage says that knell was restarted, because its silence is then shorter than the time between its dates.
 
-knell checks every beat every 15 seconds. That check is called a sweep below.
+Without a state folder, every start gives each beat its full deadline again. A knell that restarts more often than a beat's deadline then never reports that beat. The `KnellRestartChurn` alert rule in [Monitoring and alerts](monitoring.md) covers this case.
+
+knell measures silence with a clock that a wrong or corrected date does not change. Dates appear only in the text of a notice.
+
+knell looks at every beat every 15 seconds.
 
 ## The notices
 
@@ -16,33 +20,41 @@ A live outage and one that is already over are reported differently. No notice a
 
 ### Missing
 
-knell sends a missing notice when a beat first passes its deadline. With `MISSING_REPEAT` unset, blank or 0, that is the only notice for the live outage. With a positive duration, the notice repeats as described below. If delivery fails, because Discord or the network is down, the next sweep tries again, about every 15 seconds, until one send succeeds or the beat pings again. The beat is marked notified only after a delivered send.
+knell sends a missing notice when a beat passes its deadline. With `MISSING_REPEAT` unset, blank or 0, that is the only notice for the live outage. With a positive duration, the notice repeats as described below.
 
-With `MISSING_REPEAT` set to a positive duration, knell sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far. A failed repeat is retried on the next sweep. A repeat lost to a shutdown is not logged as a lost notice, because the first notice for that outage was delivered.
+With `MISSING_REPEAT` set to a positive duration, knell sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far.
 
 ### Recovered
 
-knell sends a recovered notice on the first accepted ping after a missing notice. Delivery makes up to three attempts, waiting a little longer and adding a small random delay between attempts. It also honors Discord's `Retry-After` value on a rate limit. A recovered notice is sent once. If those attempts fail, nothing retries it and it never arrives. It then counts on `knell_notifications_dropped_total{kind="recovered"}`, not as a failure you can wait out.
+knell sends a recovered notice on the first accepted ping after a missing notice that arrived. It keeps trying until this one has arrived too. If the beat goes missing again before that, the old outage is reported in a history notice, so that no message says "recovered" about a beat that is missing.
 
 ### Outage history
 
-An outage that starts while an earlier missing notice is still waiting gets its own record, so it is never merged into the earlier one and lost. A record whose outage ended before it could be delivered is reported once, in the past tense. The notice says why it is late:
+An outage that ended before its missing notice arrived is reported once, in the past tense. The notice says what was told of it before:
 
-- "delivery was delayed" means sends failed, so check the webhook.
-- "no delivery was ever attempted" means no sweep saw the outage before a ping ended it, or a sweep deferred it, so the webhook is not the place to look.
+- "not attempted" means the outage was over before knell looked, so the webhook is not the place to look.
+- "perhaps" means an earlier notice failed, or knell stopped before the answer came. Check the webhook.
+- "yes" means that its missing notice arrived.
 
-The second wording is used only while nothing about that outage has failed to send. A history notice that fails and is retried carries the webhook wording when it arrives. It never vouches for a webhook that just refused it.
+Several ended outages of one beat become one card with their number, the longest one, the last recovery time and how many of them were told before. No recovered notice follows for them.
 
-Several ended outages for one beat become one summary card. It shows the number of outages, the longest one, the last recovery time and how many were delayed or never attempted. It is delivered in a single sweep, so a live outage queued behind a full backlog waits one sweep, not one per record. Because the notice says these outages are over, no recovered notice follows for them.
+### When a notice fails
 
-### Queued records
+Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as Discord asks for in `Retry-After`, up to 60 seconds. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
 
-Each beat queues up to 8 outage records and reports them oldest first. When a beat's queue is full, the newest record is not queued, and the result depends on the outage:
+The beat whose last attempt is longest ago goes first. For one beat, an outage that still runs and that nobody knows of goes before everything older, so an old notice that keeps failing never holds up a new one.
 
-- An outage a ping has already ended is dropped for good. Its record was the last trace of it, so no notice for it will ever arrive. `knell_outage_records_dropped_total{beat}` goes up by one and knell logs one warning for that outage. Rebuild the missed window from `knell_beat_last_seen_timestamp_seconds`.
-- An outage still in progress loses nothing. `knell_beat_outages_total{beat}` already counted it, and it is queued and delivered once a slot opens. The full queue only delays the notice until a slot opens, so knell logs it at `debug` and moves no delivery counter.
+### How many outages wait
 
-A stop discards whatever is still queued. Each lost notice is logged with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
+Each beat keeps up to 8 ended outages until they are told. When one more ends, that newest one is dropped, because the oldest ones are the ones to act on. No notice of it will ever arrive. `knell_outage_records_dropped_total{beat}` goes up by one and knell logs one warning with both dates of the outage. An outage that still runs is never dropped.
+
+## What a restart keeps
+
+With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what was told of each. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, the outage is told again at worst, never lost.
+
+knell writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If knell is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
+
+Without a state folder, a stop discards what still waits. Each lost notice is logged with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
 
 ### The webhook URL stays secret
 
@@ -66,7 +78,7 @@ The webhook URL is treated as a credential. It never appears in a log line or an
 | --- | --- |
 | `204` | The ping was recorded |
 | `400` | `non_canonical_path`: the URL has a repeated slash, a `.` or `..` segment written plain or percent-encoded, a `\` written plain or percent-encoded, or a segment holding a percent-encoded `/`. `idempotency_key_unsupported`: the ping carries an `Idempotency-Key` header, and nothing is recorded |
-| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept, or the ping carries more than one `Authorization` header |
+| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that knell kept, or the ping carries more than one `Authorization` header. The `BEAT_TOKENS lines dropped` warning at the start names each line knell could not use |
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
 | `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4.0 and earlier |
 | `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |

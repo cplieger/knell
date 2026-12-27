@@ -1,0 +1,303 @@
+package state
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/filesafe"
+)
+
+var saved = time.Date(2026, 12, 27, 20, 0, 0, 0, time.UTC)
+
+func sample() map[string]Beat {
+	seen := saved.Add(-3 * time.Hour)
+	return map[string]Beat{
+		"quiet": {LastSeen: seen, Silence: time.Minute},
+		"busy": {
+			LastSeen: seen, Silence: 2 * time.Hour, RemindIn: 5 * time.Minute, Restarted: true,
+			Running: &Outage{Started: seen, Silence: 2 * time.Hour, Told: ToldPerhaps, Restarted: true},
+			Ended: []Outage{
+				{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Told: ToldYes},
+				{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour},
+			},
+		},
+	}
+}
+
+func mustOpen(t *testing.T, dir string) (*File, map[string]Beat) {
+	t.Helper()
+	f, beats, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("Open = %v", err)
+	}
+	return f, beats
+}
+
+func TestWhatWasSavedComesBack(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f, beats := mustOpen(t, dir)
+	if len(beats) != 0 {
+		t.Errorf("a new folder holds %v, want nothing", beats)
+	}
+	want := sample()
+	if err := f.Save(want, saved); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	f, got := mustOpen(t, dir)
+	defer f.Close()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("read back %+v, want %+v", got, want)
+	}
+	info, err := os.Stat(filepath.Join(dir, fileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("mode of the file = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// The file is a promise to later versions, so its form is pinned as text.
+func TestTheFormOfTheFile(t *testing.T) {
+	t.Parallel()
+	const text = `{
+  "saved_at": "2026-12-27T20:00:00Z",
+  "beats": {
+    "job": {
+      "last_seen_at": "2026-12-27T17:00:00Z",
+      "running": {
+        "started_at": "2026-12-27T17:00:00Z",
+        "silence_ns": 7200000000000,
+        "told": "yes"
+      },
+      "ended": [
+        {
+          "started_at": "2026-12-27T15:00:00Z",
+          "ended_at": "2026-12-27T16:00:00Z",
+          "silence_ns": 3600000000000,
+          "told": "no",
+          "restarted": true
+        }
+      ],
+      "silence_ns": 7200000000000,
+      "remind_in_ns": 1000000000
+    }
+  },
+  "version": 1
+}
+`
+	seen := saved.Add(-3 * time.Hour)
+	want := map[string]Beat{"job": {
+		LastSeen: seen, Silence: 2 * time.Hour, RemindIn: time.Second,
+		Running: &Outage{Started: seen, Silence: 2 * time.Hour, Told: ToldYes},
+		Ended:   []Outage{{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Restarted: true}},
+	}}
+	got, err := encode(want, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != text {
+		t.Errorf("file =\n%s\nwant\n%s", got, text)
+	}
+	if beats, err := decode([]byte(text)); err != nil || !reflect.DeepEqual(beats, want) {
+		t.Errorf("decode = %+v, %v, want %+v", beats, err, want)
+	}
+}
+
+func TestNoFolderIsNoMemory(t *testing.T) {
+	t.Parallel()
+	if _, _, err := Open(t.Context(), filepath.Join(t.TempDir(), "absent")); !errors.Is(err, ErrNoFolder) {
+		t.Errorf("Open of an absent folder = %v, want ErrNoFolder", err)
+	}
+	var none *File
+	none.Close()
+}
+
+func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"cut off":            `{"saved_at": "2026-12-27T20:00:00Z", "beats": {"jo`,
+		"empty":              "",
+		"another form":       `{"beats": []}`,
+		"no version":         `{"beats": {}}`,
+		"a word for told":    `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "running": {"started_at": "2026-12-27T17:00:00Z", "told": "maybe"}}}}`,
+		"a negative silence": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": -1}}}`,
+		"a silence too long": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": 9000000000000000000}}}`,
+		"no date":            `{"version": 1, "beats": {"a": {"silence_ns": 1}}}`,
+		"an end without one": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [{"started_at": "2026-12-27T17:00:00Z"}]}}}`,
+		"too many ended":     `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [` + strings.TrimSuffix(strings.Repeat(`{"started_at": "2026-12-27T17:00:00Z", "ended_at": "2026-12-27T18:00:00Z"},`, MaxEnded+1), ",") + `]}}}`,
+		"far too large":      strings.Repeat(" ", maxFileBytes+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			write(t, dir, fileName, content)
+			write(t, dir, brokenName, "an older one")
+			f, beats := mustOpen(t, dir)
+			defer f.Close()
+			if len(beats) != 0 {
+				t.Errorf("beats = %v, want none", beats)
+			}
+			if got := read(t, dir, brokenName); got != content {
+				t.Errorf("%s holds %d bytes, want the broken file's %d", brokenName, len(got), len(content))
+			}
+			if err := f.Save(sample(), saved); err != nil {
+				t.Errorf("Save after a broken file = %v", err)
+			}
+		})
+	}
+}
+
+// Whatever knell cannot judge stays as it is.
+func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	newer := `{"version": 2, "beats": {}}`
+	for name, prepare := range map[string]func(t *testing.T, dir string){
+		"a file from a newer knell": func(t *testing.T, dir string) { write(t, dir, fileName, newer) },
+		"a link": func(t *testing.T, dir string) {
+			write(t, dir, "elsewhere", "{")
+			if err := os.Symlink("elsewhere", filepath.Join(dir, fileName)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a folder in its place": func(t *testing.T, dir string) {
+			if err := os.Mkdir(filepath.Join(dir, fileName), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			prepare(t, dir)
+			before := listing(t, dir)
+			f, _, err := Open(t.Context(), dir)
+			if err == nil {
+				f.Close()
+				t.Fatal("Open took it")
+			}
+			if errors.Is(err, ErrNoFolder) || strings.Contains(err.Error(), dir) {
+				t.Errorf("error = %v, want one that is not ErrNoFolder and names no path", err)
+			}
+			if after := listing(t, dir); after != before {
+				t.Errorf("the folder changed from %q to %q", before, after)
+			}
+		})
+	}
+}
+
+func TestASecondKnellIsRefusedUntilTheFirstEnds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	first, _ := mustOpen(t, dir)
+	if _, _, err := Open(t.Context(), dir); !errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("a second Open = %v, want ErrLeaseHeld", err)
+	}
+	first.Close()
+	second, _ := mustOpen(t, dir)
+	second.Close()
+}
+
+func TestSaveReportsAFolderThatIsGone(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := mustOpen(t, dir)
+	defer f.Close()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(sample(), saved); err == nil {
+		t.Error("Save into a folder that is gone = nil, want an error")
+	}
+}
+
+func TestLongest(t *testing.T) {
+	t.Parallel()
+	if got := Longest(nil); got != 0 {
+		t.Errorf("Longest(nil) = %s, want 0", got)
+	}
+	if got := Longest([]Outage{{Silence: time.Minute}, {Silence: time.Hour}, {Silence: time.Second}}); got != time.Hour {
+		t.Errorf("Longest = %s, want 1h", got)
+	}
+}
+
+// FuzzDecode gives decode what a damaged disk or a curious hand can leave. What
+// it accepts is within every bound the watcher relies on, and comes back the
+// same after a save.
+func FuzzDecode(f *testing.F) {
+	good, err := encode(sample(), saved)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(good)
+	f.Add(good[:len(good)/2])
+	f.Add([]byte(`{"version": 1, "beats": {"": {"last_seen_at": "0001-01-02T00:00:00Z"}}}`))
+	f.Add([]byte(`{"version": 1, "version": 2, "beats": null}`))
+	f.Add([]byte(`{"version": 1e0, "beats": {"a": null}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		beats, err := decode(data)
+		if err != nil {
+			return
+		}
+		for id, b := range beats {
+			if b.Silence < 0 || b.Silence > maxSilence || b.RemindIn < 0 || len(b.Ended) > MaxEnded || b.LastSeen.IsZero() {
+				t.Fatalf("decode accepted %q: %+v", id, b)
+			}
+		}
+		again, err := encode(beats, saved)
+		if err != nil {
+			t.Skip() // a year json cannot write
+		}
+		if back, err := decode(again); err != nil || len(back) != len(beats) {
+			t.Fatalf("a saved memory does not read back: %v", err)
+		}
+	})
+}
+
+func write(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// listing is every name in dir with its type and content, the lock file aside.
+func listing(t *testing.T, dir string) string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		if e.Name() == lockName {
+			continue
+		}
+		b.WriteString(e.Name() + " " + e.Type().String())
+		if e.Type().IsRegular() {
+			b.WriteString(" " + read(t, dir, e.Name()))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}

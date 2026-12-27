@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/obs"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 )
 
@@ -1084,15 +1085,15 @@ func (c *fakeClock) advance(d time.Duration) {
 // below assert on the exposition, which is the operator-visible ground truth.
 type deliveringNotifier struct{}
 
-func (*deliveringNotifier) BeatMissing(context.Context, string, watch.Transition) error {
+func (*deliveringNotifier) BeatMissing(context.Context, string, state.Outage) error {
 	return nil
 }
 
-func (*deliveringNotifier) BeatRecovered(context.Context, string, watch.Transition) error {
+func (*deliveringNotifier) BeatRecovered(context.Context, string, state.Outage) error {
 	return nil
 }
 
-func (*deliveringNotifier) BeatOutageHistory(context.Context, string, []watch.Outage) error {
+func (*deliveringNotifier) BeatOutageHistory(context.Context, string, []state.Outage) error {
 	return nil
 }
 
@@ -1164,7 +1165,7 @@ func newShutdownHarness(t *testing.T, id string) (http.Handler, func(), *fakeClo
 		t.Fatal(err)
 	}
 	watcher, err := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, loops,
-		watch.Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start)
+		watch.Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start, watch.Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}
