@@ -19,7 +19,7 @@ func sample() map[string]Beat {
 	return map[string]Beat{
 		"quiet": {LastSeen: seen, Silence: time.Minute},
 		"busy": {
-			LastSeen: seen, Silence: 2 * time.Hour, RemindIn: 5 * time.Minute, Restarted: true,
+			LastSeen: seen, Silence: 2 * time.Hour, RemindIn: 5 * time.Minute,
 			Running: new(ToldPerhaps),
 			Ended: []Outage{
 				{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Told: ToldYes},
@@ -103,8 +103,30 @@ func TestTheFormOfTheFile(t *testing.T) {
 	if string(got) != text {
 		t.Errorf("file =\n%s\nwant\n%s", got, text)
 	}
-	if beats, err := decode([]byte(text)); err != nil || !reflect.DeepEqual(beats, want) {
+	if beats, err := decode([]byte(text), saved.Add(staleAfter)); err != nil || !reflect.DeepEqual(beats, want) {
 		t.Errorf("decode = %+v, %v, want %+v", beats, err, want)
+	}
+}
+
+// Saves can fail for days. What such a file says of a running outage is then
+// told again, because the beat can have come back meanwhile.
+func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
+	t.Parallel()
+	for told, want := range map[Told]Told{ToldNo: ToldNo, ToldPerhaps: ToldPerhaps, ToldYes: ToldPerhaps} {
+		data, err := encode(map[string]Beat{"job": {LastSeen: saved, Running: &told}, "quiet": {LastSeen: saved}}, saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beats, err := decode(data, saved.Add(staleAfter+time.Second))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := *beats["job"].Running; got != want {
+			t.Errorf("told %s in an old file reads as %s, want %s", told, got, want)
+		}
+		if beats["quiet"].Running != nil {
+			t.Error("a beat without an outage got one")
+		}
 	}
 }
 
@@ -243,7 +265,7 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(`{"version": 1, "version": 2, "beats": null}`))
 	f.Add([]byte(`{"version": 1e0, "beats": {"a": null}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		beats, err := decode(data)
+		beats, err := decode(data, saved)
 		if err != nil {
 			return
 		}
@@ -256,7 +278,7 @@ func FuzzDecode(f *testing.F) {
 		if err != nil {
 			t.Skip() // a year json cannot write
 		}
-		if back, err := decode(again); err != nil || len(back) != len(beats) {
+		if back, err := decode(again, saved); err != nil || len(back) != len(beats) {
 			t.Fatalf("a saved memory does not read back: %v", err)
 		}
 	})

@@ -113,22 +113,30 @@ tests:
                 exists for a wedged sender or a Discord outage, so route it to
                 a different receiver or drop it.
 
-  - name: each of the two notification legs pages on its own
+  - name: each of the two notification legs pages on its own, one attempt made good does not
     interval: 1m
     input_series:
       - series: 'knell_notifications_failed_total{job="knell", instance="a", kind="missing"}'
+        values: "0 4+4x8 36x30"
+      - series: 'knell_notifications_sent_total{job="knell", instance="a", kind="missing"}'
+        values: "0x40"
+      - series: 'knell_notifications_failed_total{job="knell", instance="b", kind="missing"}'
         values: "0 1 1x30"
+      - series: 'knell_notifications_sent_total{job="knell", instance="b", kind="missing"}'
+        values: "0 0 1x30"
       - series: 'knell_outage_records_dropped_total{job="knell", instance="c", beat="backup"}'
         values: "0 1 1x30"
     alert_rule_test:
       - eval_time: 2m
+        alertname: KnellNotifyFailing
+        exp_alerts: []
+      - eval_time: 4m
         alertname: KnellNotifyFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               job: knell
               instance: a
-              kind: missing
             exp_annotations:
               summary: "knell on a failed or dropped a notification"
           - exp_labels:
@@ -162,10 +170,9 @@ tests:
             exp_annotations:
               summary: "knell on never cannot write its state file"
               description: >
-                knell still watches its beats, but a restart now would make it
-                forget what it saw and which notices still wait. Read its log
-                for the cause, and check the owner, the free space and the
-                mount of /data.
+                knell still watches its beats, but a restart now would take it
+                back to the last state it saved. Read its log for the cause,
+                and check the owner, the free space and the mount of /data.
       - eval_time: 18m
         alertname: KnellStateNotSaved
         exp_alerts:
@@ -176,10 +183,9 @@ tests:
             exp_annotations:
               summary: "knell on never cannot write its state file"
               description: >
-                knell still watches its beats, but a restart now would make it
-                forget what it saw and which notices still wait. Read its log
-                for the cause, and check the owner, the free space and the
-                mount of /data.
+                knell still watches its beats, but a restart now would take it
+                back to the last state it saved. Read its log for the cause,
+                and check the owner, the free space and the mount of /data.
           - exp_labels:
               severity: warning
               job: knell
@@ -187,10 +193,9 @@ tests:
             exp_annotations:
               summary: "knell on stuck cannot write its state file"
               description: >
-                knell still watches its beats, but a restart now would make it
-                forget what it saw and which notices still wait. Read its log
-                for the cause, and check the owner, the free space and the
-                mount of /data.
+                knell still watches its beats, but a restart now would take it
+                back to the last state it saved. Read its log for the cause,
+                and check the owner, the free space and the mount of /data.
 
   - name: two restarts inside the window page, one does not
     interval: 1h

@@ -12,14 +12,14 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellNotifyFailing`
 
-`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means the notice is late and knell keeps trying, so you wait and check the webhook. The `dropped` leg means that no notice of an outage will ever arrive, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means that attempts have failed for some minutes and none succeeded. The notices are late and knell keeps trying, so check the webhook. One failed attempt that the next one makes good does not fire it. The `dropped` leg means that no notice of an outage will ever arrive, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
 
 ## `KnellStateNotSaved`
 
-`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it forgets how long each beat has been silent and which notices still wait. Read the log:
+`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. Read the log:
 
 - `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer knell, or a second knell uses the folder. Fix it and restart knell.
-- `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can.
+- `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can. If you have to restart knell before that, stop it and delete `state.json` first.
 
 ## `KnellAuthFailures`
 

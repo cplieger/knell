@@ -257,7 +257,14 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 		n.expect(t)
 		w.Beat("job")
 		time.Sleep(time.Second)
-		n.expect(t, "recovered job 50m0s")
+		n.expect(t, "history job 50m0s/perhaps")
+		stop()
+	})
+	synctest.Test(t, func(t *testing.T) {
+		n := &fakeNotifier{}
+		_, stop := kept(state.ToldYes).knell(t, n, Beat{ID: "job", Deadline: time.Hour})
+		time.Sleep(3 * time.Hour)
+		n.expect(t, "missing job 1h0m15s")
 		stop()
 	})
 	synctest.Test(t, func(t *testing.T) {
@@ -295,6 +302,76 @@ func TestAStopDuringABackNoticeKeepsIt(t *testing.T) {
 		n.expect(t, "recovered job 2m0s")
 		stop()
 	})
+}
+
+// Discord keeps refusing the notice of an older outage.
+func TestARefusedHistoryHoldsBackNoReminder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := time.Now()
+		d := &disk{beats: map[string]state.Beat{"job": {
+			LastSeen: seen, Silence: time.Hour, RemindIn: time.Minute, Running: new(state.ToldYes),
+			Ended: []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+		}}}
+		n := &fakeNotifier{}
+		n.setAnswer(func(s sent) error {
+			if s.kind == obs.KindHistory {
+				return errors.New("refused")
+			}
+			return nil
+		})
+		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
+		time.Sleep(12 * time.Minute)
+		stop()
+		reminders := 0
+		for _, line := range n.told() {
+			if strings.HasPrefix(line, "missing job") {
+				reminders++
+			}
+		}
+		if reminders != 2 {
+			t.Errorf("reminders in 12 minutes beside a refused notice = %d, want 2", reminders)
+		}
+	})
+}
+
+// A kill in the seconds after a ping must not lose that the outage is over.
+func TestTheEndOfAnOutageIsStoredAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, n := &disk{}, &fakeNotifier{}
+		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute}, Beat{ID: "other", Deadline: time.Hour})
+		time.Sleep(2 * time.Minute)
+		answered := make(chan struct{})
+		n.setAnswer(func(sent) error { <-answered; return nil })
+		// The write for this ping makes the next one of a mere ping wait.
+		w.Beat("other")
+		time.Sleep(time.Second)
+		w.Beat("job")
+		synctest.Wait()
+		if got := d.content()["job"]; got.Running != nil || len(got.Ended) != 1 {
+			t.Errorf("the file right after the ping: running %v, %d ended, want one ended", got.Running, len(got.Ended))
+		}
+		close(answered)
+		stop()
+	})
+}
+
+// A corrected clock moves every date. Silence is safe from it only while the
+// instant it counts from has a monotonic reading.
+func TestSilenceCountsOnTheMonotonicClock(t *testing.T) {
+	d := &disk{beats: map[string]state.Beat{"kept": {LastSeen: time.Now(), Silence: time.Minute}}}
+	w := mustNew(t, []Beat{{ID: "kept", Deadline: time.Hour}, {ID: "new", Deadline: time.Hour}}, &fakeNotifier{}, DefaultTick, time.Now, d.memory())
+	monotonic := func(when string) {
+		t.Helper()
+		for id, st := range w.beats {
+			if !strings.Contains(st.since.String(), " m=") {
+				t.Errorf("%s: the silence of %s counts from %s, without a monotonic reading", when, id, st.since)
+			}
+		}
+	}
+	monotonic("at the start")
+	w.Beat("kept")
+	w.Beat("new")
+	monotonic("after a ping")
 }
 
 func TestADiskThatDoesNotAnswerHoldsBackNoNotice(t *testing.T) {

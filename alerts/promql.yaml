@@ -82,13 +82,18 @@ groups:
             lasts. Check the container's file-descriptor limit and the rate of
             incoming connections.
 
-      # `failed` means that the notice is late, and knell keeps trying.
-      # `dropped` means that no notice of that outage will ever arrive.
+      # The first arm: attempts fail and none succeeds, so notices are late while
+      # knell keeps trying. One failed attempt that the next one makes good stays
+      # quiet. The second arm: no notice of that outage will ever arrive.
       - alert: KnellNotifyFailing
         expr: >
-          increase(knell_notifications_failed_total[15m]) > 0
+          (
+            sum without (kind) (increase(knell_notifications_failed_total[5m])) > 0
+            unless
+            sum without (kind) (increase(knell_notifications_sent_total[5m])) > 0
+          )
           or increase(knell_outage_records_dropped_total[15m]) > 0
-        for: 0m
+        for: 2m
         labels:
           severity: warning
         annotations:
@@ -104,10 +109,9 @@ groups:
         annotations:
           summary: "knell on {{ $labels.instance }} cannot write its state file"
           description: >
-            knell still watches its beats, but a restart now would make it
-            forget what it saw and which notices still wait. Read its log for
-            the cause, and check the owner, the free space and the mount of
-            /data.
+            knell still watches its beats, but a restart now would take it back
+            to the last state it saved. Read its log for the cause, and check
+            the owner, the free space and the mount of /data.
 
       # Set the window to your longest beat deadline (26h here).
       - alert: KnellRestartChurn

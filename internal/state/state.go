@@ -22,8 +22,8 @@ type Told uint8
 const (
 	// ToldNo means no notice of the outage was ever attempted.
 	ToldNo Told = iota
-	// ToldPerhaps means one was attempted and no success is known: it failed, or
-	// knell ended before the answer.
+	// ToldPerhaps means one was attempted and no success is known: it failed,
+	// knell ended before the answer, or what is known is out of date.
 	ToldPerhaps
 	// ToldYes means the notice that the beat is missing was delivered.
 	ToldYes
@@ -84,12 +84,15 @@ type Beat struct {
 	// Silence is how long knell has listened since LastSeen and heard nothing.
 	Silence time.Duration `json:"silence_ns"`
 	// RemindIn is the time left until the running outage is told again.
-	RemindIn  time.Duration `json:"remind_in_ns,omitempty"`
-	Restarted bool          `json:"restarted,omitempty"`
+	RemindIn time.Duration `json:"remind_in_ns,omitempty"`
 }
 
 // fileVersion is the form this build reads and writes.
 const fileVersion = 1
+
+// staleAfter is far above the minute between two saves. After an older file, a
+// beat told missing can have come back and gone missing again, unseen by it.
+const staleAfter = 15 * time.Minute
 
 type document struct {
 	SavedAt time.Time       `json:"saved_at"`
@@ -108,9 +111,9 @@ func encode(beats map[string]Beat, at time.Time) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-// decode reads a file's content. errNewer means leave it alone, any other error
-// that it is broken.
-func decode(data []byte) (map[string]Beat, error) {
+// decode reads a file's content as of now. errNewer means leave it alone, any
+// other error that it is broken.
+func decode(data []byte, now time.Time) (map[string]Beat, error) {
 	var form struct {
 		Version int `json:"version"`
 	}
@@ -127,6 +130,9 @@ func decode(data []byte) (map[string]Beat, error) {
 	for _, b := range doc.Beats {
 		if !b.valid() {
 			return nil, errors.New("state: a value outside its range")
+		}
+		if b.Running != nil && now.Sub(doc.SavedAt) > staleAfter {
+			*b.Running = min(*b.Running, ToldPerhaps)
 		}
 	}
 	return doc.Beats, nil

@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/state"
 )
 
@@ -69,5 +73,36 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 				t.Errorf("log = %q, want %q", got, tc.log)
 			}
 		})
+	}
+}
+
+// TestKnellGoesOnFromTheStoredSilence starts knell on a file that says a beat was
+// silent past its deadline. Not t.Parallel: the seams and the settings are global.
+func TestKnellGoesOnFromTheStoredSilence(t *testing.T) {
+	dir := t.TempDir()
+	f, _, err := state.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(map[string]state.Beat{"api": {LastSeen: time.Now(), Silence: time.Hour}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	useStateDir(t, dir)
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec, realBeforeServe := httptest.NewRecorder(), beforeServe
+	beforeServe = func(_ context.Context, ln net.Listener) net.Listener {
+		obs.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
+		cancel()
+		return ln
+	}
+	t.Cleanup(func() { beforeServe = realBeforeServe })
+	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Body.String(), `knell_beat_fresh{beat="api"} 0`) {
+		t.Error("a beat silent for an hour before the restart is fresh after it, with a deadline of 20 minutes")
 	}
 }

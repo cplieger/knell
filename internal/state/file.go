@@ -88,7 +88,7 @@ func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 	if err != nil {
 		return nil, err
 	}
-	beats, err := decode(data)
+	beats, err := decode(data, time.Now())
 	if err == nil || errors.Is(err, errNewer) {
 		return beats, err
 	}
