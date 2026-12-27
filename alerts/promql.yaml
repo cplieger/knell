@@ -82,15 +82,15 @@ groups:
             lasts. Check the container's file-descriptor limit and the rate of
             incoming connections.
 
-      # The first arm: attempts fail and none succeeds, so notices are late while
-      # knell keeps trying. One failed attempt that the next one makes good stays
-      # quiet. The second arm: no notice of that outage will ever arrive.
+      # The first arm: attempts of one kind of notice fail and none succeeds, so
+      # it is late while knell keeps trying. One failed attempt that the next one
+      # makes good stays quiet. The second arm: the end of an outage is never told.
       - alert: KnellNotifyFailing
         expr: >
           (
-            sum without (kind) (increase(knell_notifications_failed_total[5m])) > 0
+            increase(knell_notifications_failed_total[5m]) > 2
             unless
-            sum without (kind) (increase(knell_notifications_sent_total[5m])) > 0
+            increase(knell_notifications_sent_total[5m]) > 0
           )
           or increase(knell_outage_records_dropped_total[15m]) > 0
         for: 2m

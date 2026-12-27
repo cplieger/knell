@@ -42,15 +42,15 @@ Several ended outages of one beat become one card with their number, the longest
 
 Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as Discord asks for in `Retry-After`, up to 60 seconds. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
 
-The beat whose last attempt is longest ago goes first. For one beat, an outage that still runs goes before everything older, and so does its reminder. An old notice that keeps failing never holds up a new one.
+The beat whose last attempt is longest ago goes first. For one beat, an outage that still runs goes before everything older, so an old notice that keeps failing never holds up a new one. Its reminders take turns with the older ones.
 
 ### How many outages wait
 
-Each beat keeps up to 8 ended outages until they are told. When one more ends, that newest one is dropped, because the oldest ones are the ones to act on. No notice of it will ever arrive. `knell_outage_records_dropped_total{beat}` goes up by one and knell logs one warning with both dates of the outage. An outage that still runs is never dropped.
+Each beat keeps up to 8 ended outages until they are told. When one more ends, that newest one is dropped, because the oldest ones are the ones to act on. Its end is never told. `knell_outage_records_dropped_total{beat}` goes up by one and knell logs one warning with both dates of the outage. An outage that still runs is never dropped.
 
 ## What a restart keeps
 
-With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what was told of each. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
+With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what was told of each. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, and the file could be written, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
 
 knell writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If knell is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
 

@@ -90,8 +90,9 @@ type Beat struct {
 // fileVersion is the form this build reads and writes.
 const fileVersion = 1
 
-// staleAfter is far above the minute between two saves. After an older file, a
-// beat told missing can have come back and gone missing again, unseen by it.
+// staleAfter is far above the minute between two saves. After a file that is
+// further from today's date, a beat told missing can have come back and gone
+// missing again, unseen by it.
 const staleAfter = 15 * time.Minute
 
 type document struct {
@@ -131,7 +132,7 @@ func decode(data []byte, now time.Time) (map[string]Beat, error) {
 		if !b.valid() {
 			return nil, errors.New("state: a value outside its range")
 		}
-		if b.Running != nil && now.Sub(doc.SavedAt) > staleAfter {
+		if b.Running != nil && now.Sub(doc.SavedAt).Abs() > staleAfter {
 			*b.Running = min(*b.Running, ToldPerhaps)
 		}
 	}

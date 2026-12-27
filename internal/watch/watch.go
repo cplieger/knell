@@ -80,6 +80,12 @@ type beatState struct {
 	deadline  time.Duration
 	repeat    time.Duration
 	restarted bool
+	// again means that the running outage was told under a shorter deadline, and
+	// is told once more when the one of today passes.
+	again bool
+	// reminded means that the last attempt was a reminder, so an ended outage
+	// that waits goes next.
+	reminded bool
 }
 
 // overdue is the one home of the freshness boundary.
@@ -104,8 +110,12 @@ func (st *beatState) observe(now time.Time) {
 	silence := now.Sub(st.since)
 	late := st.overdue(silence)
 	obs.SetBeatFresh(st.id, !late)
-	if late && st.running == nil {
+	switch {
+	case !late:
+	case st.running == nil:
 		st.running = st.begin()
+	case st.again:
+		st.again, st.running.Told = false, state.ToldPerhaps
 	}
 }
 
@@ -121,16 +131,11 @@ func (st *beatState) restore(kept *state.Beat, now time.Time) {
 	if kept.Running == nil {
 		return
 	}
-	told := *kept.Running
-	if !st.overdue(kept.Silence) {
-		// The deadline is longer now. An outage nobody was told of ends here,
-		// and one that was told is told again once the new deadline passes.
-		if told == state.ToldNo {
-			return
-		}
-		told = state.ToldPerhaps
+	// An outage nobody was told of ends here when the deadline is longer now.
+	st.again = !st.overdue(kept.Silence)
+	if !st.again || *kept.Running != state.ToldNo {
+		st.running = &state.Outage{Started: kept.LastSeen, Told: *kept.Running}
 	}
-	st.running = &state.Outage{Started: kept.LastSeen, Told: told}
 }
 
 // keep is the beat's memory at now.
@@ -270,7 +275,7 @@ func (w *Watcher) Beat(id string) BeatOutcome {
 		st.running = nil
 		w.end(st, o)
 	}
-	st.since, st.lastSeen, st.restarted = now, now, false
+	st.since, st.lastSeen, st.restarted, st.again = now, now, false, false
 	// Under the lock, so an older ping cannot overwrite a newer one.
 	obs.RecordBeat(id, now)
 	obs.SetBeatFresh(id, true)

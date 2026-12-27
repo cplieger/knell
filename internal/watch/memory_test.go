@@ -257,7 +257,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 		n.expect(t)
 		w.Beat("job")
 		time.Sleep(time.Second)
-		n.expect(t, "history job 50m0s/perhaps")
+		n.expect(t, "recovered job 50m0s")
 		stop()
 	})
 	synctest.Test(t, func(t *testing.T) {
@@ -331,6 +331,30 @@ func TestARefusedHistoryHoldsBackNoReminder(t *testing.T) {
 		if reminders != 2 {
 			t.Errorf("reminders in 12 minutes beside a refused notice = %d, want 2", reminders)
 		}
+	})
+}
+
+// Discord keeps refusing the reminder of an outage that still runs.
+func TestARefusedReminderHoldsBackNoHistory(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := time.Now()
+		d := &disk{beats: map[string]state.Beat{"job": {
+			LastSeen: seen, Silence: time.Hour, Running: new(state.ToldYes),
+			Ended: []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+		}}}
+		n := &fakeNotifier{}
+		n.setAnswer(func(s sent) error {
+			if s.kind == obs.KindMissing {
+				return errors.New("refused")
+			}
+			return nil
+		})
+		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
+		time.Sleep(time.Minute)
+		if got := n.told(); !slices.Contains(got, "history job 1h0m0s/no") {
+			t.Errorf("notices beside a refused reminder = %q, want the older outage among them", got)
+		}
+		stop()
 	})
 }
 

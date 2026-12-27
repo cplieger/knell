@@ -21,14 +21,15 @@ type notice struct {
 
 // due returns what the beat has to tell at now, nil for nothing. The running
 // outage goes first, so an old notice the channel keeps refusing can never hold
-// it up. A reminder is rare enough to leave the old ones their turn.
+// it up. Its reminders take turns with the old ones.
 func (st *beatState) due(now time.Time) *notice {
 	r := st.running
 	late := r != nil && st.overdue(now.Sub(st.since))
+	remind := late && st.repeat > 0 && !now.Before(st.remindAt)
 	switch {
 	case late && r.Told != state.ToldYes:
 		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}}
-	case late && st.repeat > 0 && !now.Before(st.remindAt):
+	case remind && (len(st.ended) == 0 || !st.reminded):
 		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}, reminder: true}
 	case len(st.ended) == 1 && r == nil && st.ended[0].Told == state.ToldYes:
 		return &notice{st: st, kind: obs.KindRecovered, about: []*state.Outage{st.ended[0]}}
@@ -61,7 +62,7 @@ func (w *Watcher) next() *notice {
 		}
 	}
 	if first != nil {
-		first.st.lastAttempt = now
+		first.st.lastAttempt, first.st.reminded = now, first.reminder
 	}
 	return first
 }

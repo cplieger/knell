@@ -113,19 +113,21 @@ func TestTheFormOfTheFile(t *testing.T) {
 func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
 	t.Parallel()
 	for told, want := range map[Told]Told{ToldNo: ToldNo, ToldPerhaps: ToldPerhaps, ToldYes: ToldPerhaps} {
-		data, err := encode(map[string]Beat{"job": {LastSeen: saved, Running: &told}, "quiet": {LastSeen: saved}}, saved)
-		if err != nil {
-			t.Fatal(err)
-		}
-		beats, err := decode(data, saved.Add(staleAfter+time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := *beats["job"].Running; got != want {
-			t.Errorf("told %s in an old file reads as %s, want %s", told, got, want)
-		}
-		if beats["quiet"].Running != nil {
-			t.Error("a beat without an outage got one")
+		for _, off := range []time.Duration{staleAfter + time.Second, -staleAfter - time.Second} {
+			data, err := encode(map[string]Beat{"job": {LastSeen: saved, Running: &told}, "quiet": {LastSeen: saved}}, saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beats, err := decode(data, saved.Add(off))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := *beats["job"].Running; got != want {
+				t.Errorf("told %s in a file %s away reads as %s, want %s", told, off, got, want)
+			}
+			if beats["quiet"].Running != nil {
+				t.Error("a beat without an outage got one")
+			}
 		}
 	}
 }
