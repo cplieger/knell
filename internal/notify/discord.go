@@ -97,7 +97,11 @@ func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.
 	// method: the webhook POST must not be replayed as a bodyless GET, nor sent
 	// with its credential path to another port. The policy also keeps that path
 	// out of each hop's Referer.
-	client.CheckRedirect = httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithPreserveMethod(true))
+	follow := httpclient.RedirectPolicy(httpclient.WithSameOrigin(true), httpclient.WithPreserveMethod(true))
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		req.URL.RawQuery = withWait(req.URL.RawQuery)
+		return follow(req, via)
+	}
 	return &Discord{
 		client:           client,
 		url:              webhookURL,
@@ -109,8 +113,8 @@ func New(webhookURL masked.Secret, node string, proxy func(*http.Request) (*url.
 }
 
 // urlComponents lists every component of rawURL that can carry a credential:
-// the userinfo, each host label, the port, each path segment both raw and
-// unescaped, each query key and value, and the fragment. An unparsable URL
+// the userinfo, each host label, the port, each path segment, query key and
+// query value both raw and unescaped, and the fragment. An unparsable URL
 // yields nil, since config refuses one before New is reached.
 func urlComponents(rawURL string) []string {
 	u, err := url.Parse(rawURL)
@@ -128,9 +132,10 @@ func urlComponents(rawURL string) []string {
 	parts = append(parts, u.Port(), u.Fragment)
 	parts = append(parts, strings.Split(u.EscapedPath(), "/")...)
 	parts = append(parts, strings.Split(u.Path, "/")...)
-	for key, values := range u.Query() {
-		parts = append(parts, key)
-		parts = append(parts, values...)
+	// Not u.Query(), which drops a pair with a semicolon or a malformed escape.
+	for _, piece := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return strings.ContainsRune("&;=", r) }) {
+		plain, _ := url.QueryUnescape(piece)
+		parts = append(parts, piece, plain)
 	}
 	return slices.DeleteFunc(parts, func(p string) bool { return p == "" })
 }
@@ -530,6 +535,7 @@ func (d *Discord) postAttempt(ctx context.Context, body []byte) (struct{}, error
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", userAgent)
+	req.URL.RawQuery = withWait(req.URL.RawQuery)
 	resp, doErr := d.client.Do(req) //nolint:bodyclose // closed via the deferred httpclient.DrainClose below
 	if doErr != nil {
 		return struct{}{}, safeTransportError(doErr)
@@ -537,6 +543,23 @@ func (d *Discord) postAttempt(ctx context.Context, body []byte) (struct{}, error
 	// Drain up to 64 KiB and close so the connection can be reused.
 	defer httpclient.DrainClose(resp.Body)
 	return struct{}{}, deliveryError(resp, d.url)
+}
+
+// withWait sets wait=true in a webhook URL's query. Without it Discord answers
+// 204 even for a message it does not save
+// (https://docs.discord.com/developers/resources/webhook#execute-webhook).
+// Every other pair keeps its bytes, since re-encoding the query would drop or
+// rewrite some of the keys a relay can carry there.
+func withWait(query string) string {
+	if query == "" {
+		return "wait=true"
+	}
+	pairs := slices.DeleteFunc(strings.Split(query, "&"), func(pair string) bool {
+		key, _, _ := strings.Cut(pair, "=")
+		name, _ := url.QueryUnescape(key)
+		return name == "wait"
+	})
+	return strings.Join(append(pairs, "wait=true"), "&")
 }
 
 // deliveryError reports what a response says about delivery: nil for success

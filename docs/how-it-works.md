@@ -12,7 +12,7 @@ knell checks every beat every 15 seconds. That check is called a sweep below.
 
 ## The notices
 
-A live outage and one that is already over are reported differently. No notice announces a resolved outage as a beat that is down right now. Each notice is a one-line Discord message plus a card with the figures. The card shows how long the beat was silent, when the silence began and the `NODE_NAME` of the instance that saw it.
+A live outage and one that is already over are reported differently. No notice announces a resolved outage as a beat that is down right now. Each notice is a one-line Discord message plus a card with the figures. The card shows how long the beat was silent, when the silence began and the `NODE_NAME` of the instance that saw it. Every notice asks Discord to confirm that it saved the message, so one it did not save counts as a failed send.
 
 ### Missing
 
