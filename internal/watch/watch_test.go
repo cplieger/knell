@@ -376,7 +376,7 @@ func TestTheWaitAfterAFailureIsShortFirstAndTheChannelsOwnWhenItAsks(t *testing.
 
 type askingError time.Duration
 
-func (e askingError) Error() string             { return "slow down" }
+func (askingError) Error() string               { return "slow down" }
 func (e askingError) RetryAfter() time.Duration { return time.Duration(e) }
 
 // run starts w.Run and returns its stop, which waits for the end.
