@@ -165,6 +165,17 @@ func series(t *testing.T, name string) float64 {
 	return 0
 }
 
+// moved returns how far a counter has moved since the call: the registry is the
+// process's, so a second run of a test starts where the first ended.
+func moved(t *testing.T, name string) func() float64 {
+	t.Helper()
+	before := 0.0
+	if strings.Contains(exposition(), name+" ") {
+		before = series(t, name)
+	}
+	return func() float64 { return series(t, name) - before }
+}
+
 func beatFreshSeries(id string) bool {
 	return strings.Contains(exposition(), `knell_beat_fresh{beat="`+id+`"}`)
 }

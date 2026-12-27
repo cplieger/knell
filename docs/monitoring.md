@@ -67,7 +67,7 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 | `KnellBeatOverdue` | `knell_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
 | `KnellAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`knell_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
 | `KnellNotifyFailing` | an attempt to send a notice failed, or an outage was dropped before it could be told | warning |
-| `KnellStateNotSaved` | knell has a state folder and has not written its file for more than 10 minutes | warning |
+| `KnellStateNotSaved` | knell has a state folder and has not written its file for 10 to 15 minutes | warning |
 | `KnellRestartChurn` | knell restarted more than once inside a beat's deadline window | warning |
 | `KnellAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
 | `KnellPingsThrottled` | knell answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |

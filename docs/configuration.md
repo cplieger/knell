@@ -161,14 +161,14 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 ## The state folder
 
-knell keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65534 without it. `mkdir -m 700 data && sudo chown 1000:1000 data` creates it for the shipped compose file. Use a folder on a local disk or on a network share that supports file locks. One folder serves one knell.
+knell keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65534 without it. `mkdir -p -m 700 data && sudo chown 1000:1000 data` prepares it for the shipped compose file, also when Docker has created it already. `state.restored` in the log says that knell uses it. Use a folder on a local disk or on a network share that supports file locks. One folder serves one knell.
 
 | At the start knell finds | It does |
 | --- | --- |
 | No `/data` | Runs without a memory and logs `state.folder.absent` once |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
-| A folder or file of another user, a link in place of the file, a file from a newer knell, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+| A folder or file of another user, a link in place of the file, a file from a newer knell or over 1 MiB, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
 
 knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 

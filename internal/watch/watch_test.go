@@ -244,16 +244,17 @@ func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 
 func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	logs := captureText(t)
+	dropped, outages := moved(t, `knell_outage_records_dropped_total{beat="full-list"}`), moved(t, `knell_beat_outages_total{beat="full-list"}`)
 	w, clock, n := newTestWatcher(t, Beat{ID: "full-list", Deadline: deadline})
 	n.setAnswer(refuse())
 	for i := range state.MaxEnded + 1 {
 		clock.Advance(deadline + time.Duration(i+1)*time.Minute)
 		w.Beat("full-list")
 	}
-	if got := series(t, `knell_outage_records_dropped_total{beat="full-list"}`); got != 1 {
+	if got := dropped(); got != 1 {
 		t.Errorf("outage_records_dropped_total = %v, want 1", got)
 	}
-	if got := series(t, `knell_beat_outages_total{beat="full-list"}`); got != state.MaxEnded+1 {
+	if got := outages(); got != state.MaxEnded+1 {
 		t.Errorf("beat_outages_total = %v, want %d: a lost outage still counts", got, state.MaxEnded+1)
 	}
 	if got := logs.Text(); strings.Contains(got, "dropped") {
@@ -272,14 +273,14 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 func TestAPingAfterAdmissionClosedChangesNothing(t *testing.T) {
 	w, clock, _ := newTestWatcher(t, Beat{ID: "closed", Deadline: deadline})
 	clock.Advance(time.Minute)
-	before := w.snapshot(clock.Now())
+	before, _ := w.snapshot()
 	received := series(t, `knell_beats_received_total{beat="closed"}`)
 	w.StopAccepting()
 	w.StopAccepting()
 	if got := w.Beat("closed"); got != BeatClosed {
 		t.Errorf("Beat after StopAccepting = %v, want BeatClosed", got)
 	}
-	if after := w.snapshot(clock.Now()); fmt.Sprint(after) != fmt.Sprint(before) {
+	if after, _ := w.snapshot(); fmt.Sprint(after) != fmt.Sprint(before) {
 		t.Errorf("a refused ping changed the state from %v to %v", before, after)
 	}
 	if got := series(t, `knell_beats_received_total{beat="closed"}`); got != received {
@@ -288,6 +289,7 @@ func TestAPingAfterAdmissionClosedChangesNothing(t *testing.T) {
 }
 
 func TestTheFreshnessGaugeFollowsSilenceWithoutTheSender(t *testing.T) {
+	outages := moved(t, `knell_beat_outages_total{beat="gauge"}`)
 	w, clock, n := newTestWatcher(t, Beat{ID: "gauge", Deadline: deadline})
 	clock.Advance(deadline)
 	w.observeBeats()
@@ -300,7 +302,7 @@ func TestTheFreshnessGaugeFollowsSilenceWithoutTheSender(t *testing.T) {
 	if got := series(t, `knell_beat_fresh{beat="gauge"}`); got != 0 {
 		t.Errorf("beat_fresh past the deadline = %v, want 0", got)
 	}
-	if got := series(t, `knell_beat_outages_total{beat="gauge"}`); got != 1 {
+	if got := outages(); got != 1 {
 		t.Errorf("beat_outages_total = %v, want 1 for one outage seen twice", got)
 	}
 	w.Beat("gauge")
@@ -434,6 +436,7 @@ func TestObservationGoesOnWhileASendHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := &fakeNotifier{}
 		release := make(chan struct{})
+		outages := moved(t, `knell_beat_outages_total{beat="parked-2"}`)
 		n.setAnswer(func(sent) error { <-release; return nil })
 		w := mustNew(t, []Beat{{ID: "parked-1", Deadline: time.Minute}, {ID: "parked-2", Deadline: 5 * time.Minute}}, n, DefaultTick, time.Now, Memory{})
 		stop := run(t, w)
@@ -441,7 +444,7 @@ func TestObservationGoesOnWhileASendHangs(t *testing.T) {
 		if got := series(t, `knell_beat_fresh{beat="parked-2"}`); got != 0 {
 			t.Errorf("beat_fresh of an overdue beat behind a hanging send = %v, want 0", got)
 		}
-		if got := series(t, `knell_beat_outages_total{beat="parked-2"}`); got != 1 {
+		if got := outages(); got != 1 {
 			t.Errorf("beat_outages_total behind a hanging send = %v, want 1", got)
 		}
 		close(release)
@@ -496,17 +499,22 @@ func TestAStopWithoutAMemoryNamesWhatIsLost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureText(t)
 		n := &fakeNotifier{}
-		n.setAnswer(refuse())
-		w := mustNew(t, []Beat{{ID: "lost", Deadline: time.Minute}, {ID: "fine", Deadline: time.Hour}}, n, DefaultTick, time.Now, Memory{})
+		n.setAnswer(func(s sent) error {
+			if s.id == "lost" {
+				return errDown
+			}
+			return nil
+		})
+		w := mustNew(t, []Beat{{ID: "lost", Deadline: time.Minute}, {ID: "told", Deadline: time.Minute}, {ID: "fine", Deadline: time.Hour}}, n, DefaultTick, time.Now, Memory{})
 		stop := run(t, w)
-		time.Sleep(2 * time.Minute)
+		time.Sleep(3 * time.Minute)
 		w.Beat("lost")
 		time.Sleep(time.Second)
 		stop()
 		text := logs.Text()
-		if !strings.Contains(text, `msg="watch loop stopped" waiting_outages=1 stored=false`) ||
-			!strings.Contains(text, `no notice of these ended outages will ever arrive" beat=lost outages=1 retryable=false`) ||
-			strings.Contains(text, "beat=fine") {
+		if !strings.Contains(text, `msg="watch loop stopped" owed_outages=2 stored=false`) ||
+			!strings.Contains(text, `the end of these outages will never be told" beat=lost outages=1 retryable=false`) ||
+			!strings.Contains(text, "beat=told outages=1") || strings.Contains(text, "beat=fine") {
 			t.Errorf("log of the stop:\n%s", text)
 		}
 	})

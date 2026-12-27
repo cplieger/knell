@@ -68,7 +68,7 @@ services:
 2. Copy the webhook URL.
 3. Run `openssl rand -hex 16` once per job.
 4. Save the file above as `compose.yaml`. Put the webhook URL in `DISCORD_WEBHOOK_URL`, one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`.
-5. Create the folder for knell's memory with `mkdir -m 700 data && sudo chown 1000:1000 data`, then run `docker compose up -d`.
+5. Create the folder for knell's memory with `mkdir -p -m 700 data && sudo chown 1000:1000 data`, then run `docker compose up -d`.
 6. As the account that runs the job, create a private file with `install -m 600 /dev/null /path/to/cron-backup.header`. With an editor, write the line `Authorization: Bearer <token>` in it, with that job's own token. curl reads the header from the file, so the token stays out of the process list.
 7. End each job with the ping, and run it only when the job succeeded. On a one-line cron job, join it with `&&`. In a script, stop at any earlier failure, for example with `set -e`:
 

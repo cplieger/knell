@@ -76,13 +76,14 @@ func Longest(outages []Outage) time.Duration {
 type Beat struct {
 	// LastSeen is the date of the last ping, or of knell's first start.
 	LastSeen time.Time `json:"last_seen_at"`
-	// Running is the outage that has not ended, nil for none.
-	Running *Outage `json:"running,omitempty"`
+	// Running is what was told of the outage that has not ended, nil for none. It
+	// began with LastSeen, and its silence is the beat's.
+	Running *Told `json:"running,omitempty"`
 	// Ended are the outages that are over and still have to be told, oldest first.
 	Ended []Outage `json:"ended,omitempty"`
 	// Silence is how long knell has listened since LastSeen and heard nothing.
 	Silence time.Duration `json:"silence_ns"`
-	// RemindIn is the time left until Running is told again.
+	// RemindIn is the time left until the running outage is told again.
 	RemindIn  time.Duration `json:"remind_in_ns,omitempty"`
 	Restarted bool          `json:"restarted,omitempty"`
 }
@@ -120,7 +121,7 @@ func decode(data []byte) (map[string]Beat, error) {
 		return nil, errNewer
 	}
 	var doc document
-	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion {
+	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion || doc.SavedAt.IsZero() || doc.Beats == nil {
 		return nil, errors.New("state: not in the form knell writes")
 	}
 	for _, b := range doc.Beats {
@@ -133,9 +134,6 @@ func decode(data []byte) (map[string]Beat, error) {
 
 func (b *Beat) valid() bool {
 	if b.LastSeen.IsZero() || !length(b.Silence) || !length(b.RemindIn) || len(b.Ended) > MaxEnded {
-		return false
-	}
-	if r := b.Running; r != nil && (r.Started.IsZero() || !length(r.Silence)) {
 		return false
 	}
 	for _, o := range b.Ended {

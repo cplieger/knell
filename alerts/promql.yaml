@@ -94,10 +94,11 @@ groups:
         annotations:
           summary: "knell on {{ $labels.instance }} failed or dropped a notification"
 
-      # The series exists only when a state folder is mounted.
+      # The series exists only when a state folder is mounted. knell writes at
+      # least once a minute. Counting changes needs no clock on knell's side.
       - alert: KnellStateNotSaved
-        expr: time() - knell_state_saved_timestamp_seconds > 600
-        for: 2m
+        expr: changes(knell_state_saved_timestamp_seconds[10m]) == 0
+        for: 5m
         labels:
           severity: warning
         annotations:

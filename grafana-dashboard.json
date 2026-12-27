@@ -854,7 +854,7 @@
         "spec": {
           "id": 15,
           "title": "State file",
-          "description": "Shows while the KnellStateNotSaved alert fires: knell has a state folder and has not written its file for over 10 minutes, so a restart now would make it forget. Never shows without a state folder. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the KnellStateNotSaved alert fires: knell has a state folder and has not written its file for 10 to 15 minutes, so a restart now would make it forget. Never shows without a state folder. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

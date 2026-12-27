@@ -62,12 +62,12 @@ func (f *File) open(ctx context.Context) (map[string]Beat, error) {
 	if f.lease, err = filesafe.TryLeaseInRoot(f.root, lockName); err != nil {
 		return nil, fmt.Errorf("locking the folder against a second knell: %w", err)
 	}
-	if _, sweepErr := filesafe.CleanupStaleTempsInRoot(ctx, f.root, staleTempAge); sweepErr != nil {
-		slog.Warn("state.temps.kept", "error", sweepErr)
-	}
 	beats, err := f.read(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading the file: %w", err)
+	}
+	if _, sweepErr := filesafe.CleanupStaleTempsInRoot(ctx, f.root, staleTempAge); sweepErr != nil {
+		slog.Warn("state.temps.kept", "error", sweepErr)
 	}
 	return beats, nil
 }
@@ -85,16 +85,12 @@ func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 		return nil, err
 	}
 	data, err := filesafe.ReadBoundedFile(ctx, file, maxFileBytes)
-	broken := err != nil && errors.Is(err, filesafe.ErrFileTooLarge)
-	if err != nil && !broken {
+	if err != nil {
 		return nil, err
 	}
-	if !broken {
-		beats, decodeErr := decode(data)
-		if decodeErr == nil || errors.Is(decodeErr, errNewer) {
-			return beats, decodeErr
-		}
-		err = decodeErr
+	beats, err := decode(data)
+	if err == nil || errors.Is(err, errNewer) {
+		return beats, err
 	}
 	if renameErr := f.root.Rename(fileName, brokenName); renameErr != nil {
 		return nil, fmt.Errorf("setting a broken file aside: %w", filesafe.ReduceOSError(renameErr))

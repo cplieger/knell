@@ -142,17 +142,17 @@ tests:
         alertname: KnellNotifyFailing
         exp_alerts: []
 
-  - name: a state file that is not written pages, one that is written does not
+  - name: a state file that is not written pages, one that is written does not, even by a clock that jumps back
     interval: 1m
     input_series:
       - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="stuck"}'
-        values: "0 60 120x20"
+        values: "0 60 120x25"
       - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="never"}'
-        values: "0x22"
+        values: "0x27"
       - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="well"}'
-        values: "0+60x22"
+        values: "7200+60x5 3600+60x20"
     alert_rule_test:
-      - eval_time: 14m
+      - eval_time: 6m
         alertname: KnellStateNotSaved
         exp_alerts:
           - exp_labels:
@@ -166,7 +166,7 @@ tests:
                 forget what it saw and which notices still wait. Read its log
                 for the cause, and check the owner, the free space and the
                 mount of /data.
-      - eval_time: 15m
+      - eval_time: 18m
         alertname: KnellStateNotSaved
         exp_alerts:
           - exp_labels:

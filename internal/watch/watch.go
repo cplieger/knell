@@ -119,9 +119,8 @@ func (st *beatState) restore(kept *state.Beat, now time.Time) {
 		st.ended = append(st.ended, &ended)
 	}
 	// An outage nobody was told of ends here when the deadline is longer now.
-	if r := kept.Running; r != nil && (r.Told != state.ToldNo || st.overdue(kept.Silence)) {
-		running := *r
-		st.running = &running
+	if kept.Running != nil && (*kept.Running != state.ToldNo || st.overdue(kept.Silence)) {
+		st.running = &state.Outage{Started: kept.LastSeen, Told: *kept.Running}
 	}
 }
 
@@ -129,9 +128,7 @@ func (st *beatState) restore(kept *state.Beat, now time.Time) {
 func (st *beatState) keep(now time.Time) state.Beat {
 	kept := state.Beat{LastSeen: st.lastSeen, Silence: now.Sub(st.since), Restarted: st.restarted}
 	if st.running != nil {
-		running := *st.running
-		running.Silence, running.Restarted = kept.Silence, st.restarted
-		kept.Running = &running
+		kept.Running = new(st.running.Told)
 		if st.repeat > 0 {
 			kept.RemindIn = max(0, st.remindAt.Sub(now))
 		}
@@ -166,33 +163,6 @@ type droppedOutage struct {
 	state.Outage
 }
 
-// pulsedNotifier beats the sender's lease around every delivery, so the lease
-// covers one delivery and not a whole wake.
-type pulsedNotifier struct {
-	next  Notifier
-	pulse *health.Loop
-}
-
-var _ Notifier = pulsedNotifier{}
-
-func (n pulsedNotifier) BeatMissing(ctx context.Context, id string, o state.Outage) error {
-	n.pulse.Beat()
-	defer n.pulse.Beat()
-	return n.next.BeatMissing(ctx, id, o)
-}
-
-func (n pulsedNotifier) BeatRecovered(ctx context.Context, id string, o state.Outage) error {
-	n.pulse.Beat()
-	defer n.pulse.Beat()
-	return n.next.BeatRecovered(ctx, id, o)
-}
-
-func (n pulsedNotifier) BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error {
-	n.pulse.Beat()
-	defer n.pulse.Beat()
-	return n.next.BeatOutageHistory(ctx, id, outages)
-}
-
 // Cadence is the watch loops' timing on health.Loops.
 type Cadence struct {
 	// Tick is how often each loop wakes, and must be positive.
@@ -215,7 +185,7 @@ func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, 
 	}
 	pulses := Pulses{Observe: registered[0], Send: registered[1]}
 	w := &Watcher{
-		notifier:  pulsedNotifier{next: notifier, pulse: pulses.Send},
+		notifier:  notifier,
 		pulses:    pulses,
 		now:       now,
 		beats:     make(map[string]*beatState, len(beats)),
@@ -223,10 +193,7 @@ func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, 
 		accepting: true,
 	}
 	if memory.Save != nil {
-		w.keeper = newKeeper(func() error {
-			at := w.now()
-			return memory.Save(w.snapshot(at), at)
-		})
+		w.keeper = newKeeper(func() error { return memory.Save(w.snapshot()) })
 	}
 	// Measured, not assumed: a slow start can already be past a deadline.
 	built := now()
@@ -242,15 +209,17 @@ func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, 
 	return w, nil
 }
 
-// snapshot is every beat's memory at now.
-func (w *Watcher) snapshot(now time.Time) map[string]state.Beat {
+// snapshot is every beat's memory and its date. The clock is read under the lock:
+// a ping between the two would give its beat a negative silence.
+func (w *Watcher) snapshot() (beats map[string]state.Beat, at time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := w.now()
 	kept := make(map[string]state.Beat, len(w.beats))
 	for id, st := range w.beats {
 		kept[id] = st.keep(now)
 	}
-	return kept
+	return kept, now
 }
 
 // BeatOutcome is what recording a ping resulted in.
@@ -339,7 +308,7 @@ func (w *Watcher) Pulses() Pulses { return w.pulses }
 var errRunTwice = errors.New("watch: Run called twice on one Watcher")
 
 // Run drives the watcher until ctx is cancelled, then stores its memory a last
-// time, reports what is still to be told, and returns nil. A second call on one
+// time, reports what it still owed, and returns nil. A second call on one
 // Watcher returns an error, because Run is the only sender.
 func (w *Watcher) Run(ctx context.Context) error {
 	if w.ran.Swap(true) {
@@ -389,33 +358,43 @@ func (w *Watcher) logDropped() {
 	w.dropped = nil
 	w.mu.Unlock()
 	for i := range dropped {
-		slog.Warn("too many ended outages waiting, the newest is dropped and no notice of it will ever arrive",
+		slog.Warn("too many ended outages waiting, the newest is dropped and its end will never be told",
 			"beat", dropped[i].id, "waiting", state.MaxEnded, "silence", dropped[i].Silence.String(),
 			"since", dropped[i].Started.UTC(), "recovered", dropped[i].Observed.UTC(),
 			"retryable", false)
 	}
 }
 
-// logStopped reports the notices this process did not deliver: they wait in the
-// state file when stored says that its last save went well, and are lost
-// otherwise.
+// logStopped reports the notices this process still owed. With a stored memory
+// the next knell sends them. Without one the end of an outage is never told, and
+// a running outage nobody knows of is found again only if it outlasts the new
+// deadline.
 func (w *Watcher) logStopped(stored bool) {
 	w.mu.Lock()
-	waiting := map[string]int{}
+	owed := map[string]int{}
 	total := 0
 	for id, st := range w.beats {
-		if n := len(st.ended); n > 0 {
-			waiting[id] = n
+		n := len(st.ended)
+		if st.running != nil && st.running.Told != state.ToldNo {
+			n++
+		}
+		if n > 0 {
+			owed[id] = n
 			total += n
 		}
 	}
 	w.mu.Unlock()
-	slog.Info("watch loop stopped", "waiting_outages", total, "stored", stored)
+	slog.Info("watch loop stopped", "owed_outages", total, "stored", stored)
 	if stored {
 		return
 	}
-	for id, n := range waiting {
-		slog.Warn("shutting down without a stored memory, no notice of these ended outages will ever arrive",
+	for id, n := range owed {
+		if w.keeper != nil {
+			slog.Warn("shutting down after a failed save, knell may have forgotten these outages at its next start",
+				"beat", id, "outages", n)
+			continue
+		}
+		slog.Warn("shutting down without a memory, the end of these outages will never be told",
 			"beat", id, "outages", n, "retryable", false)
 	}
 }

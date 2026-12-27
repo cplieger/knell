@@ -117,6 +117,8 @@ func (w *Watcher) send(ctx context.Context) {
 // fails or ctx ends. It chooses anew before each one.
 func (w *Watcher) sendDue(ctx context.Context) error {
 	for ctx.Err() == nil {
+		// The lease covers one notice, not the whole round.
+		w.pulses.Send.Beat()
 		n := w.next()
 		if n == nil {
 			return nil

@@ -98,7 +98,8 @@ func FuzzOutagesAreTold(f *testing.F) {
 				}
 			case 'R':
 				// A restart after an hour without knell.
-				memory = Memory{Restored: w.snapshot(clock.Now())}
+				restored, _ := w.snapshot()
+				memory = Memory{Restored: restored}
 				look()
 				clock.Advance(time.Hour)
 				w = build()

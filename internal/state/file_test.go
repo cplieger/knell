@@ -20,7 +20,7 @@ func sample() map[string]Beat {
 		"quiet": {LastSeen: seen, Silence: time.Minute},
 		"busy": {
 			LastSeen: seen, Silence: 2 * time.Hour, RemindIn: 5 * time.Minute, Restarted: true,
-			Running: &Outage{Started: seen, Silence: 2 * time.Hour, Told: ToldPerhaps, Restarted: true},
+			Running: new(ToldPerhaps),
 			Ended: []Outage{
 				{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Told: ToldYes},
 				{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour},
@@ -73,11 +73,7 @@ func TestTheFormOfTheFile(t *testing.T) {
   "beats": {
     "job": {
       "last_seen_at": "2026-12-27T17:00:00Z",
-      "running": {
-        "started_at": "2026-12-27T17:00:00Z",
-        "silence_ns": 7200000000000,
-        "told": "yes"
-      },
+      "running": "yes",
       "ended": [
         {
           "started_at": "2026-12-27T15:00:00Z",
@@ -97,7 +93,7 @@ func TestTheFormOfTheFile(t *testing.T) {
 	seen := saved.Add(-3 * time.Hour)
 	want := map[string]Beat{"job": {
 		LastSeen: seen, Silence: 2 * time.Hour, RemindIn: time.Second,
-		Running: &Outage{Started: seen, Silence: 2 * time.Hour, Told: ToldYes},
+		Running: new(ToldYes),
 		Ended:   []Outage{{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Restarted: true}},
 	}}
 	got, err := encode(want, saved)
@@ -128,13 +124,13 @@ func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
 		"empty":              "",
 		"another form":       `{"beats": []}`,
 		"no version":         `{"beats": {}}`,
-		"a word for told":    `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "running": {"started_at": "2026-12-27T17:00:00Z", "told": "maybe"}}}}`,
-		"a negative silence": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": -1}}}`,
-		"a silence too long": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": 9000000000000000000}}}`,
-		"no date":            `{"version": 1, "beats": {"a": {"silence_ns": 1}}}`,
-		"an end without one": `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [{"started_at": "2026-12-27T17:00:00Z"}]}}}`,
-		"too many ended":     `{"version": 1, "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [` + strings.TrimSuffix(strings.Repeat(`{"started_at": "2026-12-27T17:00:00Z", "ended_at": "2026-12-27T18:00:00Z"},`, MaxEnded+1), ",") + `]}}}`,
-		"far too large":      strings.Repeat(" ", maxFileBytes+1),
+		"a word for told":    `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "running": "maybe"}}}`,
+		"a negative silence": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": -1}}}`,
+		"a silence too long": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": 9000000000000000000}}}`,
+		"no date":            `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"silence_ns": 1}}}`,
+		"an end without one": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [{"started_at": "2026-12-27T17:00:00Z"}]}}}`,
+		"too many ended":     `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [` + strings.TrimSuffix(strings.Repeat(`{"started_at": "2026-12-27T17:00:00Z", "ended_at": "2026-12-27T18:00:00Z"},`, MaxEnded+1), ",") + `]}}}`,
+		"no beats":           `{"version": 1, "saved_at": "2026-12-27T20:00:00Z"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -161,6 +157,7 @@ func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	newer := `{"version": 2, "beats": {}}`
 	for name, prepare := range map[string]func(t *testing.T, dir string){
+		"a file far too large":      func(t *testing.T, dir string) { write(t, dir, fileName, strings.Repeat(" ", maxFileBytes+1)) },
 		"a file from a newer knell": func(t *testing.T, dir string) { write(t, dir, fileName, newer) },
 		"a link": func(t *testing.T, dir string) {
 			write(t, dir, "elsewhere", "{")
@@ -242,7 +239,7 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Add(good)
 	f.Add(good[:len(good)/2])
-	f.Add([]byte(`{"version": 1, "beats": {"": {"last_seen_at": "0001-01-02T00:00:00Z"}}}`))
+	f.Add([]byte(`{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"": {"last_seen_at": "0001-01-02T00:00:00Z"}}}`))
 	f.Add([]byte(`{"version": 1, "version": 2, "beats": null}`))
 	f.Add([]byte(`{"version": 1e0, "beats": {"a": null}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {

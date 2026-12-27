@@ -366,7 +366,7 @@ func batchLateClause(outages []state.Outage) string {
 	if countTold(outages, state.ToldPerhaps) > 0 {
 		return "Earlier notices failed or may not have arrived, so check the webhook."
 	}
-	return "The webhook is not the place to look, because no notice of them has failed."
+	return "Their missing notices did not fail, so the webhook is not the place to look."
 }
 
 var toldWords = [...]string{state.ToldNo: "not attempted", state.ToldPerhaps: "perhaps", state.ToldYes: "yes"}

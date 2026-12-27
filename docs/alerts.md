@@ -16,7 +16,7 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellStateNotSaved`
 
-`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for more than 10 minutes. knell still watches and still sends its notices. If it restarts now, it forgets how long each beat has been silent and which notices still wait. Read the log:
+`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it forgets how long each beat has been silent and which notices still wait. Read the log:
 
 - `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer knell, or a second knell uses the folder. Fix it and restart knell.
 - `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can.

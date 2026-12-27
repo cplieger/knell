@@ -54,7 +54,7 @@ With a state folder, knell keeps for each beat how long it has been silent, the 
 
 knell writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If knell is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
 
-Without a state folder, a stop discards what still waits. Each lost notice is logged with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
+Without a state folder, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. knell logs each such beat with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
 
 ### The webhook URL stays secret
 

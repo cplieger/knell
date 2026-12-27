@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -20,13 +21,18 @@ type disk struct {
 	err   error
 	beats map[string]state.Beat
 	slow  chan struct{}
-	saves int
-	mu    sync.Mutex
+	// before runs at the start of each save.
+	before func(beats map[string]state.Beat)
+	saves  int
+	mu     sync.Mutex
 }
 
 func (d *disk) save(beats map[string]state.Beat, _ time.Time) error {
 	if d.slow != nil {
 		<-d.slow
+	}
+	if d.before != nil {
+		d.before(beats)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -147,7 +153,7 @@ func TestAKillAroundANoticeLosesNothing(t *testing.T) {
 				start := time.Now().Add(-time.Hour)
 				d := &disk{beats: map[string]state.Beat{"job": {
 					LastSeen: start, Silence: 21 * time.Minute,
-					Running: &state.Outage{Started: start, Silence: 21 * time.Minute, Told: c.told},
+					Running: &c.told,
 				}}}
 				n := &fakeNotifier{}
 				w, stop := d.knell(t, n, job)
@@ -174,7 +180,7 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 		n.setAnswer(func(sent) error {
 			told := state.ToldNo
 			if r := d.content()["job"].Running; r != nil {
-				told = r.Told
+				told = *r
 			}
 			atSend <- told
 			return nil
@@ -184,8 +190,8 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 		if told := <-atSend; told != state.ToldPerhaps {
 			t.Errorf("the file said told=%s while the notice was sent, want perhaps", told)
 		}
-		if got := d.content()["job"].Running; got == nil || got.Told != state.ToldYes {
-			t.Errorf("the file after the answer: %+v, want told=yes", got)
+		if got := d.content()["job"].Running; got == nil || *got != state.ToldYes {
+			t.Errorf("the file after the answer: %v, want yes", got)
 		}
 		stop()
 	})
@@ -218,7 +224,7 @@ func TestAWrongDateMakesNoBeatLate(t *testing.T) {
 				"quiet": {LastSeen: seen, Silence: time.Minute},
 				"told": {
 					LastSeen: seen, Silence: time.Hour, RemindIn: 30 * time.Minute,
-					Running: &state.Outage{Started: seen, Silence: time.Hour, Told: state.ToldYes},
+					Running: new(state.ToldYes),
 				},
 			}}
 			n := &fakeNotifier{}
@@ -240,7 +246,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	kept := func(told state.Told) *disk {
 		return &disk{beats: map[string]state.Beat{"job": {
 			LastSeen: time.Now(), Silence: 30 * time.Minute,
-			Running: &state.Outage{Started: time.Now(), Silence: 30 * time.Minute, Told: told},
+			Running: &told,
 		}}}
 	}
 	longer := Beat{ID: "job", Deadline: time.Hour, Repeat: time.Minute}
@@ -355,5 +361,98 @@ func TestHowOftenTheMemoryIsWritten(t *testing.T) {
 		if got := d.content()["job"]; got.Silence > 7*time.Second {
 			t.Errorf("stored silence = %s, want that of the last ping", got.Silence)
 		}
+	})
+}
+
+// The job pings while the note before its missing notice is being written.
+func TestAPingDuringTheNoteCallsTheNoticeOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, n := &disk{}, &fakeNotifier{}
+		noting, written := make(chan struct{}), make(chan struct{})
+		d.before = sync.OnceValue(func() func(map[string]state.Beat) {
+			held := false
+			return func(beats map[string]state.Beat) {
+				if r := beats["job"].Running; !held && r != nil && *r == state.ToldPerhaps {
+					held = true
+					close(noting)
+					<-written
+				}
+			}
+		})()
+		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute})
+		<-noting
+		time.Sleep(time.Second)
+		w.Beat("job")
+		close(written)
+		time.Sleep(time.Minute)
+		n.expect(t, "history job 1m16s/no")
+		stop()
+	})
+}
+
+// Pings and saves meet at every point. No stored silence may be below zero: the
+// next start would throw the whole file away.
+func TestASaveUnderPingsStoresNoNegativeSilence(t *testing.T) {
+	w := mustNew(t, []Beat{{ID: "job", Deadline: time.Hour}}, &fakeNotifier{}, time.Hour, time.Now, Memory{})
+	stop := make(chan struct{})
+	var pings sync.WaitGroup
+	for range 4 {
+		pings.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					w.Beat("job")
+				}
+			}
+		})
+	}
+	for range 20_000 {
+		if beats, _ := w.snapshot(); beats["job"].Silence < 0 {
+			t.Errorf("stored silence = %s", beats["job"].Silence)
+			break
+		}
+	}
+	close(stop)
+	pings.Wait()
+}
+
+// Each beat pings during the note before its notice, thirty times in a row on a
+// slow disk. Nothing is sent, and the sender still counts as turning.
+func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, n := &disk{}, &fakeNotifier{}
+		var beats []Beat
+		for i := range 30 {
+			beats = append(beats, Beat{ID: fmt.Sprintf("job-%d", i), Deadline: time.Minute})
+		}
+		var w *Watcher
+		ready := make(chan struct{})
+		d.before = func(kept map[string]state.Beat) {
+			for id, b := range kept {
+				if b.Running != nil && *b.Running == state.ToldPerhaps {
+					<-ready
+					time.Sleep(noteWait - time.Millisecond)
+					w.Beat(id)
+				}
+			}
+		}
+		var stop func()
+		w, stop = d.knell(t, n, beats...)
+		close(ready)
+		time.Sleep(DefaultTick) // its first turn
+		for i := range 150 {
+			time.Sleep(time.Second)
+			if !w.Pulses().Send.Healthy() {
+				t.Fatalf("%d s: the sender's lease ran out while it was calling notices off", i)
+			}
+		}
+		for _, line := range n.told() {
+			if strings.HasPrefix(line, "missing") {
+				t.Errorf("a notice that was called off went out: %s", line)
+			}
+		}
+		stop()
 	})
 }
