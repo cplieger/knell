@@ -445,19 +445,19 @@ func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 func TestRejectedConfigExitsOneWithoutLeakingTheWebhook(t *testing.T) {
 	code, out := runMain(t, []string{
 		"BEATS=api:20m",
-		"DISCORD_WEBHOOK_URL=" + testPlainHTTPWebhookURL,
+		"DISCORD_WEBHOOK_URL=" + testBrokenWebhookURL,
 		"DISCORD_WEBHOOK_URL_FILE=",
 		"BEAT_TOKENS=",
 		"BEAT_TOKENS_FILE=",
 	})
 	if code != 1 {
-		t.Errorf("knell with a plain-http webhook = exit %d, want 1: %s", code, out)
+		t.Errorf("knell with a login in the webhook URL = exit %d, want 1: %s", code, out)
 	}
 	if !strings.Contains(out, `level=ERROR msg="knell exited with error"`) {
 		t.Errorf("output = %q, want the boot failure as a level-carrying STRUCTURED line: a rejected configuration crash-loops publishing no metrics, so this line is the operator's only trace, and a bare stderr print keeps the words while losing the level a Loki rule keys on", out)
 	}
-	if !strings.Contains(out, "scheme must be https") {
-		t.Errorf("output = %q, want the https-only webhook gate to be the rejection", out)
+	if !strings.Contains(out, "no service for the notices is left") {
+		t.Errorf("output = %q, want the missing service to be the rejection", out)
 	}
 	if strings.Contains(out, testWebhookSecret) {
 		t.Errorf("the boot-failure output leaks the webhook URL: %s", out)

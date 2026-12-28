@@ -92,7 +92,7 @@ func FuzzOutagesAreTold(f *testing.F) {
 				look()
 			case 's':
 				look()
-				_ = w.sendDue(t.Context())
+				_ = w.senders[0].sendDue(t.Context())
 				if !down && (open && !told || len(ended) > 0) {
 					t.Fatalf("ops %q: a working webhook left open=%t told=%t ended=%v", ops, open, told, ended)
 				}

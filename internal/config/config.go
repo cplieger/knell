@@ -2,10 +2,11 @@
 // All environment reads live here; the rest of the app receives the parsed
 // Config. Malformed required values fail startup with a clear error rather
 // than falling back: a dead-man watcher silently running with the wrong
-// beats or webhook is worse than one that refuses to start.
+// beats or no service is worse than one that refuses to start.
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,13 +19,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx"
 )
 
@@ -105,12 +103,9 @@ type Config struct {
 	// honored for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
 	// access line's client_ip is the socket peer.
 	TrustedProxies []netip.Prefix
-	WebhookURL     masked.Secret
-	// WebhookSource is the channel DISCORD_WEBHOOK_URL arrived through, as envx
-	// names it: the one non-secret FACT about the credential worth publishing at
-	// startup, since the plain variable sits in `docker inspect` output.
-	WebhookSource envx.SecretSource
-	// Proxy picks the proxy for each webhook request from http_proxy,
+	// Services are where the notices go, sorted by name.
+	Services []Service
+	// Proxy picks the proxy for each notice from http_proxy,
 	// https_proxy and no_proxy; it dials direct when none is set.
 	Proxy      func(*http.Request) (*url.URL, error)
 	Node       string
@@ -119,8 +114,8 @@ type Config struct {
 	OpsListenAddr string
 	// BeatTokens holds each beat's token set and what each token covers.
 	BeatTokens BeatTokens
-	// BeatTokensSource is the channel BEAT_TOKENS arrived through, carried for
-	// the same reason.
+	// BeatTokensSource is the channel BEAT_TOKENS arrived through: worth a log
+	// line, since the plain variable sits in `docker inspect` output.
 	BeatTokensSource envx.SecretSource
 	Beats            []Beat
 	// MissingRepeat is how often a delivered missing notice is sent again while
@@ -130,7 +125,7 @@ type Config struct {
 }
 
 // LogValue implements slog.LogValuer so a Config can never publish its own
-// secrets: DISCORD_WEBHOOK_URL's path and BEAT_TOKENS are reported by their
+// secrets: the services are reported by name, BEAT_TOKENS by its
 // SOURCE only, and the token set holds digests. The listen addresses are left
 // out: this line precedes the bind, which may refuse them, and the
 // "listening" line carries the bound ones. The value receiver is load-bearing: a *Config method set
@@ -143,7 +138,7 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("beats", len(c.Beats)),
 		slog.String("node", c.Node),
-		slog.String("webhook", string(c.WebhookSource)),
+		slog.String("services", strings.Join(serviceNames(c.Services), ",")),
 		slog.String("beat_tokens", string(c.BeatTokensSource)),
 		slog.Int("beat_token_entries", c.BeatTokens.Set.Len()),
 		slog.String("allowed_hosts", allowedHosts),
@@ -153,10 +148,18 @@ func (c Config) LogValue() slog.Value {
 	)
 }
 
+func serviceNames(services []Service) []string {
+	names := make([]string, len(services))
+	for i := range services {
+		names[i] = services[i].Template.ID
+	}
+	return names
+}
+
 // Load reads the environment and returns the validated configuration. BEATS,
-// DISCORD_WEBHOOK_URL and BEAT_TOKENS are required. maxNodeNameBytes is a
-// parameter so this package does not depend on notify directly.
-func Load(maxNodeNameBytes int) (Config, error) {
+// BEAT_TOKENS and the variables of one service at least are required. templates is the
+// folder of the operator's own go/webhook templates.
+func Load(ctx context.Context, templates string) (Config, error) {
 	var cfg Config
 
 	rawBeats, err := envx.Require(envx.K("BEATS"))
@@ -175,12 +178,10 @@ func Load(maxNodeNameBytes int) (Config, error) {
 	}
 	cfg.MissingRepeat = repeat
 
-	webhook, webhookSource, err := loadWebhook()
+	cfg.Services, err = loadServices(ctx, templates)
 	if err != nil {
 		return cfg, err
 	}
-	cfg.WebhookURL = webhook
-	cfg.WebhookSource = webhookSource
 
 	proxy, err := envx.Proxy(httpclient.ProxyFunc)
 	if err != nil {
@@ -188,11 +189,7 @@ func Load(maxNodeNameBytes int) (Config, error) {
 	}
 	cfg.Proxy = proxy
 
-	node, err := nodeName(maxNodeNameBytes)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Node = node
+	cfg.Node = nodeName()
 
 	cfg.ListenAddr = ListenAddr()
 	cfg.OpsListenAddr = OpsListenAddr()
@@ -238,18 +235,12 @@ func missingRepeat() (time.Duration, error) {
 }
 
 // nodeName resolves the observer name: NODE_NAME when set to a non-empty
-// value, else the hostname, else "unknown". A NODE_NAME past
-// maxNodeNameBytes fails startup: the cap guarantees no name can push a
-// notification past Discord's content limit.
-func nodeName(maxNodeNameBytes int) (string, error) {
-	node := os.Getenv("NODE_NAME")
-	if node == "" {
-		return hostnameNode(), nil
+// value, else the hostname, else "unknown".
+func nodeName() string {
+	if node := os.Getenv("NODE_NAME"); node != "" {
+		return node
 	}
-	if len(node) > maxNodeNameBytes {
-		return "", fmt.Errorf("NODE_NAME is %d bytes and the maximum is %d. The node name prefixes every Discord notification, and the cap keeps every notice far inside Discord's 2000-character content limit. An unbounded name would make Discord reject them all", len(node), maxNodeNameBytes)
-	}
-	return node, nil
+	return hostnameNode()
 }
 
 // osHostname is the seam over the one OS call this package cannot reach
@@ -399,7 +390,7 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 	switch {
 	case err == nil:
 		// Revealed for this package's own trim and parse only; each caller
-		// masks what it keeps (loadWebhook) or stores it hashed (BEAT_TOKENS).
+		// masks what it keeps (loadServices) or stores it hashed (BEAT_TOKENS).
 		return value.Reveal(), src, nil
 	case errors.As(err, new(*envx.MissingError)):
 		return "", src, fmt.Errorf("%w: %w", missing, err)
@@ -408,40 +399,6 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 	default:
 		return "", src, secretFileError(key.String(), err)
 	}
-}
-
-var webhookKey = envx.K("DISCORD_WEBHOOK_URL")
-
-// errWebhookBlank is the refusal for a plain DISCORD_WEBHOOK_URL that envx
-// reports blank (envx.ErrBlankSecret). A value envx passes and
-// nonPrintingInURL trims to nothing is parseWebhookURL's refusal instead,
-// named by the channel that supplied it.
-var errWebhookBlank = errors.New("DISCORD_WEBHOOK_URL is blank. Point it at the https webhook URL, or use DISCORD_WEBHOOK_URL_FILE")
-
-// errWebhookRequired is the refusal for a DISCORD_WEBHOOK_URL that is unset,
-// with no DISCORD_WEBHOOK_URL_FILE.
-var errWebhookRequired = errors.New("DISCORD_WEBHOOK_URL is required")
-
-// loadWebhook reads and shape-checks DISCORD_WEBHOOK_URL, returning the URL
-// and the channel it came from. Only https is accepted: the URL's own path
-// carries the webhook credential, so plain http would send it in cleartext.
-func loadWebhook() (masked.Secret, envx.SecretSource, error) {
-	webhook, src, err := resolveSecret(webhookKey, errWebhookBlank, errWebhookRequired)
-	if err != nil {
-		return masked.Secret{}, src, err
-	}
-	webhook = strings.TrimFunc(webhook, nonPrintingInURL)
-	if _, err := parseWebhookURL(webhook); err != nil {
-		return masked.Secret{}, src, fileSourcedValueError(webhookKey.String(),
-			src, fmt.Errorf("%s: %w", webhookKey, err))
-	}
-	// An HTTP request carries no fragment, so a '#' cuts the rest of the
-	// value from every POST. Warned about, not refused: a URL whose fragment
-	// is not part of the credential can still deliver.
-	if strings.ContainsRune(webhook, '#') {
-		slog.Warn("config.webhook.fragment_dropped", "webhook", string(src))
-	}
-	return masked.NewSecret(webhook), src, nil
 }
 
 // parseBeats parses the BEATS spec list: comma-separated "id:deadline"
@@ -508,59 +465,4 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	}
 	seen[id] = position
 	return Beat{ID: id, Deadline: deadline}, nil
-}
-
-// nonPrintingInURL reports the runes loadWebhook trims from the URL's ends:
-// the ASCII space and every rune unicode.IsPrint refuses.
-func nonPrintingInURL(r rune) bool {
-	return r == ' ' || !unicode.IsPrint(r)
-}
-
-// refusedInURL reports the runes parseWebhookURL refuses anywhere in the URL:
-// nonPrintingInURL's and every Default_Ignorable_Code_Point rune, which most
-// text shows as nothing. The format runes of that property are non-printing
-// already, so its other two tables complete it.
-func refusedInURL(r rune) bool {
-	return nonPrintingInURL(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
-}
-
-// parseWebhookURL checks raw, the webhook value after loadWebhook's edge
-// trim, for a nonempty absolute https URL with a host and a path. Its errors
-// never quote raw, whose path is the webhook credential. It is a shape check,
-// not an SSRF guard.
-func parseWebhookURL(raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, errors.New("nothing is left once spaces and non-printing characters are trimmed from both ends")
-	}
-	// Before url.Parse, so such a rune is named even where it also breaks the
-	// URL's syntax, as a Hangul filler before "https://" does.
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, refusedInURL) {
-		return nil, errors.New("contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it")
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		// Deliberately not wrapped: a url.Error embeds the raw URL.
-		return nil, errors.New("not a valid URL")
-	}
-	if u.Scheme != "https" {
-		return nil, errors.New("scheme must be https, because the webhook URL's own path is the credential and plain http would send it in cleartext")
-	}
-	if u.Hostname() == "" {
-		// Hostname(), not Host: an authority carrying only a port has a
-		// non-empty Host and would pass, going ready with no destination.
-		return nil, errors.New("missing host")
-	}
-	// url.Parse validates a port's syntax, never its range, so an
-	// out-of-range port starts the process healthy and fails every POST
-	// forever.
-	if port := u.Port(); port != "" {
-		n, convErr := strconv.Atoi(port)
-		if convErr != nil || n < 1 || n > 65535 {
-			return nil, errors.New("port must be between 1 and 65535")
-		}
-	}
-	if u.Path == "" || u.Path == "/" {
-		return nil, errors.New("missing path. The webhook URL's own path carries the credential, so a host-only URL cannot deliver a notification")
-	}
-	return u, nil
 }

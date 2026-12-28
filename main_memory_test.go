@@ -43,7 +43,7 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Save(map[string]state.Beat{"job": {LastSeen: time.Now(), Silence: time.Hour}}, time.Now()); err != nil {
+	if err := f.Save(state.Services{"discord": {"job": {LastSeen: time.Now(), Silence: time.Hour}}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
@@ -84,7 +84,7 @@ func TestKnellGoesOnFromTheStoredSilence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Save(map[string]state.Beat{"api": {LastSeen: time.Now(), Silence: time.Hour}}, time.Now()); err != nil {
+	if err := f.Save(state.Services{"discord": {"api": {LastSeen: time.Now(), Silence: time.Hour}}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()

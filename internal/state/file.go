@@ -16,8 +16,9 @@ const (
 	fileName   = "state.json"
 	brokenName = fileName + ".broken"
 	lockName   = "state.lock"
-	// maxFileBytes is far above the largest file 64 beats can make.
-	maxFileBytes = 1 << 20
+	// maxFileBytes is far above the largest file 64 beats and a hundred services
+	// can make.
+	maxFileBytes = 16 << 20
 	// staleTempAge is past every write that can still be running.
 	staleTempAge = time.Hour
 )
@@ -34,7 +35,7 @@ var ErrNoFolder = errors.New("state: no folder")
 // Open reads the state file in dir and holds it. A missing file is an empty
 // memory, and a broken one is set aside and begins anew. Every other fault leaves
 // the folder as it is and returns an error, ErrNoFolder when dir does not exist.
-func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
+func Open(ctx context.Context, dir string) (*File, Services, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, ErrNoFolder
@@ -51,7 +52,7 @@ func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
 	return f, beats, nil
 }
 
-func (f *File) open(ctx context.Context) (map[string]Beat, error) {
+func (f *File) open(ctx context.Context) (Services, error) {
 	reach, err := filesafe.CheckDataDirInRoot(f.root, ".")
 	if err != nil {
 		return nil, fmt.Errorf("checking the folder: %w", err)
@@ -72,7 +73,7 @@ func (f *File) open(ctx context.Context) (map[string]Beat, error) {
 	return beats, nil
 }
 
-func (f *File) read(ctx context.Context) (map[string]Beat, error) {
+func (f *File) read(ctx context.Context) (Services, error) {
 	file, _, err := filesafe.OpenRegularInRootNoFollow(f.root, fileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -99,9 +100,9 @@ func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 	return nil, nil
 }
 
-// Save replaces the file with beats as they were at at.
-func (f *File) Save(beats map[string]Beat, at time.Time) error {
-	data, err := encode(beats, at)
+// Save replaces the file with what was known at at.
+func (f *File) Save(known Services, at time.Time) error {
+	data, err := encode(known, at)
 	if err != nil {
 		return err
 	}

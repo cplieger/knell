@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -20,15 +19,8 @@ import (
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/textsafe"
-	"github.com/cplieger/knell/internal/notify"
+	"github.com/cplieger/go/webhook"
 )
-
-// maxNodeNameBytes is the NODE_NAME bound the composition root passes to Load
-// in production. Load takes it as a parameter so the environment boundary does
-// not depend on the Discord notifier (notify owns the budget and the templates
-// it is measured over); the tests read the real value here, from the same
-// source main does, so the cap they pin is the cap that ships.
-const maxNodeNameBytes = notify.MaxNodeNameBytes
 
 // Both forms must satisfy slog.LogValuer: the redaction seam only covers a
 // call site that logs the whole struct if the VALUE implements it too (Load
@@ -276,15 +268,12 @@ func TestLoad(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", ":9999")
 	t.Setenv("LOG_LEVEL", "debug")
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
 	if len(cfg.Beats) != 1 || cfg.Beats[0].ID != "api" {
 		t.Errorf("Beats = %+v", cfg.Beats)
-	}
-	if cfg.WebhookURL.Reveal() != "https://discord.example/hook" {
-		t.Errorf("WebhookURL = %q", cfg.WebhookURL.Reveal())
 	}
 	if cfg.Node != "node-1" {
 		t.Errorf("Node = %q", cfg.Node)
@@ -303,7 +292,7 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "")
 	t.Setenv("LOG_LEVEL", "")
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
@@ -315,55 +304,8 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 	}
 
 	t.Setenv("BEATS", "")
-	if _, err := Load(maxNodeNameBytes); err == nil || !strings.Contains(err.Error(), "BEATS is required") {
+	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "BEATS is required") {
 		t.Errorf("Load() with empty BEATS error = %v, want it to name BEATS as required", err)
-	}
-
-	t.Setenv("BEATS", "api:20m")
-	for name, value := range map[string]string{"empty": "", "only whitespace": " \t"} {
-		t.Run("DISCORD_WEBHOOK_URL "+name, func(t *testing.T) {
-			t.Setenv("DISCORD_WEBHOOK_URL", value)
-			_, err := Load(maxNodeNameBytes)
-			if err == nil || !errors.Is(err, errWebhookBlank) || !errors.Is(err, envx.ErrBlankSecret) ||
-				!strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is blank.") {
-				t.Errorf("Load() error = %v, want the blank diagnosis over envx.ErrBlankSecret: a set variable came from somewhere, so the refusal points at what delivered it", err)
-			}
-		})
-	}
-
-	t.Setenv("DISCORD_WEBHOOK_URL", "not-a-url")
-	_, err = Load(maxNodeNameBytes)
-	if err == nil || !strings.Contains(err.Error(), "scheme must be https") {
-		t.Errorf("Load() with a schemeless DISCORD_WEBHOOK_URL error = %v, want the https-scheme rejection", err)
-	}
-	if err != nil && strings.Contains(err.Error(), "not-a-url") {
-		t.Errorf("error leaks the rejected webhook value: %v", err)
-	}
-}
-
-// TestLoadRefusesWithoutAWebhook pins the required webhook for the unset case.
-// With neither DISCORD_WEBHOOK_URL nor DISCORD_WEBHOOK_URL_FILE set, Load must
-// refuse startup with the is-required diagnosis: a regression that returned an
-// empty webhook instead would start a switch that can never ring while /healthz
-// reports ready, and the blank-value wording would send a fresh deployment
-// hunting a secret pipeline it never configured.
-func TestLoadRefusesWithoutAWebhook(t *testing.T) {
-	setValidLoadEnv(t)
-	unsetEnv(t, "DISCORD_WEBHOOK_URL")
-	unsetEnv(t, "DISCORD_WEBHOOK_URL_FILE")
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with no webhook configured = nil, want a startup refusal: a dead-man switch with no webhook can never ring, and startup is the only moment the operator is watching")
-	}
-	if !errors.Is(err, errWebhookRequired) || !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is required") {
-		t.Errorf("error = %q, want the is-required diagnosis: the operator has to supply a webhook, and any other wording sends them to the wrong next move", err)
-	}
-	if _, ok := errors.AsType[*envx.MissingError](err); !ok {
-		t.Errorf("error = %q, want envx's *MissingError kept under the is-required diagnosis", err)
-	}
-	if errors.Is(err, errWebhookBlank) || errors.Is(err, envx.ErrBlankSecret) {
-		t.Errorf("error = %q uses the blank-value diagnosis for an unset variable; the two refusals deliberately ask for different next moves (supply a value vs fix the pipeline that delivered nothing)", err)
 	}
 }
 
@@ -381,7 +323,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 		t.Run("accepts "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("MISSING_REPEAT", raw)
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() with MISSING_REPEAT=%q error: %v", raw, err)
 			}
@@ -393,7 +335,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 	t.Run("unset sends one missing notice per outage", func(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "MISSING_REPEAT")
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
 		}
@@ -415,7 +357,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 		t.Run("refuses "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("MISSING_REPEAT", raw)
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatalf("Load() with MISSING_REPEAT=%q = nil, want a startup refusal", raw)
 			}
@@ -433,63 +375,12 @@ func TestLoadRejectsMalformedBeats(t *testing.T) {
 	setValidLoadEnv(t)
 	t.Setenv("BEATS", "api:1s")
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with below-minimum deadline = nil, want error")
 	}
 	if !strings.Contains(err.Error(), "parsing BEATS") {
 		t.Errorf("error = %q, want it wrapped with \"parsing BEATS\"", err)
-	}
-}
-
-func TestLoadRejectsPlainHTTPWebhook(t *testing.T) {
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "http://127.0.0.1:9/hook")
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a plain-http webhook = nil, want error (the webhook URL is a secret and must not transit in cleartext)")
-	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL") {
-		t.Errorf("error = %q, want DISCORD_WEBHOOK_URL context", err)
-	}
-	// The mirror of the file-borne case below: the channel clause fires only on
-	// envx.SecretSourceFile, so a plain-variable refusal must not send the operator to
-	// a mount they never configured.
-	if strings.Contains(err.Error(), "came from DISCORD_WEBHOOK_URL_FILE") {
-		t.Errorf("error = %q blames DISCORD_WEBHOOK_URL_FILE for a value the plain variable supplied", err)
-	}
-	if strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "/hook") {
-		t.Errorf("error leaks the rejected webhook URL: %v", err)
-	}
-}
-
-func TestLoadRejectsPlainHTTPWebhookFromFile(t *testing.T) {
-	hookFile := filepath.Join(t.TempDir(), "webhook-url")
-	if err := os.WriteFile(hookFile, []byte("http://discord.example/file-borne-hook\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	setValidLoadEnv(t)
-	unsetEnv(t, "DISCORD_WEBHOOK_URL")
-	t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a plain-http DISCORD_WEBHOOK_URL_FILE = nil, want error: the https gate must apply to the file channel too, or a mounted secret ships the credential in cleartext")
-	}
-	if !strings.Contains(err.Error(), "scheme must be https") {
-		t.Errorf("error = %q, want the https-scheme rejection", err)
-	}
-	// The CHANNEL, not just the variable: DISCORD_WEBHOOK_URL is required, so a
-	// _FILE pointing at the wrong file crash-loops the observer, and a refusal
-	// naming only DISCORD_WEBHOOK_URL sends the operator to a variable they left
-	// unset on purpose. Only fileSourcedValueError can supply this clause -- the
-	// scheme refusal itself never mentions the _FILE variable.
-	if !strings.Contains(err.Error(), "came from DISCORD_WEBHOOK_URL_FILE") {
-		t.Errorf("error = %q, want it to name the channel the refused value arrived through", err)
-	}
-	if strings.Contains(err.Error(), "discord.example") || strings.Contains(err.Error(), "file-borne-hook") {
-		t.Errorf("error leaks the rejected webhook URL: %v", err)
 	}
 }
 
@@ -541,7 +432,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 			setValidLoadEnv(t)
 			tt.setup(t)
 
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: a knell with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
 			}
@@ -582,7 +473,7 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	unsetEnv(t, "BEAT_TOKENS_FILE")
 	rec := capture.Default(t)
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() with a 6-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", err)
 	}
@@ -640,7 +531,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 		t.Setenv("BEAT_TOKENS", "api:"+atMax)
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value knell accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
 		}
@@ -670,7 +561,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", len(overMax), err)
 		}
@@ -694,7 +585,7 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 
 	rec := capture.Default(t)
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
@@ -710,69 +601,13 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 	}
 }
 
-func TestLoadWebhookFileWinsOverPlainVar(t *testing.T) {
-	// Serial (t.Setenv forbids t.Parallel anyway): swaps the process-global
-	// slog default to assert envx's both-channels-set warning.
-	hookFile := filepath.Join(t.TempDir(), "webhook-url")
-	if err := os.WriteFile(hookFile, []byte("https://discord.example/file-borne-hook\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/stale-env-hook")
-	t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-
-	rec := capture.Default(t)
-
-	cfg, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() error: %v", err)
-	}
-	if cfg.WebhookURL.Reveal() != "https://discord.example/file-borne-hook" {
-		t.Errorf("WebhookURL = %q, want the file-borne URL: DISCORD_WEBHOOK_URL_FILE wins, so a rotated webhook must not be shadowed by a stale plain variable every notice would 404 against", cfg.WebhookURL.Reveal())
-	}
-	if !rec.HasAttr("envx.secret.key_ignored", "key", "DISCORD_WEBHOOK_URL") || !rec.HasAttr("envx.secret.key_ignored", "file_key", "DISCORD_WEBHOOK_URL_FILE") {
-		t.Errorf("log output %v missing envx's warning that the plain variable is ignored for its _FILE, naming both variables", rec.Messages())
-	}
-	if rec.Contains("stale-env-hook") || rec.AttrContains("", "", "stale-env-hook") ||
-		rec.Contains("file-borne-hook") || rec.AttrContains("", "", "file-borne-hook") {
-		t.Errorf("log output leaks a webhook URL: %v", rec.Messages())
-	}
-}
-
-func TestLoadRejectsUnreadableWebhookFile(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing-webhook")
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/fallback")
-	t.Setenv("DISCORD_WEBHOOK_URL_FILE", missing)
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with unreadable DISCORD_WEBHOOK_URL_FILE = nil, want error (the secret file must not silently fall back to the environment value)")
-	}
-	if !strings.Contains(err.Error(), "secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE") {
-		t.Errorf("error = %q, want both variable names", err)
-	}
-	if !errors.Is(err, envx.ErrSecretFileUnreadable) {
-		t.Errorf("errors.Is(err, envx.ErrSecretFileUnreadable) = false for %q", err)
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("errors.Is(err, fs.ErrNotExist) = false for %q", err)
-	}
-	if _, ok := errors.AsType[*fs.PathError](err); ok {
-		t.Errorf("error chain holds an *fs.PathError, which renders the file path: %q", err)
-	}
-	if strings.Contains(err.Error(), "discord.example") {
-		t.Errorf("error leaks the fallback webhook URL: %v", err)
-	}
-}
-
 func TestLoadRejectsUnreadableBeatTokenFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-beat-token")
 	setValidLoadEnv(t)
 	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
 	t.Setenv("BEAT_TOKENS_FILE", missing)
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with unreadable BEAT_TOKENS_FILE = nil, want error (the secret file must not silently fall back to the environment value, which would arm the gate with the wrong token)")
 	}
@@ -799,7 +634,7 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
 	t.Setenv("BEAT_TOKENS_FILE", tokenFile)
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with an empty BEAT_TOKENS_FILE = nil, want error (an empty secret file is a broken mount, and the token it should have carried is required)")
 	}
@@ -890,7 +725,7 @@ func TestAllowedHostsGivesTheOpsListenerNoPingOption(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	setValidLoadEnv(t)
 	t.Setenv("ALLOWED_HOSTS", "knell.internal, ,10.0.0.5")
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
@@ -948,7 +783,7 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() with TRUSTED_PROXIES=%q error = %v, want nil: a malformed restriction list degrades, it does not refuse startup", tt.raw, err)
 			}
@@ -989,7 +824,7 @@ func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
 	t.Setenv("ALLOWED_HOSTS", "knell.internal,http://x/y")
 	rec := capture.Default(t)
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() with an unusable ALLOWED_HOSTS entry = %v, want nil: a broken entry is dropped, it does not stop the start", err)
 	}
@@ -1017,7 +852,7 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
 	t.Setenv("BEAT_TOKENS_FILE", "")
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /api/beats/{id}/ping with the plain BEAT_TOKENS, a credential the operator did not choose")
 	}
@@ -1030,98 +865,6 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
-	}
-}
-
-func TestLoadRejectsBlankWebhookFileVar(t *testing.T) {
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL_FILE", "   ")
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a DISCORD_WEBHOOK_URL_FILE of only spaces = nil, want error rather than a silent fallback to the plain variable")
-	}
-	if !strings.Contains(err.Error(), "DISCORD_WEBHOOK_URL_FILE is set but names no path") ||
-		!strings.Contains(err.Error(), "Unset DISCORD_WEBHOOK_URL_FILE to configure DISCORD_WEBHOOK_URL directly, or point it at a secret file") {
-		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset DISCORD_WEBHOOK_URL_FILE or point it at a file, never unset the working DISCORD_WEBHOOK_URL", err)
-	}
-	if !errors.Is(err, envx.ErrBlankSecretFilePath) || errors.Is(err, envx.ErrBlankSecret) {
-		t.Errorf("error = %q, want envx.ErrBlankSecretFilePath and not envx.ErrBlankSecret: no file was read", err)
-	}
-}
-
-// TestLoadRejectsAWebhookWithNoURL pins the two refusals for a webhook value
-// with no URL in it, on both channels. A value envx reports blank (spaces, a
-// zero-width space, a Hangul filler) is envx.ErrBlankSecret under the
-// channel's diagnosis. One envx passes that knell's trim empties (U+0001,
-// U+0600, U+FFF9) is the empty-after-trim refusal, blamed on the file when the
-// file supplied it, even beside a working plain variable, since the file wins.
-func TestLoadRejectsAWebhookWithNoURL(t *testing.T) {
-	tests := []struct {
-		name     string
-		plain    string
-		file     string
-		fromFile bool
-		blank    bool
-	}{
-		{name: "plain variable holding only spaces", plain: "  ", blank: true},
-		{name: "plain variable holding only a zero-width space", plain: "\u200b", blank: true},
-		{name: "plain variable holding only a Hangul filler", plain: "\u3164", blank: true},
-		{name: "plain variable holding only a control character", plain: "\x01"},
-		{name: "plain variable holding only an Arabic number sign", plain: "\u0600"},
-		{name: "plain variable holding only an annotation anchor", plain: "\ufff9"},
-		{name: "secret file holding only a zero-width space", file: "\u200b\n", fromFile: true, blank: true},
-		{name: "secret file holding only a Hangul filler", file: "\u3164\n", fromFile: true, blank: true},
-		{name: "secret file holding only a control character", file: "\x01\n", fromFile: true},
-		{name: "secret file holding only an Arabic number sign", file: "\u0600\n", fromFile: true},
-		{name: "secret file holding only an annotation anchor", file: "\ufff9\n", fromFile: true},
-		{name: "control-character file beside a valid plain URL", plain: "https://discord.example/hook", file: "\x01\n", fromFile: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			setValidLoadEnv(t)
-			unsetEnv(t, "DISCORD_WEBHOOK_URL")
-			unsetEnv(t, "DISCORD_WEBHOOK_URL_FILE")
-			if tt.plain != "" {
-				t.Setenv("DISCORD_WEBHOOK_URL", tt.plain)
-			}
-			if tt.fromFile {
-				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte(tt.file), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			}
-
-			_, err := Load(maxNodeNameBytes)
-			if err == nil {
-				t.Fatal("Load() with a webhook holding no URL = nil, want a startup refusal: every notice would POST to a URL with no host at all and the bell never rings")
-			}
-			if got := errors.Is(err, envx.ErrBlankSecret); got != tt.blank {
-				t.Errorf("errors.Is(err, envx.ErrBlankSecret) = %v for %q, want %v: envx's blank rule decides which refusal applies", got, err, tt.blank)
-			}
-			if got := errors.Is(err, errWebhookBlank); got != (tt.blank && !tt.fromFile) {
-				t.Errorf("errors.Is(err, errWebhookBlank) = %v for %q, want it exactly for a blank plain variable", got, err)
-			}
-			switch {
-			case tt.blank && tt.fromFile:
-				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL_FILE points to a blank secret file") {
-					t.Errorf("error = %q, want the blank-file diagnosis", err)
-				}
-			case tt.blank:
-				if !strings.HasPrefix(err.Error(), "DISCORD_WEBHOOK_URL is blank.") {
-					t.Errorf("error = %q, want the blank diagnosis of the plain variable", err)
-				}
-			default:
-				want := "DISCORD_WEBHOOK_URL: nothing is left once spaces and non-printing characters are trimmed from both ends"
-				if tt.fromFile {
-					want += ". This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content or the mount it points at"
-				}
-				if err.Error() != want {
-					t.Errorf("error = %q, want %q", err, want)
-				}
-			}
-		})
 	}
 }
 
@@ -1162,7 +905,7 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 			}
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if !tt.blank {
 				if err != nil {
 					t.Fatalf("Load() = %v, want nil: envx passes this value, so knell drops its line instead of refusing the start", err)
@@ -1196,32 +939,6 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 	}
 }
 
-func TestLoadTrimsPaddedPlainWebhook(t *testing.T) {
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/hook ")
-	t.Setenv("BEAT_TOKENS", "api:"+"unit-test-beat-token")
-	unsetEnv(t, "BEAT_TOKENS_FILE")
-
-	cfg, err := Load(maxNodeNameBytes)
-	if err != nil {
-		t.Fatalf("Load() error: %v", err)
-	}
-	// A trailing space survives url.Parse and is escaped as %20 on every
-	// POST, so an untrimmed webhook 404s forever. envx trims neither channel
-	// (the file channel only drops one trailing newline), so this trim is
-	// knell's own. The webhook is trimmed
-	// rather than refused because knell is its only sender: trimming makes it
-	// deliverable, and there is no second party that must reproduce the value.
-	// BEAT_TOKENS is the opposite case (see the test below) — senders must
-	// reproduce it byte for byte, so rewriting it is what breaks the gate.
-	if cfg.WebhookURL.Reveal() != "https://discord.example/hook" {
-		t.Errorf("WebhookURL = %q, want the padding trimmed", cfg.WebhookURL.Reveal())
-	}
-	if !hasToken(cfg, "unit-test-beat-token") {
-		t.Errorf("BeatToken = %q, want the configured token verbatim", tokenSummary(cfg))
-	}
-}
-
 // TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
 // whitespace is dropped rather than trimmed: the space is outside token68, and
 // trimming " unit-test-beat-token" to "unit-test-beat-token" would arm the gate
@@ -1240,7 +957,7 @@ func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 			unsetEnv(t, "BEAT_TOKENS_FILE")
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
@@ -1279,7 +996,7 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 			t.Setenv("BEAT_TOKENS_FILE", tokenFile)
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() with a BEAT_TOKENS_FILE holding %q = %v, want nil: a bad line is dropped, never a start refusal", content, err)
 			}
@@ -1325,7 +1042,7 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 			unsetEnv(t, "BEAT_TOKENS_FILE")
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
@@ -1350,7 +1067,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() = %v, want nil: a bad line is dropped, never a start refusal", err)
 		}
@@ -1371,7 +1088,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() = %v, want nil", err)
 		}
@@ -1394,7 +1111,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
-		if _, err := Load(maxNodeNameBytes); err != nil {
+		if _, err := Load(t.Context(), ""); err != nil {
 			t.Fatalf("Load() = %v, want nil", err)
 		}
 		assertBeatTokenLinesDropped(t, rec, "[2 3 4 5]", 1000, "junk-line", validBeatToken)
@@ -1478,7 +1195,7 @@ func TestLoadAcceptsABeatTokenAtTheLengthFloor(t *testing.T) {
 	t.Setenv("BEAT_TOKENS", "api:"+token)
 	unsetEnv(t, "BEAT_TOKENS_FILE")
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want accepted: the floor is inclusive", len(token), err)
 	}
@@ -1500,7 +1217,7 @@ func TestLoadFallsBackToTheHostnameWhenNodeNameIsUnset(t *testing.T) {
 	// shape rather than a behavioral difference.
 	unsetEnv(t, "NODE_NAME")
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
@@ -1556,7 +1273,7 @@ func TestLoadReadsTheOpsListenAddr(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("OPS_LISTEN_ADDR", tc.raw)
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() error: %v", err)
 			}
@@ -1585,7 +1302,7 @@ func TestLoadRefusesTheOpsListenerOnThePingPort(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("LISTEN_ADDR", tc.listen)
 			t.Setenv("OPS_LISTEN_ADDR", tc.ops)
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatal("Load() accepted an OPS_LISTEN_ADDR on LISTEN_ADDR's port, so /metrics would be served wherever pings are")
 			}
@@ -1606,7 +1323,7 @@ func TestLoadRefusesTheOpsListenerOnThePingPort(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("LISTEN_ADDR", tc.listen)
 			t.Setenv("OPS_LISTEN_ADDR", tc.ops)
-			if _, err := Load(maxNodeNameBytes); err != nil {
+			if _, err := Load(t.Context(), ""); err != nil {
 				t.Errorf("Load() = %v, want nil", err)
 			}
 		})
@@ -1617,7 +1334,7 @@ func TestLoadTrimsPaddedListenAddr(t *testing.T) {
 	setValidLoadEnv(t)
 	t.Setenv("LISTEN_ADDR", "  0.0.0.0:9999  ")
 
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
@@ -1626,13 +1343,10 @@ func TestLoadTrimsPaddedListenAddr(t *testing.T) {
 	}
 }
 
-// TestLoadTrimsFormatRunePadding pins the part of LISTEN_ADDR's and
-// DISCORD_WEBHOOK_URL's trim that strings.TrimSpace does not do: a zero-width
-// space, a soft hyphen and a BOM are format runes, not White_Space.
-// httpserver.ListenAddr owns the listener trim and nonPrintingInURL the
-// webhook's, so reverting either to TrimSpace fails a case, and a printing
-// rune at the URL's end must stay. Unpinned, a padded LISTEN_ADDR crash-loops
-// on a bind error whose cause the log line cannot show.
+// TestLoadTrimsFormatRunePadding pins the part of LISTEN_ADDR's trim that
+// strings.TrimSpace does not do: a zero-width space, a soft hyphen and a BOM are
+// format runes, not White_Space. Unpinned, a padded LISTEN_ADDR crash-loops on a
+// bind error whose cause the log line cannot show.
 func TestLoadTrimsFormatRunePadding(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	const (
@@ -1645,7 +1359,7 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("LISTEN_ADDR", zeroWidthSpace+"0.0.0.0:9999"+softHyphen)
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
 		}
@@ -1654,38 +1368,11 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 		}
 	})
 
-	t.Run("a DISCORD_WEBHOOK_URL padded with format runes is trimmed", func(t *testing.T) {
-		setValidLoadEnv(t)
-		t.Setenv("DISCORD_WEBHOOK_URL", zeroWidthSpace+"https://discord.example/api/webhooks/1/abc"+byteOrderMark)
-
-		cfg, err := Load(maxNodeNameBytes)
-		if err != nil {
-			t.Fatalf("Load() error: %v: TrimSpace keeps these runes, so parseWebhookURL refuses a URL pasted out of a rendered page and the observer never starts", err)
-		}
-		if cfg.WebhookURL.Reveal() != "https://discord.example/api/webhooks/1/abc" {
-			t.Errorf("WebhookURL = %q, want the format-rune padding trimmed: a leading rune leaves no https scheme to read, and a trailing one adds a character Discord never issued to the credential", cfg.WebhookURL.Reveal())
-		}
-	})
-
-	t.Run("a printing rune at a DISCORD_WEBHOOK_URL's end is kept", func(t *testing.T) {
-		setValidLoadEnv(t)
-		const hook = "https://relay.example/notify/caf\u00e9"
-		t.Setenv("DISCORD_WEBHOOK_URL", hook)
-
-		cfg, err := Load(maxNodeNameBytes)
-		if err != nil {
-			t.Fatalf("Load() error: %v: an accented letter is a printing rune, so the relay URL is valid", err)
-		}
-		if cfg.WebhookURL.Reveal() != hook {
-			t.Errorf("WebhookURL = %q, want %q byte for byte: the trim takes only spaces and non-printing runes", cfg.WebhookURL.Reveal(), hook)
-		}
-	})
-
 	t.Run("a LISTEN_ADDR of format runes only falls back to the default", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("LISTEN_ADDR", zeroWidthSpace+byteOrderMark)
 
-		cfg, err := Load(maxNodeNameBytes)
+		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
 		}
@@ -1695,75 +1382,9 @@ func TestLoadTrimsFormatRunePadding(t *testing.T) {
 	})
 }
 
-func TestLoadRejectsANodeNamePastTheLimit(t *testing.T) {
-	setValidLoadEnv(t)
-	t.Setenv("NODE_NAME", strings.Repeat("n", maxNodeNameBytes+1))
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatalf("Load() with a %d-byte NODE_NAME = nil, want error: the name prefixes every notice, so an oversized one makes Discord reject missing, recovered and history alike - the switch arms and never rings", maxNodeNameBytes+1)
-	}
-	if !strings.Contains(err.Error(), "NODE_NAME") {
-		t.Errorf("Load() error = %q, want it to name NODE_NAME so the operator knows which variable to shorten", err)
-	}
-	if !strings.Contains(err.Error(), strconv.Itoa(maxNodeNameBytes)) {
-		t.Errorf("Load() error = %q, want it to state the %d-byte limit", err, maxNodeNameBytes)
-	}
-}
-
-func TestNodeNameCapCoversTheHostnameFallback(t *testing.T) {
-	t.Parallel()
-
-	// POSIX's HOST_NAME_MAX. Linux bounds a hostname at 64, other kernels allow
-	// up to this, and hostnameNode's value is the DEFAULT node name, so this is
-	// the widest value that path can hand notify.
-	const posixHostNameMax = 255
-	if maxNodeNameBytes < posixHostNameMax {
-		t.Fatalf("maxNodeNameBytes = %d, want at least %d: hostnameNode is deliberately not length-checked, so a cap below the OS hostname bound lets the DEFAULT node name render a notice notify's budget test never measured - Discord answers 400 for an over-limit content and no notice is ever delivered", maxNodeNameBytes, posixHostNameMax)
-	}
-}
-
-// TestLoadCountsNodeNameLengthInBytesNotRunes pins the side of the boundary
-// maxNodeNameBytes is measured on. The cap exists so the node name cannot push
-// a notice past Discord's character limit, and counting BYTES is the
-// deliberately conservative direction (UTF-8 bytes are always >= both the
-// character count and the UTF-16 code-unit count). A multi-byte name is the
-// only input that can tell the two counts apart, so without this test a
-// change to utf8.RuneCountInString would silently relax the documented bound.
-func TestLoadCountsNodeNameLengthInBytesNotRunes(t *testing.T) {
-	t.Run("accepts a multi-byte name at exactly the byte limit", func(t *testing.T) {
-		setValidLoadEnv(t)
-		// "é" is 2 UTF-8 bytes, so this is maxNodeNameBytes bytes in half as
-		// many runes: accepted, because the cap is the last accepted value.
-		node := strings.Repeat("é", maxNodeNameBytes/2)
-		t.Setenv("NODE_NAME", node)
-
-		cfg, err := Load(maxNodeNameBytes)
-		if err != nil {
-			t.Fatalf("Load() with a %d-byte (%d-rune) NODE_NAME error = %v, want it accepted", len(node), maxNodeNameBytes/2, err)
-		}
-		if cfg.Node != node {
-			t.Errorf("Node = %q, want the configured name verbatim", cfg.Node)
-		}
-	})
-
-	t.Run("rejects a multi-byte name over the byte limit but under it in runes", func(t *testing.T) {
-		setValidLoadEnv(t)
-		// Fewer runes than maxNodeNameBytes, but twice as many bytes: this is
-		// the input a rune-counting implementation would wrongly accept.
-		node := strings.Repeat("é", maxNodeNameBytes-10)
-		t.Setenv("NODE_NAME", node)
-
-		if _, err := Load(maxNodeNameBytes); err == nil {
-			t.Fatalf("Load() with a %d-byte (%d-rune) NODE_NAME = nil, want error: the bound is counted in bytes, which is the conservative direction against Discord's character limit", len(node), maxNodeNameBytes-10)
-		}
-	})
-}
-
 // TestConfigLogValueNeverRendersASecret pins the redaction seam that lets a
-// call site log a whole Config: both credentials are reported by source, never
-// by value, and neither gets a presence attr, since both are required and
-// presence reports no state. The receiver is a value, not a pointer, because
+// call site log a whole Config: the services are reported by name and the tokens by
+// source, never by value. The receiver is a value, not a pointer, because
 // Load returns Config by value and that is what a slog call would receive.
 func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 	t.Parallel()
@@ -1773,8 +1394,7 @@ func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 		secretToken = "leak-me-if-you-can-token"
 	)
 	cfg := Config{
-		WebhookURL:       masked.NewSecret(secretHook),
-		WebhookSource:    envx.SecretSourceEnv,
+		Services:         []Service{{Values: webhook.Values{"address": masked.NewSecret(secretHook)}}},
 		Node:             "node-a",
 		ListenAddr:       ":9190",
 		BeatTokens:       mustBeatTokens(t, "api:"+secretToken),
@@ -1792,9 +1412,6 @@ func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 			t.Errorf("LogValue attr %s = %q carries a secret verbatim: logging a Config would publish the Discord credential and the /api/beats/{id}/ping gate into the log store", key, value)
 		}
 	}
-	if got["webhook"] != string(envx.SecretSourceEnv) {
-		t.Errorf("webhook = %q, want %q: the attr reports the channel that supplied the credential, never the credential", got["webhook"], envx.SecretSourceEnv)
-	}
 	if got["beat_tokens"] != string(envx.SecretSourceFile) {
 		t.Errorf("beat_tokens = %q, want %q: the attr reports the channel that supplied the tokens, never a token", got["beat_tokens"], envx.SecretSourceFile)
 	}
@@ -1803,15 +1420,14 @@ func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 	}
 }
 
-// TestConfigLogValueReportsEachCredentialSource pins both source attrs against
-// Load. Each reports state: the _FILE channel keeps a credential out of the
+// TestConfigLogValueReportsEachCredentialSource pins the token's source attr
+// against Load. It reports state: the _FILE channel keeps a credential out of the
 // environment and `docker inspect`, the plain variable does not, and for a
 // plain-only deployment this line is the whole signal. A rendering keyed off
 // presence instead of source fails only here.
 func TestConfigLogValueReportsEachCredentialSource(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv.
 	const (
-		url   = "https://discord.example/api/webhooks/1/source-probe"
 		token = "source-probe-beat-token"
 	)
 
@@ -1823,14 +1439,6 @@ func TestConfigLogValueReportsEachCredentialSource(t *testing.T) {
 		field func(Config) string
 		want  envx.SecretSource
 	}{
-		"the plain webhook variable leaves the credential in the environment": {
-			key: "DISCORD_WEBHOOK_URL", value: url, attr: "webhook",
-			field: func(cfg Config) string { return cfg.WebhookURL.Reveal() }, want: envx.SecretSourceEnv,
-		},
-		"the webhook _FILE companion keeps it out of the environment": {
-			key: "DISCORD_WEBHOOK_URL", value: url, file: true, attr: "webhook",
-			field: func(cfg Config) string { return cfg.WebhookURL.Reveal() }, want: envx.SecretSourceFile,
-		},
 		"the plain token variable leaves the token in the environment": {
 			key: "BEAT_TOKENS", value: "api:" + token, attr: "beat_tokens",
 			field: func(cfg Config) string { return tokenLine(cfg, token) }, want: envx.SecretSourceEnv,
@@ -1854,7 +1462,7 @@ func TestConfigLogValueReportsEachCredentialSource(t *testing.T) {
 				unsetEnv(t, tc.key+"_FILE")
 			}
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() error: %v", err)
 			}
@@ -1905,17 +1513,12 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 		// Two ranges rather than zero or one: the attr publishes a COUNT, so a
 		// zero fixture renders the same "0" an unset TRUSTED_PROXIES does and
 		// would assert nothing, and 1 cannot be told apart from a boolean.
-		TrustedProxies: proxies,
-		WebhookURL:     masked.NewSecret("https://discord.example/hook"),
-		WebhookSource:  envx.SecretSourceFile,
-		Node:           "observer-1",
-		ListenAddr:     "127.0.0.1:19190",
-		OpsListenAddr:  "127.0.0.1:19191",
-		BeatTokens:     mustBeatTokens(t, "api:unit-test-beat-token"),
-		// The OTHER channel than the webhook's, deliberately: the two source
-		// attrs are the only pair in this fixture that share a value domain, so
-		// an attr wired to the wrong source field would otherwise render exactly
-		// what the right one does and pass.
+		TrustedProxies:   proxies,
+		Services:         []Service{{Template: webhook.Template{ID: "discord"}}, {Template: webhook.Template{ID: "ntfy"}}},
+		Node:             "observer-1",
+		ListenAddr:       "127.0.0.1:19190",
+		OpsListenAddr:    "127.0.0.1:19191",
+		BeatTokens:       mustBeatTokens(t, "api:unit-test-beat-token"),
 		BeatTokensSource: envx.SecretSourceEnv,
 		Beats: []Beat{
 			{ID: "watchdog-mimir", Deadline: 20 * time.Minute},
@@ -1931,16 +1534,10 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"beats": "2",
-		"node":  "observer-1",
-		// The rendered WORD, not string(envx.SecretSourceFile): restating the constant
-		// would assert nothing about what an operator reads, and this attr's
-		// whole job is to name a channel legibly in the startup line.
-		"webhook": "file",
-		// The token's channel, reported symmetrically with the webhook's and from
-		// its own field: both credentials are exposed by the plain variable in the
-		// same way, so publishing one channel and not the other tells an operator
-		// half of where their secrets live.
+		"beats":    "2",
+		"node":     "observer-1",
+		"services": "discord,ntfy",
+		// The rendered WORD: the attr's whole job is to name a channel legibly.
 		"beat_tokens":        "env",
 		"beat_token_entries": "1",
 		"allowed_hosts":      "allowlist(2)",
@@ -1995,272 +1592,6 @@ func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesADefaultIgnorableInTheWebhook pins the refusal of a webhook
-// URL that holds a Default_Ignorable_Code_Point letter or mark, at its end or
-// inside, on both channels. unicode.IsPrint calls such a rune printing, so the
-// edge trim keeps it. Kept in the path, it adds a character Discord never
-// issued to the credential: startup would succeed and no notice would arrive.
-// Before "https://" it leaves no scheme to read.
-func TestLoadRefusesADefaultIgnorableInTheWebhook(t *testing.T) {
-	const (
-		hook = "https://discord.example/api/webhooks/1/abc"
-		want = "DISCORD_WEBHOOK_URL: contains a space, a non-printing or default-ignorable character, or a byte that is not valid UTF-8. Percent-encode it if it belongs to the credential, otherwise remove it"
-	)
-	tests := []struct {
-		name     string
-		value    string
-		fromFile bool
-	}{
-		{name: "a Hangul filler at the start", value: "\u3164" + hook},
-		{name: "a Hangul filler at the end", value: hook + "\u3164"},
-		{name: "a Hangul filler inside", value: "https://discord.example/api/webhooks/1/ab\u3164c"},
-		{name: "a combining grapheme joiner at the end", value: hook + "\u034f"},
-		{name: "a variation selector at the end", value: hook + "\ufe0f"},
-		{name: "a Hangul filler at the start of the file", value: "\u3164" + hook, fromFile: true},
-		{name: "a Hangul filler at the end of the file", value: hook + "\u3164", fromFile: true},
-		{name: "a variation selector inside the file", value: "https://discord.example/api/webhooks/1/ab\ufe0fc", fromFile: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			setValidLoadEnv(t)
-			if tt.fromFile {
-				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			} else {
-				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
-			}
-
-			_, err := Load(maxNodeNameBytes)
-			if err == nil {
-				t.Fatal("Load() = nil, want a startup refusal: the rune would reach Discord percent-encoded inside the credential, so no notice arrives")
-			}
-			wantErr := want
-			if tt.fromFile {
-				wantErr += ". This value came from DISCORD_WEBHOOK_URL_FILE, not DISCORD_WEBHOOK_URL, so fix the file's content or the mount it points at"
-			}
-			if err.Error() != wantErr {
-				t.Errorf("Load() error = %q, want %q", err, wantErr)
-			}
-			if errors.Is(err, envx.ErrBlankSecret) {
-				t.Errorf("Load() error = %q matches envx.ErrBlankSecret: the value is not blank, only its URL is refused", err)
-			}
-		})
-	}
-}
-
-// TestLoadWarnsOnAWebhookFragment pins the fragment warning. An HTTP request
-// carries no fragment, so a '#' cuts the rest of the value from every POST.
-// Such a URL still starts, since a fragment that is not part of the
-// credential delivers, and the one warning names the channel, never the value.
-func TestLoadWarnsOnAWebhookFragment(t *testing.T) {
-	const event = "config.webhook.fragment_dropped"
-	tests := []struct {
-		name     string
-		value    string
-		fromFile bool
-		refused  bool
-		warns    bool
-	}{
-		{name: "a fragment", value: "https://relay.example/notify/ab#cd", warns: true},
-		{name: "an empty fragment", value: "https://relay.example/notify/ab#", warns: true},
-		{name: "a fragment in the file", value: "https://relay.example/notify/ab#cd", fromFile: true, warns: true},
-		{name: "a percent-encoded number sign", value: "https://relay.example/notify/ab%23cd"},
-		{name: "no fragment", value: "https://relay.example/notify/abcd"},
-		{name: "no fragment in the file", value: "https://relay.example/notify/abcd", fromFile: true},
-		{name: "a fragment in a refused URL", value: "https://relay.example#cd", refused: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			setValidLoadEnv(t)
-			source := "env"
-			if tt.fromFile {
-				source = "file"
-				hookFile := filepath.Join(t.TempDir(), "webhook-url")
-				if err := os.WriteFile(hookFile, []byte(tt.value+"\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				t.Setenv("DISCORD_WEBHOOK_URL_FILE", hookFile)
-			} else {
-				t.Setenv("DISCORD_WEBHOOK_URL", tt.value)
-			}
-			rec := capture.Default(t)
-
-			cfg, err := Load(maxNodeNameBytes)
-			switch {
-			case tt.refused && err == nil:
-				t.Fatal("Load() = nil, want the missing-path refusal: the fragment check runs only on a URL that passes the shape rules")
-			case !tt.refused && err != nil:
-				t.Fatalf("Load() = %v, want nil: a fragment is warned about, never refused, because a URL whose fragment is not part of the credential can still deliver", err)
-			case !tt.refused && cfg.WebhookURL.Reveal() != tt.value:
-				t.Errorf("WebhookURL = %q, want %q byte for byte: the warning changes nothing in the URL", cfg.WebhookURL.Reveal(), tt.value)
-			}
-			want := 0
-			if tt.warns {
-				want = 1
-			}
-			if got := rec.CountExact(event); got != want {
-				t.Errorf("%s records = %d, want %d: %v", event, got, want, rec.Records())
-			}
-			for _, r := range rec.Records() {
-				if r.Message != event {
-					continue
-				}
-				attrs := map[string]string{}
-				r.Attrs(func(a slog.Attr) bool {
-					attrs[a.Key] = a.Value.String()
-					return true
-				})
-				// Only the channel: a path, a fragment, a length or an offset
-				// would put part of the credential in the log store.
-				if r.Level != slog.LevelWarn || len(attrs) != 1 || attrs["webhook"] != source {
-					t.Errorf("%s record = level %v, fields %v, want level WARN and only webhook=%s", event, r.Level, attrs, source)
-				}
-			}
-			if _, secret, _ := strings.Cut(tt.value, "://"); rec.Contains(secret) || rec.AttrContains("", "", secret) {
-				t.Errorf("a log record carries the webhook URL, whose path is the credential: %v", rec.Records())
-			}
-		})
-	}
-}
-
-// TestParseWebhookURLAcceptsDeliverableShapes pins the accepted side, which
-// FuzzParseWebhookURL leaves open: it passes when every input is refused. A
-// relay path may carry printing non-ASCII runes, a combining accent and a
-// U+FFFD written as valid UTF-8 included; only the utf8.ValidString gate tells
-// the last apart from an invalid byte.
-func TestParseWebhookURLAcceptsDeliverableShapes(t *testing.T) {
-	t.Parallel()
-
-	for name, raw := range map[string]string{
-		"a Discord webhook":            "https://discord.com/api/webhooks/1/abc",
-		"a relay with a port":          "https://relay.example:8443/notify/abc",
-		"an accented letter in a path": "https://relay.example/notify/caf\u00e9",
-		"a written U+FFFD in a path":   "https://relay.example/notify/ab\ufffdc",
-		"a combining accent in a path": "https://relay.example/notify/cafe\u0301",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			if _, err := parseWebhookURL(raw); err != nil {
-				t.Errorf("parseWebhookURL(%q) = %v, want it accepted: a refused deliverable URL stops knell at startup", raw, err)
-			}
-		})
-	}
-}
-
-// TestParseWebhookURLRejectsUndeliverableShapes pins the startup shape
-// refusals and a diagnostic substring of each, one row per shape. FuzzParseWebhookURL
-// asserts the same rules from the accepted side (an accepted URL carries a
-// non-root path and no space, non-printing or default-ignorable rune).
-func TestParseWebhookURLRejectsUndeliverableShapes(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		raw     string
-		wantErr string
-	}{
-		"host only":              {raw: "https://discord.example", wantErr: "missing path"},
-		"root path only":         {raw: "https://discord.example/", wantErr: "missing path"},
-		"interior space in path": {raw: "https://discord.example/api/webhooks/1/ab c", wantErr: "contains a space"},
-		// An authority made of nothing but a port has a NON-EMPTY url.Host
-		// (":443"), so a Host-based gate admits it: startup succeeds, the
-		// health verdict turns healthy, and every notice then fails as a transport
-		// error for lack of any destination host. Hostname() is what tells the
-		// two apart.
-		"port-only authority": {raw: "https://:443/api/webhooks/1/abc", wantErr: "missing host"},
-		// Deliberate scope decision, not an oversight: knell posts to Discord
-		// only, and a Discord webhook always carries its credential in the
-		// path (/api/webhooks/{id}/{token}). A query-carried credential is out
-		// of scope, so a URL whose only credential-bearing part is its query
-		// string is refused by the same missing-path rule rather than being
-		// admitted as a second supported shape. Pins the decision so a later
-		// "relax the path check, the query has the token" change has to argue
-		// with a test instead of a silent guard.
-		"query-only credential": {raw: "https://relay.example?token=abc", wantErr: "missing path"},
-		// The same defect class as the interior space above, one the ASCII-only
-		// check missed: url.Parse accepts a non-ASCII space or a zero-width
-		// rune. In the path, net/http percent-encodes it, so the credential
-		// Discord receives is not the configured one while startup succeeds.
-		// The rule refuses such a rune anywhere in the URL, the host included.
-		"non-breaking space in path": {raw: "https://discord.example/api/webhooks/1/ab\u00a0c", wantErr: "a non-printing or default-ignorable character"},
-		"zero-width space in host":   {raw: "https://discord.\u200bexample/api/webhooks/1/abc", wantErr: "a non-printing or default-ignorable character"},
-		// A default-ignorable letter or mark is printing to unicode.IsPrint,
-		// so only the default-ignorable part of the rule refuses it.
-		"Hangul filler at the path's end":    {raw: "https://discord.example/api/webhooks/1/abc\u3164", wantErr: "a non-printing or default-ignorable character"},
-		"variation selector inside the path": {raw: "https://discord.example/api/webhooks/1/ab\ufe0fc", wantErr: "a non-printing or default-ignorable character"},
-		// The byte-level twin of the two rows above: an invalid UTF-8 byte
-		// decodes to U+FFFD, which unicode.IsPrint accepts, so only the
-		// utf8.ValidString gate refuses it.
-		"invalid UTF-8 byte in path": {raw: "https://discord.example/api/webhooks/1/ab\x80c", wantErr: "a byte that is not valid UTF-8"},
-		// loadWebhook trims before this check, so an empty value is one whose
-		// every rune was trimmed: url.Parse accepts "" and would blame the scheme.
-		"nothing left after the trim": {raw: "", wantErr: "nothing is left once spaces and non-printing characters are trimmed"},
-		// url.Parse checks a port's syntax, not its range: an out-of-range port
-		// starts the process healthy and then fails EVERY POST inside net/http
-		// ("invalid port"), so the switch arms and can never ring. Both edges of
-		// the unusable range are pinned because each is a distinct spelling of
-		// the same operator typo.
-		"port zero":        {raw: "https://discord.example:0/api/webhooks/1/abc", wantErr: "port must be between 1 and 65535"},
-		"port above range": {raw: "https://discord.example:65536/api/webhooks/1/abc", wantErr: "port must be between 1 and 65535"},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			_, err := parseWebhookURL(tt.raw)
-			if err == nil {
-				t.Fatalf("parseWebhookURL(%q) = nil, want an error: the webhook path is the credential, so this value can never deliver a notice and startup is the only moment the operator is watching", tt.raw)
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("error = %q, want it to name %q", err, tt.wantErr)
-			}
-			for _, secret := range []string{"discord.example", "relay.example", "token=abc"} {
-				if strings.Contains(err.Error(), secret) {
-					t.Errorf("error = %q embeds %q from the URL; the webhook URL is a secret and startup errors are shipped to Loki", err, secret)
-				}
-			}
-		})
-	}
-
-	// The usable port edges stay accepted: the range check must refuse the
-	// unusable spellings only, never a working non-default relay port.
-	for _, raw := range []string{
-		"https://discord.example:1/api/webhooks/1/abc",
-		"https://discord.example:65535/api/webhooks/1/abc",
-	} {
-		if _, err := parseWebhookURL(raw); err != nil {
-			t.Errorf("parseWebhookURL(%q) = %v, want nil: a port inside 1..65535 is usable", raw, err)
-		}
-	}
-
-	if _, err := parseWebhookURL("https://discord.example/api/webhooks/1/abc"); err != nil {
-		t.Errorf("parseWebhookURL(a well-formed webhook) = %v, want nil: the deliverability checks must not refuse a working configuration", err)
-	}
-}
-
-// TestLoadRejectsAWebhookWithoutAHostname is the startup half of the port-only
-// authority case: an operator whose secret pipeline dropped the host must be
-// told at boot, not one outage later. Without it the process starts, /healthz
-// reports ready, and every notice fails for lack of a destination — the exact
-// failure mode a dead-man switch cannot afford.
-func TestLoadRejectsAWebhookWithoutAHostname(t *testing.T) {
-	setValidLoadEnv(t)
-	t.Setenv("DISCORD_WEBHOOK_URL", "https://:443/api/webhooks/1/canary-webhook-token")
-
-	_, err := Load(maxNodeNameBytes)
-	if err == nil {
-		t.Fatal("Load() with a port-only webhook authority = nil, want error: startup is the only moment the operator is watching")
-	}
-	if !strings.Contains(err.Error(), "missing host") {
-		t.Errorf("error = %q, want it to name the missing host", err)
-	}
-	if strings.Contains(err.Error(), "canary-webhook-token") {
-		t.Errorf("error = %q leaks the webhook credential; the startup error is shipped to Loki", err)
-	}
-}
-
 // TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable pins that a
 // credential pasted into either _FILE variable, the convention's most common
 // misconfiguration, never reaches the startup error or the log, which the log
@@ -2292,7 +1623,7 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 			t.Setenv(tt.key+"_FILE", tt.value)
 			rec := capture.Default(t)
 
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatalf("Load() with %s_FILE holding the credential itself = nil, want error: the file channel must fail closed", tt.key)
 			}
@@ -2343,7 +1674,7 @@ func TestLoadWarnsOnlyWhenLogLevelIsUnparseable(t *testing.T) {
 
 			rec := capture.Default(t)
 
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() error: %v", err)
 			}
@@ -2420,7 +1751,7 @@ func TestLoadReadsTheOutboundProxy(t *testing.T) {
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
-			cfg, err := Load(maxNodeNameBytes)
+			cfg, err := Load(t.Context(), "")
 			if err != nil {
 				t.Fatalf("Load() error: %v", err)
 			}
@@ -2448,7 +1779,7 @@ func TestLoadRefusesAnInvalidProxyWithoutEchoingIt(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv(key, "ftp://knell:"+password+"@proxy.internal:3128")
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatalf("Load() = nil, want %s refused: an unusable proxy would fail every notice at delivery time instead of at start", key)
 			}

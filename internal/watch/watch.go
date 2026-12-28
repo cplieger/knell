@@ -6,16 +6,19 @@
 // knell's own downtime makes a beat late. A beat that never pinged counts from
 // the start of the process, so a restart cannot disarm the switch.
 //
-// A beat has at most one running outage and up to state.MaxEnded ended ones that
-// still have to be told, each with what the channel knows of it (state.Told). The
-// sender picks the next notice from them just before each attempt, so it never
-// reports a beat missing that has pinged meanwhile.
+// Each service has a sender and a record of its own of every beat, so one that
+// fails holds up no other. In it a beat has at most one running outage and up to
+// state.MaxEnded ended ones that still have to be told, each with what the service
+// knows of it (state.Told). The sender picks the next notice from them just before
+// each attempt, so it never reports a beat missing that has pinged meanwhile.
 package watch
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,7 +32,7 @@ import (
 // outcome: the watcher decides what is sent next, and when. An error that has a
 // RetryAfter() time.Duration method above zero sets the wait before the next
 // attempt. Every error but a cancellation is logged VERBATIM, so it must be
-// log-safe: the webhook's URL is its own credential.
+// log-safe: an address can hold its own credential.
 type Notifier interface {
 	// BeatMissing reports that id is still silent. o.Observed is now.
 	BeatMissing(ctx context.Context, id string, o state.Outage) error
@@ -40,7 +43,13 @@ type Notifier interface {
 	BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error
 }
 
-// DefaultTick is the cadence of both loops. Deadlines are minutes to hours, so
+// Service is one place the notices go to. Name is unique among them.
+type Service struct {
+	Notifier Notifier
+	Name     string
+}
+
+// DefaultTick is the cadence of every loop. Deadlines are minutes to hours, so
 // it bounds the delay of a notice without a setting.
 const DefaultTick = 15 * time.Second
 
@@ -56,12 +65,12 @@ type Beat struct {
 // Memory is what the watcher keeps over a restart. The zero value keeps nothing.
 type Memory struct {
 	// Restored is what an earlier run knew.
-	Restored map[string]state.Beat
+	Restored state.Services
 	// Save stores what this run knows. nil keeps nothing.
-	Save func(beats map[string]state.Beat, at time.Time) error
+	Save func(known state.Services, at time.Time) error
 }
 
-// beatState is one beat's tracking record, guarded by Watcher.mu.
+// beatState is what one service knows of one beat, guarded by Watcher.mu.
 type beatState struct {
 	// since is the instant the silence counts from. lastSeen is the date of the
 	// last ping: the two differ once knell has been restarted.
@@ -91,12 +100,6 @@ type beatState struct {
 // overdue is the one home of the freshness boundary.
 func (st *beatState) overdue(silence time.Duration) bool { return silence > st.deadline }
 
-// begin opens an outage and counts it.
-func (st *beatState) begin() *state.Outage {
-	obs.RecordOutage(st.id)
-	return &state.Outage{Started: st.lastSeen}
-}
-
 // live is o as a notice sent at now reports it.
 func (st *beatState) live(o *state.Outage, now time.Time) state.Outage {
 	running := *o
@@ -104,19 +107,17 @@ func (st *beatState) live(o *state.Outage, now time.Time) state.Outage {
 	return running
 }
 
-// observe publishes the freshness gauge and opens an outage once the deadline
-// has passed.
-func (st *beatState) observe(now time.Time) {
-	silence := now.Sub(st.since)
-	late := st.overdue(silence)
-	obs.SetBeatFresh(st.id, !late)
+// observe opens an outage once the deadline has passed, and reports that it did.
+func (st *beatState) observe(now time.Time) bool {
 	switch {
-	case !late:
+	case !st.overdue(now.Sub(st.since)):
 	case st.running == nil:
-		st.running = st.begin()
+		st.running = &state.Outage{Started: st.lastSeen}
+		return true
 	case st.again:
 		st.again, st.running.Told = false, state.ToldPerhaps
 	}
+	return false
 }
 
 // restore takes over what an earlier run knew of the beat, whose silence goes on
@@ -154,15 +155,13 @@ func (st *beatState) keep(now time.Time) state.Beat {
 }
 
 // Watcher tracks beats and drives their notices. Beat is safe for concurrent
-// use, Run is the only sender, and no notice is sent under the lock.
+// use, Run holds the only senders, and no notice is sent under the lock.
 type Watcher struct {
-	notifier Notifier
-	pulses   Pulses
-	now      func() time.Time
-	beats    map[string]*beatState
-	// wake tells the sender that a beat came back, ahead of its next tick.
-	wake   chan struct{}
-	keeper *keeper
+	now     func() time.Time
+	observe *health.Loop
+	ids     []string
+	senders []*sender
+	keeper  *keeper
 	// dropped are outages a full list lost, until the observation loop logs them.
 	dropped []droppedOutage
 	mu      sync.Mutex
@@ -173,7 +172,7 @@ type Watcher struct {
 }
 
 type droppedOutage struct {
-	id string
+	id, service string
 	state.Outage
 }
 
@@ -185,26 +184,30 @@ type Cadence struct {
 	SendBudget time.Duration
 }
 
-// New builds a Watcher and registers its two loops on loops, a health.NewLoops
-// owner whose Run has not begun, returning the registration's error before
-// anything is published. start is the start of the process, from which a beat
+// New builds a Watcher and registers its loops on loops, a health.NewLoops owner
+// whose Run has not begun: one that observes and one for each service, of which
+// there is at least one. The registration's error comes before anything is
+// published. start is the start of the process, from which a beat
 // without a memory counts, and now is the ongoing clock.
-func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, now func() time.Time, start time.Time, memory Memory) (*Watcher, error) {
-	registered, err := loops.AddAll(
-		health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3}},
-		health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3, Timeout: cadence.SendBudget + noteWait, Attempts: 1}},
-	)
+func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence, now func() time.Time, start time.Time, memory Memory) (*Watcher, error) {
+	specs := make([]health.LoopSpec, 0, 1+len(services))
+	specs = append(specs, health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3}})
+	for _, s := range services {
+		specs = append(specs, health.LoopSpec{
+			ID:    "notice_sender_" + strings.ReplaceAll(s.Name, "-", "_"),
+			Lease: health.Lease{Interval: cadence.Tick, Cycles: 3, Timeout: cadence.SendBudget + noteWait, Attempts: 1},
+		})
+	}
+	registered, err := loops.AddAll(specs...)
 	if err != nil {
 		return nil, err
 	}
-	pulses := Pulses{Observe: registered[0], Send: registered[1]}
-	w := &Watcher{
-		notifier:  notifier,
-		pulses:    pulses,
-		now:       now,
-		beats:     make(map[string]*beatState, len(beats)),
-		wake:      make(chan struct{}, 1),
-		accepting: true,
+	w := &Watcher{observe: registered[0], now: now, accepting: true}
+	for i, s := range services {
+		w.senders = append(w.senders, &sender{
+			w: w, Service: s, pulse: registered[i+1],
+			beats: make(map[string]*beatState, len(beats)), wake: make(chan struct{}, 1),
+		})
 	}
 	if memory.Save != nil {
 		w.keeper = newKeeper(func() error { return memory.Save(w.snapshot()) })
@@ -212,28 +215,55 @@ func New(beats []Beat, notifier Notifier, loops *health.Loops, cadence Cadence, 
 	// Measured, not assumed: a slow start can already be past a deadline.
 	built := now()
 	for _, b := range beats {
-		st := &beatState{id: b.ID, deadline: b.Deadline, repeat: b.Repeat, since: start, lastSeen: start}
-		if kept, ok := memory.Restored[b.ID]; ok {
-			st.restore(&kept, built)
+		w.ids = append(w.ids, b.ID)
+		for _, s := range w.senders {
+			st := &beatState{id: b.ID, deadline: b.Deadline, repeat: b.Repeat, since: start, lastSeen: start}
+			if kept, ok := memory.Restored.Beat(s.Name, b.ID); ok {
+				st.restore(&kept, built)
+			}
+			s.beats[b.ID] = st
 		}
-		w.beats[b.ID] = st
+		st := w.senders[0].beats[b.ID]
 		obs.InitBeat(b.ID, b.Deadline, st.lastSeen)
 		obs.SetBeatFresh(b.ID, !st.overdue(built.Sub(st.since)))
+	}
+	for _, s := range w.senders {
+		obs.InitService(s.Name, w.ids)
 	}
 	return w, nil
 }
 
-// snapshot is every beat's memory and its date. The clock is read under the lock:
-// a ping between the two would give its beat a negative silence.
-func (w *Watcher) snapshot() (beats map[string]state.Beat, at time.Time) {
+// snapshot is what every service knows and its date. The clock is read under the
+// lock: a ping between the two would give its beat a negative silence.
+func (w *Watcher) snapshot() (known state.Services, at time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
-	kept := make(map[string]state.Beat, len(w.beats))
-	for id, st := range w.beats {
-		kept[id] = st.keep(now)
+	known = make(state.Services, len(w.senders))
+	for _, s := range w.senders {
+		kept := make(map[string]state.Beat, len(s.beats))
+		for id, st := range s.beats {
+			kept[id] = st.keep(now)
+		}
+		known[s.Name] = kept
 	}
-	return kept, now
+	return known, now
+}
+
+// look opens the outage of every beat that is late, in all records at once, so
+// that it counts as one. The caller holds w.mu.
+func (w *Watcher) look(now time.Time) {
+	for _, id := range w.ids {
+		opened := false
+		for _, s := range w.senders {
+			opened = s.beats[id].observe(now) || opened
+		}
+		if opened {
+			obs.RecordOutage(id)
+		}
+		st := w.senders[0].beats[id]
+		obs.SetBeatFresh(id, !st.overdue(now.Sub(st.since)))
+	}
 }
 
 // BeatOutcome is what recording a ping resulted in.
@@ -250,7 +280,7 @@ const (
 	BeatRecorded
 )
 
-// Beat records a ping for id. It waits for neither the webhook nor the disk.
+// Beat records a ping for id. It waits for neither a service nor the disk.
 // Admission is decided under the mutex that guards the state, so no ping can fall
 // between StopAccepting and the last snapshot.
 func (w *Watcher) Beat(id string) BeatOutcome {
@@ -259,23 +289,21 @@ func (w *Watcher) Beat(id string) BeatOutcome {
 	if !w.accepting {
 		return BeatClosed
 	}
-	st, ok := w.beats[id]
-	if !ok {
+	if !slices.Contains(w.ids, id) {
 		return BeatUnknown
 	}
 	now := w.now()
-	silence := now.Sub(st.since)
-	o := st.running
-	if o == nil && st.overdue(silence) {
-		// It began and ended between two looks of the observation loop.
-		o = st.begin()
+	// It may have begun and ended between two looks of the observation loop.
+	w.look(now)
+	for _, s := range w.senders {
+		st := s.beats[id]
+		if o := st.running; o != nil {
+			o.Observed, o.Silence, o.Restarted = now, now.Sub(st.since), st.restarted
+			st.running = nil
+			s.end(st, o)
+		}
+		st.since, st.lastSeen, st.restarted, st.again = now, now, false, false
 	}
-	if o != nil {
-		o.Observed, o.Silence, o.Restarted = now, silence, st.restarted
-		st.running = nil
-		w.end(st, o)
-	}
-	st.since, st.lastSeen, st.restarted, st.again = now, now, false, false
 	// Under the lock, so an older ping cannot overwrite a newer one.
 	obs.RecordBeat(id, now)
 	obs.SetBeatFresh(id, true)
@@ -286,18 +314,15 @@ func (w *Watcher) Beat(id string) BeatOutcome {
 // end puts o among the beat's ended outages and wakes the sender. A full list
 // loses the newest one: the old ones are the ones to act on. The caller holds
 // w.mu.
-func (w *Watcher) end(st *beatState, o *state.Outage) {
+func (s *sender) end(st *beatState, o *state.Outage) {
 	if len(st.ended) >= state.MaxEnded {
-		obs.RecordOutageRecordDropped(st.id)
-		w.dropped = append(w.dropped, droppedOutage{id: st.id, Outage: *o})
+		obs.RecordOutageRecordDropped(st.id, s.Name)
+		s.w.dropped = append(s.w.dropped, droppedOutage{id: st.id, service: s.Name, Outage: *o})
 		return
 	}
 	st.ended = append(st.ended, o)
-	w.keeper.changed()
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
+	s.w.keeper.changed()
+	signal(s.wake)
 }
 
 // StopAccepting closes beat admission for the rest of the process's life. Once
@@ -308,28 +333,35 @@ func (w *Watcher) StopAccepting() {
 	w.mu.Unlock()
 }
 
-// Pulses are the Watcher's two loops, one health.Signal each.
+// Pulses are the Watcher's loops, one health.Signal each.
 type Pulses struct {
 	// Observe is the observation loop: a lease of three ticks.
 	Observe *health.Loop
-	// Send is the sender loop: a lease of three ticks plus one delivery.
-	Send *health.Loop
+	// Send are the sender loops, one for each service: a lease of three ticks plus
+	// one delivery.
+	Send []*health.Loop
 }
 
 // Pulses returns the loops New registered, for the probe checks that name them.
-func (w *Watcher) Pulses() Pulses { return w.pulses }
+func (w *Watcher) Pulses() Pulses {
+	p := Pulses{Observe: w.observe}
+	for _, s := range w.senders {
+		p.Send = append(p.Send, s.pulse)
+	}
+	return p
+}
 
 var errRunTwice = errors.New("watch: Run called twice on one Watcher")
 
 // Run drives the watcher until ctx is cancelled, then stores its memory a last
 // time, reports what it still owed, and returns nil. A second call on one
-// Watcher returns an error, because Run is the only sender.
+// Watcher returns an error, because Run holds the only senders.
 func (w *Watcher) Run(ctx context.Context) error {
 	if w.ran.Swap(true) {
 		return errRunTwice
 	}
 	// The observation has a loop of its own: a send can take seconds, and neither
-	// the gauge nor a deadline may wait for the webhook that is failing.
+	// the gauge nor a deadline may wait for the service that is failing.
 	observed := make(chan struct{})
 	go func() {
 		defer close(observed)
@@ -337,14 +369,18 @@ func (w *Watcher) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return
-			case <-w.pulses.Observe.C():
+			case <-w.observe.C():
 				w.observeBeats()
 			}
-			w.pulses.Observe.Beat()
+			w.observe.Beat()
 		}
 	}()
 	w.keeper.start()
-	w.send(ctx)
+	var sending sync.WaitGroup
+	for _, s := range w.senders {
+		sending.Go(func() { s.send(ctx) })
+	}
+	sending.Wait()
 	// Admission closes before the last snapshot, also when main has not done it.
 	w.StopAccepting()
 	<-observed
@@ -356,10 +392,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 // observeBeats looks at every beat without sending anything.
 func (w *Watcher) observeBeats() {
 	w.mu.Lock()
-	now := w.now()
-	for _, st := range w.beats {
-		st.observe(now)
-	}
+	w.look(w.now())
 	w.mu.Unlock()
 	w.logDropped()
 }
@@ -373,7 +406,7 @@ func (w *Watcher) logDropped() {
 	w.mu.Unlock()
 	for i := range dropped {
 		slog.Warn("too many ended outages waiting, the newest is dropped and its end will never be told",
-			"beat", dropped[i].id, "waiting", state.MaxEnded, "silence", dropped[i].Silence.String(),
+			"beat", dropped[i].id, "service", dropped[i].service, "waiting", state.MaxEnded, "silence", dropped[i].Silence.String(),
 			"since", dropped[i].Started.UTC(), "recovered", dropped[i].Observed.UTC(),
 			"retryable", false)
 	}
@@ -384,17 +417,23 @@ func (w *Watcher) logDropped() {
 // a running outage nobody knows of is found again only if it outlasts the new
 // deadline.
 func (w *Watcher) logStopped(stored bool) {
-	w.mu.Lock()
-	owed := map[string]int{}
+	type debt struct {
+		beat, service string
+		outages       int
+	}
+	var owed []debt
 	total := 0
-	for id, st := range w.beats {
-		n := len(st.ended)
-		if st.running != nil && st.running.Told != state.ToldNo {
-			n++
-		}
-		if n > 0 {
-			owed[id] = n
-			total += n
+	w.mu.Lock()
+	for _, s := range w.senders {
+		for id, st := range s.beats {
+			n := len(st.ended)
+			if st.running != nil && st.running.Told != state.ToldNo {
+				n++
+			}
+			if n > 0 {
+				owed = append(owed, debt{beat: id, service: s.Name, outages: n})
+				total += n
+			}
 		}
 	}
 	w.mu.Unlock()
@@ -402,13 +441,13 @@ func (w *Watcher) logStopped(stored bool) {
 	if stored {
 		return
 	}
-	for id, n := range owed {
+	for _, d := range owed {
 		if w.keeper != nil {
 			slog.Warn("shutting down after a failed save, knell may have forgotten these outages at its next start",
-				"beat", id, "outages", n)
+				"beat", d.beat, "service", d.service, "outages", d.outages)
 			continue
 		}
 		slog.Warn("shutting down without a memory, the end of these outages will never be told",
-			"beat", id, "outages", n, "retryable", false)
+			"beat", d.beat, "service", d.service, "outages", d.outages, "retryable", false)
 	}
 }

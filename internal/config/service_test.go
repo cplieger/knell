@@ -1,0 +1,162 @@
+package config
+
+import (
+	"bytes"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/slogx/capture"
+)
+
+// setService replaces the service of setValidLoadEnv.
+func setService(t *testing.T, env map[string]string) {
+	t.Helper()
+	setValidLoadEnv(t)
+	unsetEnv(t, "DISCORD_WEBHOOK_URL")
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
+}
+
+func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("tk_1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		env     map[string]string
+		service string
+		values  map[string]string
+		servers []string
+	}{
+		"Discord by its own name": {
+			env:     map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/api/webhooks/1/a?thread_id=2"},
+			service: "discord",
+			values:  map[string]string{"address": "https://discord.example/api/webhooks/1/a?thread_id=2"},
+			servers: []string{"https://discord.example/api/webhooks/1/a"},
+		},
+		"ntfy at home, the token from a file": {
+			env: map[string]string{
+				"NOTIFY_NTFY_ADDRESS": "http://127.0.0.1:8080", "NOTIFY_NTFY_TOPIC": "knell", "NOTIFY_NTFY_KEY_FILE": file,
+			},
+			service: "ntfy",
+			values:  map[string]string{"address": "http://127.0.0.1:8080", "topic": "knell", "key": "tk_1"},
+			servers: []string{"http://127.0.0.1:8080"},
+		},
+		"a hyphen in the service is an underscore": {
+			env:     map[string]string{"NOTIFY_HOME_ASSISTANT_ADDRESS": "http://ha.lan:8123/api/webhook/knell"},
+			service: "home-assistant",
+			values:  map[string]string{"address": "http://ha.lan:8123/api/webhook/knell"},
+			servers: []string{"http://ha.lan:8123/api/webhook/knell"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setService(t, tc.env)
+			cfg, err := Load(t.Context(), "")
+			if err != nil {
+				t.Fatalf("Load() = %v, want nil", err)
+			}
+			if got := serviceNames(cfg.Services); !slices.Equal(got, []string{tc.service}) {
+				t.Fatalf("services = %q, want %q", got, tc.service)
+			}
+			service := cfg.Services[0]
+			if len(service.Values) != len(tc.values) {
+				t.Errorf("Load() set %d values, want %d", len(service.Values), len(tc.values))
+			}
+			for id, want := range tc.values {
+				if got := service.Values[id].Reveal(); got != want {
+					t.Errorf("value %s = %q, want %q", id, got, want)
+				}
+			}
+			if !service.Reach.Home || !slices.Equal(service.Reach.Servers, tc.servers) {
+				t.Errorf("reach = %+v, want home and %q", service.Reach, tc.servers)
+			}
+		})
+	}
+}
+
+func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T) {
+	const secret = "sentinel"
+	const hook = "https://d.example/a"
+	for name, tc := range map[string]struct {
+		env      map[string]string
+		says     string
+		services []string
+	}{
+		"no service":    {nil, "", nil},
+		"two services":  {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_TOPIC": secret}, "", []string{"discord", "ntfy"}},
+		"mistyped name": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_TOPC": secret}, "name=NOTIFY_NTFY_TOPC", []string{"discord"}},
+		"needed field missing": {
+			map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_KEY": secret}, "NOTIFY_NTFY_TOPIC is needed", []string{"discord"},
+		},
+		"blank value": {
+			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY": " "}, "NOTIFY_NTFY_KEY is blank", nil,
+		},
+		"secret file missing": {
+			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY_FILE": "/" + secret}, "NOTIFY_NTFY_KEY_FILE could not be read", nil,
+		},
+		"no address":              {map[string]string{"DISCORD_WEBHOOK_URL": secret}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"login in the address":    {map[string]string{"DISCORD_WEBHOOK_URL": "https://bob:" + secret + "@d.example/a"}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"number that is none":     {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_THREAD": secret}, "NOTIFY_DISCORD_THREAD is refused (pattern)", nil},
+		"unknown name in a title": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_TITLE": "{{" + secret + "}}"}, "NOTIFY_DISCORD_TITLE holds a name in braces", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setService(t, tc.env)
+			var logs bytes.Buffer
+			capture.SwapDefault(t, slog.New(slog.NewTextHandler(&logs, nil)))
+			cfg, err := Load(t.Context(), "")
+			if got := serviceNames(cfg.Services); !slices.Equal(got, tc.services) {
+				t.Errorf("services = %q, want %q", got, tc.services)
+			}
+			text := logs.String()
+			if tc.services == nil {
+				if err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {
+					t.Fatalf("Load() = %v, want a refusal: knell could tell nobody anything", err)
+				}
+				text += err.Error()
+			} else if err != nil {
+				t.Fatalf("Load() = %v, want nil: the other service works", err)
+			}
+			if !strings.Contains(text, tc.says) {
+				t.Errorf("log = %q, want %q in it", text, tc.says)
+			}
+			if strings.Contains(text, secret) {
+				t.Errorf("log %q quotes the value", text)
+			}
+		})
+	}
+}
+
+func TestLoad_takes_the_operators_own_templates(t *testing.T) {
+	folder := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("my-chat.json", `{"version":1,"name":"My chat","fields":[{"id":"address","kind":"address","name":"URL","needed":true}],
+		"request":{"address":"{{my.address}}","body":{"text":"{{title}}"}}}`)
+	write("discord.json", `{"version":1}`)
+
+	setService(t, map[string]string{"NOTIFY_MY_CHAT_ADDRESS": "https://chat.example/hook"})
+	cfg, err := Load(t.Context(), folder)
+	if got := serviceNames(cfg.Services); err != nil || !slices.Equal(got, []string{"my-chat"}) {
+		t.Fatalf("Load() = services %q, %v, want my-chat", got, err)
+	}
+
+	// A broken file takes the template it replaces away, and the log names it.
+	unsetEnv(t, "NOTIFY_MY_CHAT_ADDRESS")
+	setService(t, map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/hook"})
+	rec := capture.Default(t)
+	if _, err := Load(t.Context(), folder); err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {
+		t.Errorf("Load() = %v, want a refusal: its template is broken", err)
+	}
+	if !rec.HasAttr("notify.template.refused", "file", "discord.json") {
+		t.Errorf("log = %v, want the broken file named", rec.Messages())
+	}
+}

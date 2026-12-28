@@ -35,24 +35,24 @@ func TestABeatIsToldMissingOnceAndBackOnce(t *testing.T) {
 
 	// The deadline itself is still on time.
 	clock.Advance(deadline)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 
 	clock.Advance(time.Second)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 10m1s")
 	clock.Advance(20 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 
 	w.Beat("a")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "recovered a 30m1s")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 
 	clock.Advance(deadline + time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 11m0s")
 }
 
@@ -60,14 +60,14 @@ func TestTheFirstDeadlineCountsFromTheStartOfTheProcess(t *testing.T) {
 	clock, n := newFakeClock(), &fakeNotifier{}
 	start := clock.Now()
 	clock.Advance(deadline + time.Second)
-	w, err := New([]Beat{{ID: "slow-start", Deadline: deadline}}, n, quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start, Memory{})
+	w, err := New([]Beat{{ID: "slow-start", Deadline: deadline}}, one(n), quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start, Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := series(t, `knell_beat_fresh{beat="slow-start"}`); got != 0 {
 		t.Errorf("beat_fresh after a start slower than the deadline = %v, want 0", got)
 	}
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing slow-start 10m1s")
 }
 
@@ -75,28 +75,28 @@ func TestAMissingNoticeIsTriedAgainUntilItArrives(t *testing.T) {
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline})
 	n.setAnswer(refuse())
 	clock.Advance(11 * time.Minute)
-	if err := w.sendDue(t.Context()); !errors.Is(err, errDown) {
+	if err := w.senders[0].sendDue(t.Context()); !errors.Is(err, errDown) {
 		t.Fatalf("sendDue = %v, want the notifier's error, which is what makes the sender wait", err)
 	}
 	n.expect(t, "missing a 11m0s")
 
 	clock.Advance(time.Minute)
 	n.setAnswer(nil)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 12m0s")
 }
 
 func TestABackNoticeIsTriedAgainUntilItArrives(t *testing.T) {
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline})
 	clock.Advance(11 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	w.Beat("a")
 	n.setAnswer(refuse())
 	n.told()
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	clock.Advance(time.Minute)
 	n.setAnswer(nil)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "recovered a 11m0s", "recovered a 11m0s")
 }
 
@@ -105,17 +105,17 @@ func TestAnEndedOutageSaysWhatWasToldOfIt(t *testing.T) {
 	// Nobody looked while it lasted.
 	clock.Advance(11 * time.Minute)
 	w.Beat("a")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "history a 11m0s/no")
 
 	// Its notice was refused.
 	n.setAnswer(refuse())
 	clock.Advance(12 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	w.Beat("a")
 	n.setAnswer(nil)
 	n.told()
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "history a 12m0s/perhaps")
 }
 
@@ -126,12 +126,12 @@ func TestSeveralEndedOutagesAreOneNotice(t *testing.T) {
 		clock.Advance(deadline + time.Duration(i+1)*time.Minute)
 		w.Beat("a")
 	}
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "history a 11m0s/no 12m0s/no 13m0s/no")
 	n.setAnswer(nil)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "history a 11m0s/perhaps 12m0s/perhaps 13m0s/perhaps")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 }
 
@@ -143,12 +143,12 @@ func TestOldNoticesNeverHoldUpANewOutage(t *testing.T) {
 	for range state.MaxEnded {
 		clock.Advance(deadline + time.Minute)
 		w.Beat("a")
-		_ = w.sendDue(t.Context())
+		_ = w.senders[0].sendDue(t.Context())
 	}
 	n.setAnswer(refuse(obs.KindHistory, obs.KindRecovered))
 	n.told()
 	clock.Advance(deadline + 5*time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	if got := n.told(); len(got) == 0 || got[0] != "missing a 15m0s" {
 		t.Errorf("first notice of a new outage behind eight refused ones: %q, want the new one first", got)
 	}
@@ -158,13 +158,13 @@ func TestOldNoticesNeverHoldUpANewOutage(t *testing.T) {
 func TestABackNoticeTurnsIntoHistoryWhenTheBeatIsMissingAgain(t *testing.T) {
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline})
 	clock.Advance(11 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.setAnswer(refuse(obs.KindRecovered))
 	w.Beat("a")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.told()
 	clock.Advance(12 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 12m0s", "history a 11m0s/yes")
 }
 
@@ -178,7 +178,7 @@ func TestABeatThatPingsWhileAnotherIsToldIsNotCalledMissing(t *testing.T) {
 		}
 		return nil
 	})
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	missing := 0
 	for _, line := range n.told() {
 		if strings.HasPrefix(line, "missing") {
@@ -200,7 +200,7 @@ func TestAPingDuringItsOwnMissingNoticeIsToldAsBack(t *testing.T) {
 		}
 		return nil
 	})
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 11m0s", "recovered a 11m1s")
 }
 
@@ -210,41 +210,41 @@ func TestTheBeatThatHasWaitedLongestGoesFirst(t *testing.T) {
 	w.Beat("new")
 	clock.Advance(12 * time.Minute)
 	n.setAnswer(refuse())
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing old 13m0s")
 	clock.Advance(time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing new 13m0s")
 	clock.Advance(time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing old 15m0s")
 }
 
 func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline, Repeat: time.Hour})
 	clock.Advance(11 * time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	clock.Advance(time.Hour - time.Second)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 11m0s")
 	clock.Advance(time.Second)
 	n.setAnswer(refuse())
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.setAnswer(nil)
 	clock.Advance(time.Minute)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "missing a 1h11m0s", "missing a 1h12m0s")
 	clock.Advance(time.Hour - time.Second)
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 	w.Beat("a")
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "recovered a 2h11m59s")
 }
 
 func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	logs := captureText(t)
-	dropped, outages := moved(t, `knell_outage_records_dropped_total{beat="full-list"}`), moved(t, `knell_beat_outages_total{beat="full-list"}`)
+	dropped, outages := moved(t, `knell_outage_records_dropped_total{beat="full-list",service="chat"}`), moved(t, `knell_beat_outages_total{beat="full-list"}`)
 	w, clock, n := newTestWatcher(t, Beat{ID: "full-list", Deadline: deadline})
 	n.setAnswer(refuse())
 	for i := range state.MaxEnded + 1 {
@@ -266,7 +266,7 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	}
 	n.setAnswer(nil)
 	n.told()
-	_ = w.sendDue(t.Context())
+	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "history full-list 11m0s/no 12m0s/no 13m0s/no 14m0s/no 15m0s/no 16m0s/no 17m0s/no 18m0s/no")
 }
 
@@ -319,31 +319,31 @@ func TestAttemptsAreCountedAndLoggedByTheirOutcome(t *testing.T) {
 	logs := captureText(t)
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline})
 	for _, kind := range []string{"missing", "recovered"} {
-		sentBefore := series(t, `knell_notifications_sent_total{kind="`+kind+`"}`)
-		failedBefore := series(t, `knell_notifications_failed_total{kind="`+kind+`"}`)
+		sentBefore := series(t, `knell_notifications_sent_total{kind="`+kind+`",service="chat"}`)
+		failedBefore := series(t, `knell_notifications_failed_total{kind="`+kind+`",service="chat"}`)
 		if kind == "missing" {
 			clock.Advance(11 * time.Minute)
 		} else {
 			w.Beat("a")
 		}
 		n.setAnswer(refuse())
-		_ = w.sendDue(t.Context())
+		_ = w.senders[0].sendDue(t.Context())
 		n.setAnswer(func(sent) error { return fmt.Errorf("stopped: %w", context.Canceled) })
-		_ = w.sendDue(t.Context())
+		_ = w.senders[0].sendDue(t.Context())
 		n.setAnswer(nil)
-		_ = w.sendDue(t.Context())
-		if got := series(t, `knell_notifications_failed_total{kind="`+kind+`"}`) - failedBefore; got != 1 {
+		_ = w.senders[0].sendDue(t.Context())
+		if got := series(t, `knell_notifications_failed_total{kind="`+kind+`",service="chat"}`) - failedBefore; got != 1 {
 			t.Errorf("%s: failed moved by %v, want 1: a stop is no failed delivery", kind, got)
 		}
-		if got := series(t, `knell_notifications_sent_total{kind="`+kind+`"}`) - sentBefore; got != 1 {
+		if got := series(t, `knell_notifications_sent_total{kind="`+kind+`",service="chat"}`) - sentBefore; got != 1 {
 			t.Errorf("%s: sent moved by %v, want 1", kind, got)
 		}
 	}
 	text := logs.Text()
 	for _, want := range []string{
-		`level=ERROR msg="notice failed, it will be tried again" beat=a kind=missing reminder=false outages=1 silence=11m0s error="discord down" retryable=true`,
-		`level=INFO msg="notice abandoned, shutting down" beat=a kind=recovered reminder=false outages=1 silence=11m0s retryable=false`,
-		`level=INFO msg="notice delivered" beat=a kind=recovered`,
+		`level=ERROR msg="notice failed, it will be tried again" beat=a service=chat kind=missing reminder=false outages=1 silence=11m0s error="discord down" retryable=true`,
+		`level=INFO msg="notice abandoned, shutting down" beat=a service=chat kind=recovered reminder=false outages=1 silence=11m0s retryable=false`,
+		`level=INFO msg="notice delivered" beat=a service=chat kind=recovered`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("log lacks %q in:\n%s", want, text)
@@ -461,13 +461,13 @@ func TestTheSendersLeaseHoldsThroughOneSlowDeliveryAfterAnother(t *testing.T) {
 		for i := range 20 {
 			beats = append(beats, Beat{ID: fmt.Sprintf("slow-%d", i), Deadline: time.Minute})
 		}
-		w, err := New(beats, n, loops, Cadence{Tick: DefaultTick, SendBudget: budget}, time.Now, time.Now(), Memory{})
+		w, err := New(beats, one(n), loops, Cadence{Tick: DefaultTick, SendBudget: budget}, time.Now, time.Now(), Memory{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		n.setAnswer(func(sent) error {
 			time.Sleep(budget)
-			if !w.Pulses().Send.Healthy() {
+			if !w.Pulses().Send[0].Healthy() {
 				t.Error("the sender's lease ran out within the budget of one delivery")
 			}
 			return nil
@@ -483,11 +483,11 @@ func TestTheSendersLeaseHoldsThroughOneSlowDeliveryAfterAnother(t *testing.T) {
 
 func TestNewRefusesLoopsItCannotRegisterBeforePublishing(t *testing.T) {
 	loops := quietLoops(t)
-	if _, err := loops.AddAll(health.LoopSpec{ID: "notice_sender", Lease: health.Lease{Interval: time.Hour, Cycles: 3}}); err != nil {
+	if _, err := loops.AddAll(health.LoopSpec{ID: "notice_sender_chat", Lease: health.Lease{Interval: time.Hour, Cycles: 3}}); err != nil {
 		t.Fatal(err)
 	}
 	clock := newFakeClock()
-	if _, err := New([]Beat{{ID: "unpublished", Deadline: deadline}}, &fakeNotifier{}, loops, Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{}); err == nil {
+	if _, err := New([]Beat{{ID: "unpublished", Deadline: deadline}}, one(&fakeNotifier{}), loops, Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{}); err == nil {
 		t.Fatal("New took a loop id that is already registered")
 	}
 	if beatFreshSeries("unpublished") {
@@ -513,9 +513,45 @@ func TestAStopWithoutAMemoryNamesWhatIsLost(t *testing.T) {
 		stop()
 		text := logs.Text()
 		if !strings.Contains(text, `msg="watch loop stopped" owed_outages=2 stored=false`) ||
-			!strings.Contains(text, `the end of these outages will never be told" beat=lost outages=1 retryable=false`) ||
-			!strings.Contains(text, "beat=told outages=1") || strings.Contains(text, "beat=fine") {
+			!strings.Contains(text, `the end of these outages will never be told" beat=lost service=chat outages=1 retryable=false`) ||
+			!strings.Contains(text, "beat=told service=chat outages=1") || strings.Contains(text, "beat=fine") {
 			t.Errorf("log of the stop:\n%s", text)
 		}
 	})
+}
+
+// Two services: one that refuses everything and one that works. Neither the
+// notices nor the count of outages of the second may depend on the first.
+func TestAServiceThatFailsHoldsUpNoOther(t *testing.T) {
+	clock, down, up := newFakeClock(), &fakeNotifier{}, &fakeNotifier{}
+	down.setAnswer(func(sent) error { return errDown })
+	w, err := New([]Beat{{ID: "two", Deadline: deadline}}, []Service{{Name: "down", Notifier: down}, {Name: "up", Notifier: up}},
+		quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outages := moved(t, `knell_beat_outages_total{beat="two"}`)
+	sendAll := func() {
+		for _, s := range w.senders {
+			_ = s.sendDue(t.Context())
+		}
+	}
+
+	clock.Advance(deadline + time.Minute)
+	sendAll()
+	down.expect(t, "missing two 11m0s")
+	up.expect(t, "missing two 11m0s")
+
+	w.Beat("two")
+	sendAll()
+	down.expect(t, "history two 11m0s/perhaps")
+	up.expect(t, "recovered two 11m0s")
+
+	down.setAnswer(nil)
+	sendAll()
+	down.expect(t, "history two 11m0s/perhaps")
+	up.expect(t)
+	if got := outages(); got != 1 {
+		t.Errorf("beat_outages_total moved by %v, want 1: two services are told of one outage", got)
+	}
 }

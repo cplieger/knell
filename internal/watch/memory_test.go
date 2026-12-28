@@ -27,7 +27,8 @@ type disk struct {
 	mu     sync.Mutex
 }
 
-func (d *disk) save(beats map[string]state.Beat, _ time.Time) error {
+func (d *disk) save(known state.Services, _ time.Time) error {
+	beats := known["chat"]
 	if d.slow != nil {
 		<-d.slow
 	}
@@ -62,7 +63,9 @@ func (d *disk) setErr(err error) {
 	d.err = err
 }
 
-func (d *disk) memory() Memory { return Memory{Restored: d.content(), Save: d.save} }
+func (d *disk) memory() Memory {
+	return Memory{Restored: state.Services{"chat": d.content()}, Save: d.save}
+}
 
 // knell runs a watcher for beats on d until its stop.
 func (d *disk) knell(t *testing.T, n Notifier, beats ...Beat) (*Watcher, func()) {
@@ -283,7 +286,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	clock.Advance(40 * time.Minute)
 	w.observeBeats()
 	w.observeBeats()
-	if r := w.beats["job"].running; r == nil || r.Told != state.ToldNo {
+	if r := w.senders[0].beats["job"].running; r == nil || r.Told != state.ToldNo {
 		t.Errorf("the outage at the new deadline = %+v, want one nobody was told of", r)
 	}
 }
@@ -396,7 +399,7 @@ func TestSilenceCountsOnTheMonotonicClock(t *testing.T) {
 	w := mustNew(t, []Beat{{ID: "kept", Deadline: time.Hour}, {ID: "new", Deadline: time.Hour}}, &fakeNotifier{}, DefaultTick, time.Now, d.memory())
 	monotonic := func(when string) {
 		t.Helper()
-		for id, st := range w.beats {
+		for id, st := range w.senders[0].beats {
 			if !strings.Contains(st.since.String(), " m=") {
 				t.Errorf("%s: the silence of %s counts from %s, without a monotonic reading", when, id, st.since)
 			}
@@ -520,8 +523,8 @@ func TestASaveUnderPingsStoresNoNegativeSilence(t *testing.T) {
 		})
 	}
 	for range 20_000 {
-		if beats, _ := w.snapshot(); beats["job"].Silence < 0 {
-			t.Errorf("stored silence = %s", beats["job"].Silence)
+		if known, _ := w.snapshot(); known["chat"]["job"].Silence < 0 {
+			t.Errorf("stored silence = %s", known["chat"]["job"].Silence)
 			break
 		}
 	}
@@ -555,7 +558,7 @@ func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
 		time.Sleep(DefaultTick) // its first turn
 		for i := range 150 {
 			time.Sleep(time.Second)
-			if !w.Pulses().Send.Healthy() {
+			if !w.Pulses().Send[0].Healthy() {
 				t.Fatalf("%d s: the sender's lease ran out while it was calling notices off", i)
 			}
 		}
@@ -566,4 +569,21 @@ func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
 		}
 		stop()
 	})
+}
+
+// A service that is added while a beat is silent hears of it at once, and the one
+// that was there before hears nothing twice.
+func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
+	clock, chat, push := newFakeClock(), &fakeNotifier{}, &fakeNotifier{}
+	known := state.Services{"chat": {"job": {LastSeen: clock.Now().Add(-2 * time.Hour), Silence: 2 * time.Hour, Running: new(state.ToldYes)}}}
+	w, err := New([]Beat{{ID: "job", Deadline: time.Hour}}, []Service{{Name: "chat", Notifier: chat}, {Name: "push", Notifier: push}},
+		quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{Restored: known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range w.senders {
+		_ = s.sendDue(t.Context())
+	}
+	chat.expect(t)
+	push.expect(t, "missing job 2h0m0s")
 }

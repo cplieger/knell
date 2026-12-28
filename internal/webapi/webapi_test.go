@@ -586,6 +586,7 @@ func TestMetricsExposition(t *testing.T) {
 	// tests run in isolation (labeled metrics emit no output until a first
 	// series is recorded). The notification counters need no touch: the
 	// obs package declares every kind, which seeds it at 0.
+	obs.InitService("webapi-chat", []string{"webapi-test"})
 	obs.InitBeat("webapi-test", 20*time.Minute, time.Unix(0, 0))
 	// The freshness verdict is published by the watch state machine, not by
 	// InitBeat, so this test mints the gauge series itself.
@@ -1164,7 +1165,7 @@ func newShutdownHarness(t *testing.T, id string) (http.Handler, func(), *fakeClo
 	if err != nil {
 		t.Fatal(err)
 	}
-	watcher, err := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, &deliveringNotifier{}, loops,
+	watcher, err := watch.New([]watch.Beat{{ID: id, Deadline: time.Minute}}, []watch.Service{{Name: "chat", Notifier: &deliveringNotifier{}}}, loops,
 		watch.Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, start, watch.Memory{})
 	if err != nil {
 		t.Fatal(err)

@@ -34,12 +34,15 @@ func quietLoops(t *testing.T) *health.Loops {
 
 func mustNew(t *testing.T, beats []Beat, n Notifier, tick time.Duration, now func() time.Time, memory Memory) *Watcher {
 	t.Helper()
-	w, err := New(beats, n, quietLoops(t), Cadence{Tick: tick, SendBudget: tick}, now, now(), memory)
+	w, err := New(beats, one(n), quietLoops(t), Cadence{Tick: tick, SendBudget: tick}, now, now(), memory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return w
 }
+
+// one is a single service behind n.
+func one(n Notifier) []Service { return []Service{{Name: "chat", Notifier: n}} }
 
 // fakeClock is a clock a test moves by hand.
 type fakeClock struct {

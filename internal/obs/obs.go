@@ -22,12 +22,13 @@ import (
 // notification kind on the delivery counters; reasonLabel names the cause on
 // the pre-route refusal and auth failure counters.
 const (
-	beatLabel   = "beat"
-	kindLabel   = "kind"
-	reasonLabel = "reason"
-	methodLabel = "method"
-	pathLabel   = "path"
-	statusLabel = "status"
+	beatLabel    = "beat"
+	kindLabel    = "kind"
+	serviceLabel = "service"
+	reasonLabel  = "reason"
+	methodLabel  = "method"
+	pathLabel    = "path"
+	statusLabel  = "status"
 )
 
 // Kind distinguishes notification label values from runtime strings; use the
@@ -161,23 +162,23 @@ var beatOutages = measure.NewLabeledCounter(
 	[]string{beatLabel},
 )
 
-// outageRecordsDropped counts outage records discarded for good per beat: one
-// increment per outage that ended while the beat's list of ended outages was
-// full, so no notice for it will ever arrive.
+// outageRecordsDropped counts outage records discarded for good per beat and
+// service: one increment per outage that ended while the beat's list of ended
+// outages for that service was full, so no notice for it will ever arrive there.
 var outageRecordsDropped = measure.NewLabeledCounter(
 	"outage_records_dropped_total",
-	"Ended-outage records discarded per beat because the per-beat queue was full; no notice for them will ever arrive.",
+	"Ended-outage records discarded per beat and service because the queue was full; no notice for them will ever arrive there.",
 	measure.UnitCount,
-	[]string{beatLabel},
+	[]string{beatLabel, serviceLabel},
 )
 
-// notificationsSent counts webhook notifications delivered, by kind: one
-// increment per delivered message.
+// notificationsSent counts delivered notices, by service and kind: one increment
+// per delivered message.
 var notificationsSent = measure.NewLabeledCounter(
 	"notifications_sent_total",
-	"Webhook notifications delivered, by kind ("+notificationKindsText+"); one per delivered message.",
+	"Notices delivered, by service and kind ("+notificationKindsText+"); one per delivered message.",
 	measure.UnitCount,
-	[]string{kindLabel},
+	[]string{serviceLabel, kindLabel},
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
@@ -185,9 +186,9 @@ var notificationsSent = measure.NewLabeledCounter(
 // again as long as knell runs.
 var notificationsFailed = measure.NewLabeledCounter(
 	"notifications_failed_total",
-	"Webhook delivery attempts that failed, by kind ("+notificationKindsText+"); knell tries the notice again.",
+	"Delivery attempts that failed, by service and kind ("+notificationKindsText+"); knell tries the notice again.",
 	measure.UnitCount,
-	[]string{kindLabel},
+	[]string{serviceLabel, kindLabel},
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
@@ -301,8 +302,19 @@ func InitBeat(id string, deadline time.Duration, start time.Time) {
 	beatLastSeen.Set(float64(start.Unix()), id)
 	beatsReceived.Add(0, id)
 	beatOutages.Add(0, id)
-	outageRecordsDropped.Add(0, id)
 	beatsRecordedWhileThrottled.Add(0, id)
+}
+
+// InitService mints a configured service's counters at zero, those per beat for
+// every beat in ids.
+func InitService(service string, ids []string) {
+	for _, kind := range notificationKinds {
+		notificationsSent.Add(0, service, string(kind))
+		notificationsFailed.Add(0, service, string(kind))
+	}
+	for _, id := range ids {
+		outageRecordsDropped.Add(0, id, service)
+	}
 }
 
 // RecordBeat records an accepted ping for id observed at now. The caller
@@ -330,10 +342,10 @@ func RecordOutage(id string) {
 }
 
 // RecordOutageRecordDropped counts one ended-outage record for id discarded
-// for good because the per-beat queue was full. The still-ongoing overflow
+// for good because its queue for service was full. The still-ongoing overflow
 // case, which loses nothing, must not come here.
-func RecordOutageRecordDropped(id string) {
-	outageRecordsDropped.Inc(id)
+func RecordOutageRecordDropped(id, service string) {
+	outageRecordsDropped.Inc(id, service)
 }
 
 // RecordHTTP records one served HTTP request: its latency, and one increment
@@ -371,15 +383,15 @@ func RecordBeatRecordedWhileThrottled(id string) {
 	beatsRecordedWhileThrottled.Inc(id)
 }
 
-// RecordNotificationSent counts one delivered notification message of kind.
-func RecordNotificationSent(kind Kind) {
-	notificationsSent.Inc(string(kind))
+// RecordNotificationSent counts one notice of kind that service took.
+func RecordNotificationSent(service string, kind Kind) {
+	notificationsSent.Inc(service, string(kind))
 }
 
-// RecordNotificationFailed counts one notification message of kind whose
-// delivery was attempted and failed.
-func RecordNotificationFailed(kind Kind) {
-	notificationsFailed.Inc(string(kind))
+// RecordNotificationFailed counts one attempt to bring service a notice of kind
+// that failed.
+func RecordNotificationFailed(service string, kind Kind) {
+	notificationsFailed.Inc(service, string(kind))
 }
 
 var initState = sync.OnceFunc(func() { registry.MustRegister(stateSaved) })

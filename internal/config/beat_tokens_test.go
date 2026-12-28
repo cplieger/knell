@@ -152,7 +152,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
 		t.Setenv("BEAT_TOKEN", validBeatToken)
-		_, err := Load(maxNodeNameBytes)
+		_, err := Load(t.Context(), "")
 		if err == nil || !strings.Contains(err.Error(), move) {
 			t.Fatalf("Load() = %v, want the refusal to name the removed BEAT_TOKEN and its move", err)
 		}
@@ -165,7 +165,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		t.Setenv("BEAT_TOKENS", "")
 		unsetEnv(t, "BEAT_TOKENS_FILE")
 		t.Setenv("BEAT_TOKEN", validBeatToken)
-		_, err := Load(maxNodeNameBytes)
+		_, err := Load(t.Context(), "")
 		if err == nil || !errors.Is(err, errBeatTokensBlank) || !strings.Contains(err.Error(), move) {
 			t.Fatalf("Load() = %v, want the blank refusal with the removed BEAT_TOKEN and its move named", err)
 		}
@@ -174,7 +174,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("BEAT_TOKEN", "old-v3-shared-token")
 		rec := capture.Default(t)
-		if _, err := Load(maxNodeNameBytes); err != nil {
+		if _, err := Load(t.Context(), ""); err != nil {
 			t.Fatalf("Load() = %v, want nil: BEAT_TOKENS is set", err)
 		}
 		if !rec.Contains("BEAT_TOKEN was removed in v4 and is ignored") {
@@ -187,7 +187,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 	t.Run("neither", func(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
-		_, err := Load(maxNodeNameBytes)
+		_, err := Load(t.Context(), "")
 		if err == nil || strings.Contains(err.Error(), "removed in v4") {
 			t.Fatalf("Load() = %v, want the plain required refusal with no v3 sentence", err)
 		}
@@ -204,7 +204,7 @@ func TestLoadReadsAOneEntryCRLFTokenFile(t *testing.T) {
 	}
 	unsetEnv(t, "BEAT_TOKENS")
 	t.Setenv("BEAT_TOKENS_FILE", path)
-	cfg, err := Load(maxNodeNameBytes)
+	cfg, err := Load(t.Context(), "")
 	if err != nil {
 		t.Fatalf("Load() = %v, want nil", err)
 	}

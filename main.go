@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -58,6 +59,9 @@ var loadConfig = config.Load
 // variable so a test can point it elsewhere.
 var stateDir = "/data"
 
+// templateFolder holds an operator's own go/webhook templates, inside stateDir.
+const templateFolder = "webhooks"
+
 // beforeServe is a seam a test uses to land a stop between the binds and
 // RunWithOps, or to wrap the ping listener there.
 var beforeServe = func(_ context.Context, ln net.Listener) net.Listener { return ln }
@@ -89,7 +93,7 @@ const (
 	notServingReason      = "knell is starting, shutting down or not running all its loops"
 	staleVerdictReason    = "knell's health verdict has stopped refreshing"
 	observerStoppedReason = "the loop that judges beats has stopped"
-	senderStoppedReason   = "the loop that sends notices has stopped"
+	senderStoppedReason   = "a loop that sends notices has stopped"
 )
 
 // errUnknownCommand is the usage error main exits 2 for; every other failure
@@ -146,7 +150,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		}
 	}()
 
-	cfg, err := loadConfig(notify.MaxNodeNameBytes)
+	cfg, err := loadConfig(ctx, filepath.Join(stateDir, templateFolder))
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
@@ -154,8 +158,10 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
 
-	notifier := notify.New(cfg.WebhookURL, cfg.Node, cfg.Proxy)
-	defer notifier.Close()
+	services := make([]watch.Service, len(cfg.Services))
+	for i := range cfg.Services {
+		services[i] = watch.Service{Name: cfg.Services[i].Template.ID, Notifier: notify.New(cfg.Services[i], cfg.Node, cfg.Proxy)}
+	}
 
 	st := health.NewStatus()
 	loops, err := health.NewLoops(st, health.LoopsOptions{})
@@ -164,7 +170,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	}
 	memory, closeMemory := openMemory(ctx)
 	defer closeMemory()
-	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), notifier, loops,
+	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), services, loops,
 		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart, memory)
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
@@ -278,7 +284,7 @@ func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func()) {
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "knell watches but forgets everything at a restart", "error", err)
 		return watch.Memory{}, func() {}
 	}
-	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
+	slog.Info("state.restored", "folder", stateDir, "services", len(restored))
 	return watch.Memory{Restored: restored, Save: file.Save}, file.Close
 }
 
@@ -308,12 +314,16 @@ func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-c
 }
 
 func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.Handler {
-	return health.CheckHandler(
+	checks := make([]health.Check, 0, 3+len(p.Send))
+	checks = append(checks,
 		health.Check{Signal: st, Reason: notServingReason},
 		health.Check{Signal: st.Fresh(owner.Duration()), Reason: staleVerdictReason},
 		health.Check{Signal: p.Observe, Reason: observerStoppedReason},
-		health.Check{Signal: p.Send, Reason: senderStoppedReason},
 	)
+	for _, send := range p.Send {
+		checks = append(checks, health.Check{Signal: send, Reason: senderStoppedReason})
+	}
+	return health.CheckHandler(checks...)
 }
 
 func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
@@ -406,8 +416,8 @@ func awaitWatchLoop(teardownCtx context.Context, watcherDone <-chan struct{}) bo
 	return false
 }
 
-// logConfig logs the active configuration at startup. The webhook URL is a
-// secret and never logged; only which channel supplied it is reported.
+// logConfig logs the active configuration at startup. The service's
+// values are secret and never logged; only its name is reported.
 func logConfig(cfg *config.Config) {
 	for _, b := range cfg.Beats {
 		slog.Info("watching beat", "beat", b.ID, "deadline", b.Deadline.String())

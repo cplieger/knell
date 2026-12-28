@@ -253,10 +253,10 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	realLoad := loadConfig
-	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
+	loadConfig = func(ctx context.Context, templates string) (config.Config, error) {
 		close(entered)
 		<-held
-		return realLoad(maxNodeNameBytes)
+		return realLoad(ctx, templates)
 	}
 	t.Cleanup(func() { loadConfig = realLoad })
 	bootFloor := time.Now().Add(-2 * time.Second)
@@ -996,7 +996,7 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 const (
 	wantNotServing   = "knell is starting, shutting down or not running all its loops"
 	wantStaleVerdict = "knell's health verdict has stopped refreshing"
-	wantSenderStop   = "the loop that sends notices has stopped"
+	wantSenderStop   = "a loop that sends notices has stopped"
 	wantObserverStop = "the loop that judges beats has stopped"
 )
 
@@ -1047,7 +1047,7 @@ func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthPro
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := watch.New([]watch.Beat{beat}, n, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now(), watch.Memory{})
+	w, err := watch.New([]watch.Beat{beat}, []watch.Service{{Name: "chat", Notifier: n}}, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now(), watch.Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}

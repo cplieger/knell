@@ -16,7 +16,7 @@ const MaxEnded = 8
 // maxSilence bounds a stored length, so that no file can overflow a clock.
 const maxSilence = 100 * 365 * 24 * time.Hour
 
-// Told is how much the notification channel knows of an outage.
+// Told is how much a service knows of an outage.
 type Told uint8
 
 const (
@@ -72,7 +72,25 @@ func Longest(outages []Outage) time.Duration {
 	return longest
 }
 
-// Beat is one beat's memory.
+// Services is what each service was told, by its name and the id of the beat.
+type Services map[string]map[string]Beat
+
+// Beat is what service knows of the beat id. A service without a record of its own
+// gets the silence from another's, since that is the beat's: it knows of no outage
+// and has none to be told of but the one that runs.
+func (s Services) Beat(service, id string) (Beat, bool) {
+	if b, ok := s[service][id]; ok {
+		return b, true
+	}
+	for _, beats := range s {
+		if b, ok := beats[id]; ok {
+			return Beat{LastSeen: b.LastSeen, Silence: b.Silence}, true
+		}
+	}
+	return Beat{}, false
+}
+
+// Beat is one service's memory of one beat.
 type Beat struct {
 	// LastSeen is the date of the last ping, or of knell's first start.
 	LastSeen time.Time `json:"last_seen_at"`
@@ -96,16 +114,16 @@ const fileVersion = 1
 const staleAfter = 15 * time.Minute
 
 type document struct {
-	SavedAt time.Time       `json:"saved_at"`
-	Beats   map[string]Beat `json:"beats"`
-	Version int             `json:"version"`
+	SavedAt  time.Time `json:"saved_at"`
+	Services Services  `json:"services"`
+	Version  int       `json:"version"`
 }
 
 // errNewer refuses a file that a later knell wrote.
 var errNewer = errors.New("state: the file is from a newer version of knell")
 
-func encode(beats map[string]Beat, at time.Time) ([]byte, error) {
-	data, err := json.MarshalIndent(document{SavedAt: at.UTC(), Beats: beats, Version: fileVersion}, "", "  ")
+func encode(known Services, at time.Time) ([]byte, error) {
+	data, err := json.MarshalIndent(document{SavedAt: at.UTC(), Services: known, Version: fileVersion}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("state: encoding: %w", err)
 	}
@@ -114,7 +132,7 @@ func encode(beats map[string]Beat, at time.Time) ([]byte, error) {
 
 // decode reads a file's content as of now. errNewer means leave it alone, any
 // other error that it is broken.
-func decode(data []byte, now time.Time) (map[string]Beat, error) {
+func decode(data []byte, now time.Time) (Services, error) {
 	var form struct {
 		Version int `json:"version"`
 	}
@@ -125,18 +143,21 @@ func decode(data []byte, now time.Time) (map[string]Beat, error) {
 		return nil, errNewer
 	}
 	var doc document
-	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion || doc.SavedAt.IsZero() || doc.Beats == nil {
+	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion || doc.SavedAt.IsZero() || doc.Services == nil {
 		return nil, errors.New("state: not in the form knell writes")
 	}
-	for _, b := range doc.Beats {
-		if !b.valid() {
-			return nil, errors.New("state: a value outside its range")
-		}
-		if age := now.Sub(doc.SavedAt); b.Running != nil && (age < 0 || age > staleAfter) {
-			*b.Running = min(*b.Running, ToldPerhaps)
+	age := now.Sub(doc.SavedAt)
+	for _, beats := range doc.Services {
+		for _, b := range beats {
+			if !b.valid() {
+				return nil, errors.New("state: a value outside its range")
+			}
+			if b.Running != nil && (age < 0 || age > staleAfter) {
+				*b.Running = min(*b.Running, ToldPerhaps)
+			}
 		}
 	}
-	return doc.Beats, nil
+	return doc.Services, nil
 }
 
 func (b *Beat) valid() bool {
