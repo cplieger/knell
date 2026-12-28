@@ -20,7 +20,7 @@ var exitCases = map[string]struct {
 }{
 	"rejected configuration": {env: []string{
 		"BEATS=api:20m",
-		"DISCORD_WEBHOOK_URL=" + testPlainHTTPWebhookURL,
+		"DISCORD_WEBHOOK_URL=" + testBrokenWebhookURL,
 		"DISCORD_WEBHOOK_URL_FILE=",
 	}},
 	"unknown command": {args: []string{"serve"}},

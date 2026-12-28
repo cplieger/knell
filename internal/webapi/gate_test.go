@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -52,7 +53,7 @@ func (c *gateClock) advance(d time.Duration) {
 // for beat b, on a limiter driven by clock.
 func newGateHandler(t *testing.T, b *fakeBeater, clock *gateClock) http.Handler {
 	t.Helper()
-	set, refused := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
+	set, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(gateTokenA), masked.NewSecret(gateTokenB)})
 	if len(refused.Positions) > 0 {
 		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
@@ -61,7 +62,7 @@ func newGateHandler(t *testing.T, b *fakeBeater, clock *gateClock) http.Handler 
 		t.Fatal(err)
 	}
 	return surface(mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"a"}, {"b"}}, Beats: []string{"a", "b"}, Limiter: limiter, KeyRate: mustKeyRate()}),
-		testOps(staticHealthz(http.StatusOK), nil))
+		testOps(staticHealthz(http.StatusOK)))
 }
 
 func newGateFixture(t *testing.T) (*fakeBeater, *gateClock, http.Handler) {
@@ -384,7 +385,7 @@ func TestBearerHeaderGrammar(t *testing.T) {
 // and failuresPerKey of them throttle the client.
 func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 	const outside = "gate-test-token:outside-token68"
-	set, refused := httpserver.NewTokenSet([]string{outside})
+	set, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(outside)})
 	if len(refused.Positions) > 0 {
 		t.Fatalf("NewTokenSet dropped positions %v; the fixture token must reach the set", refused.Positions)
 	}
@@ -395,7 +396,7 @@ func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 	}
 	b := &fakeBeater{known: map[string]bool{"a": true}}
 	h := surface(mustNew(b, &Deps{Hosts: testHosts, Tokens: set, Covers: [][]string{{"a"}}, Beats: []string{"a"}, Limiter: limiter, KeyRate: mustKeyRate()}),
-		testOps(staticHealthz(http.StatusOK), nil))
+		testOps(staticHealthz(http.StatusOK)))
 	before := scrapeExposition(t, h)
 	for i := range failuresPerKey {
 		if rec := ping(h, "192.0.2.61", "a", outside); rec.Code != http.StatusUnauthorized {
@@ -553,7 +554,7 @@ func TestThrottledAnswerReachesTheClientBeforeTheRecord(t *testing.T) {
 	b := &blockingBeater{entered: make(chan struct{}), release: make(chan struct{})}
 	b.known = map[string]bool{"a": true, "b": true}
 	clock := &gateClock{now: time.Unix(1_700_000_000, 0)}
-	set, refused := httpserver.NewTokenSet([]string{gateTokenA, gateTokenB})
+	set, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(gateTokenA), masked.NewSecret(gateTokenB)})
 	if len(refused.Positions) > 0 {
 		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}

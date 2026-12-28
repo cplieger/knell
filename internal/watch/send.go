@@ -6,13 +6,26 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/state"
 )
 
+// sender brings one service everything it has to be told. Watcher.mu guards its
+// records.
+type sender struct {
+	w     *Watcher
+	pulse *health.Loop
+	// records has one for each beat.
+	records []*record
+	// wake says that a beat came back, ahead of the next tick.
+	wake chan struct{}
+	Service
+}
+
 // notice is the one thing a beat has to tell next.
 type notice struct {
-	st   *beatState
+	st   *record
 	kind obs.Kind
 	// about are the outages it reports: the running one, or ended ones.
 	about    []*state.Outage
@@ -20,22 +33,22 @@ type notice struct {
 }
 
 // due returns what the beat has to tell at now, nil for nothing. The running
-// outage goes first, so an old notice the channel keeps refusing can never hold
+// outage goes first, so an old notice the service keeps refusing can never hold
 // it up. Its reminders take turns with the old ones.
-func (st *beatState) due(now time.Time) *notice {
-	r := st.running
-	late := r != nil && st.overdue(now.Sub(st.since))
-	remind := late && st.repeat > 0 && !now.Before(st.remindAt)
+func (r *record) due(now time.Time) *notice {
+	running := r.running
+	late := running != nil && r.overdue(now.Sub(r.since))
+	remind := late && r.repeat > 0 && !now.Before(r.remindAt)
 	switch {
-	case late && r.Told != state.ToldYes:
-		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}}
-	case remind && (len(st.ended) == 0 || !st.reminded):
-		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}, reminder: true}
-	case len(st.ended) == 1 && r == nil && st.ended[0].Told == state.ToldYes:
-		return &notice{st: st, kind: obs.KindRecovered, about: []*state.Outage{st.ended[0]}}
-	case len(st.ended) > 0:
+	case late && running.Told != state.ToldYes:
+		return &notice{st: r, kind: obs.KindMissing, about: []*state.Outage{running}}
+	case remind && (len(r.ended) == 0 || !r.reminded):
+		return &notice{st: r, kind: obs.KindMissing, about: []*state.Outage{running}, reminder: true}
+	case len(r.ended) == 1 && running == nil && r.ended[0].Told == state.ToldYes:
+		return &notice{st: r, kind: obs.KindRecovered, about: []*state.Outage{r.ended[0]}}
+	case len(r.ended) > 0:
 		// In the past tense, because the beat may be missing again by now.
-		return &notice{st: st, kind: obs.KindHistory, about: append([]*state.Outage(nil), st.ended...)}
+		return &notice{st: r, kind: obs.KindHistory, about: append([]*state.Outage(nil), r.ended...)}
 	}
 	return nil
 }
@@ -50,14 +63,14 @@ func (n *notice) before(other *notice) bool {
 }
 
 // next takes the notice to attempt now, nil when nothing is due.
-func (w *Watcher) next() *notice {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	now := w.now()
+func (s *sender) next() *notice {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	now := s.w.now()
+	s.w.look(now)
 	var first *notice
-	for _, st := range w.beats {
-		st.observe(now)
-		if n := st.due(now); n != nil && (first == nil || n.before(first)) {
+	for _, r := range s.records {
+		if n := r.due(now); n != nil && (first == nil || n.before(first)) {
 			first = n
 		}
 	}
@@ -68,7 +81,7 @@ func (w *Watcher) next() *notice {
 }
 
 // The wait after a failed attempt grows to one tick. All beats share it, because
-// they share the webhook. One the channel asks for is held to longestWait, so its
+// they share the service. One the service asks for is held to longestWait, so its
 // answer cannot silence knell for an hour.
 const (
 	firstRetry  = 2 * time.Second
@@ -90,7 +103,7 @@ func retryDelay(err error, failures int) time.Duration {
 
 // send delivers what is due at each tick and whenever a beat comes back, until
 // ctx ends. After a failure it sends nothing until the wait is over.
-func (w *Watcher) send(ctx context.Context) {
+func (s *sender) send(ctx context.Context) {
 	var retry <-chan time.Time
 	failures := 0
 	for {
@@ -99,54 +112,54 @@ func (w *Watcher) send(ctx context.Context) {
 			return
 		case <-retry:
 			retry = nil
-		case <-w.wake:
-		case <-w.pulses.Send.C():
+		case <-s.wake:
+		case <-s.pulse.C():
 		}
 		if retry == nil {
-			if err := w.sendDue(ctx); err != nil {
+			if err := s.sendDue(ctx); err != nil {
 				failures++
 				retry = time.After(retryDelay(err, failures))
 			} else {
 				failures = 0
 			}
 		}
-		w.pulses.Send.Beat()
+		s.pulse.Beat()
 	}
 }
 
 // sendDue delivers one notice after the other until nothing is due, an attempt
 // fails or ctx ends. It chooses anew before each one.
-func (w *Watcher) sendDue(ctx context.Context) error {
+func (s *sender) sendDue(ctx context.Context) error {
 	for ctx.Err() == nil {
 		// The lease covers one notice, not the whole round.
-		w.pulses.Send.Beat()
-		n := w.next()
+		s.pulse.Beat()
+		n := s.next()
 		if n == nil {
 			return nil
 		}
-		if err := w.deliver(ctx, n); err != nil {
+		if err := s.deliver(ctx, n); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *Watcher) deliver(ctx context.Context, n *notice) error {
-	reported, ok := w.prepare(ctx, n)
+func (s *sender) deliver(ctx context.Context, n *notice) error {
+	reported, ok := s.w.prepare(ctx, n)
 	if !ok {
 		return nil
 	}
 	var err error
 	switch n.kind {
 	case obs.KindMissing:
-		err = w.notifier.BeatMissing(ctx, n.st.id, reported[0])
+		err = s.Notifier.BeatMissing(ctx, n.st.id, reported[0])
 	case obs.KindRecovered:
-		err = w.notifier.BeatRecovered(ctx, n.st.id, reported[0])
+		err = s.Notifier.BeatRecovered(ctx, n.st.id, reported[0])
 	default:
-		err = w.notifier.BeatOutageHistory(ctx, n.st.id, reported)
+		err = s.Notifier.BeatOutageHistory(ctx, n.st.id, reported)
 	}
-	w.settle(n, err == nil)
-	logAttempt(n, reported, err, w.keeper != nil)
+	s.w.settle(n, err == nil)
+	s.logAttempt(n, reported, err)
 	return err
 }
 
@@ -208,20 +221,20 @@ func (w *Watcher) settle(n *notice, delivered bool) {
 
 // logAttempt logs and counts one attempt. A failed notice is always tried again
 // while knell runs. After a stop only a stored one is, so an abandoned notice is
-// retryable when stored says that there is a memory. A reminder is never a loss.
-func logAttempt(n *notice, reported []state.Outage, err error, stored bool) {
+// retryable when knell has a memory. A reminder is never a loss.
+func (s *sender) logAttempt(n *notice, reported []state.Outage, err error) {
 	attrs := []any{
-		"beat", n.st.id, "kind", string(n.kind), "reminder", n.reminder, "outages", len(reported),
+		"beat", n.st.id, "service", s.Name, "kind", string(n.kind), "reminder", n.reminder, "outages", len(reported),
 		"silence", state.Longest(reported).String(),
 	}
 	switch {
 	case err == nil:
-		obs.RecordNotificationSent(n.kind)
+		obs.RecordNotificationSent(s.Name, n.kind)
 		slog.Info("notice delivered", attrs...)
 	case errors.Is(err, context.Canceled):
-		slog.Info("notice abandoned, shutting down", append(attrs, "retryable", stored || n.reminder)...)
+		slog.Info("notice abandoned, shutting down", append(attrs, "retryable", s.w.keeper != nil || n.reminder)...)
 	default:
-		obs.RecordNotificationFailed(n.kind)
+		obs.RecordNotificationFailed(s.Name, n.kind)
 		slog.Error("notice failed, it will be tried again", append(attrs, "error", err, "retryable", true)...)
 	}
 }

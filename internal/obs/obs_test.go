@@ -12,24 +12,25 @@ import (
 )
 
 // TestNotificationCountersSeedEveryKind pins the whole cold-start matrix:
-// two notification counters times three kinds, each born at zero. Without a
+// two notification counters times three kinds, each born at zero with its service. Without a
 // zero sample an increase() alert misses the very first failure, drop or
 // delivery, so a counter that loses its kind declaration is an alert that
 // stays silent through the first event it exists for.
 func TestNotificationCountersSeedEveryKind(t *testing.T) {
 	want := []string{
-		`knell_notifications_sent_total{kind="missing"} 0`,
-		`knell_notifications_sent_total{kind="recovered"} 0`,
-		`knell_notifications_sent_total{kind="history"} 0`,
-		`knell_notifications_failed_total{kind="missing"} 0`,
-		`knell_notifications_failed_total{kind="recovered"} 0`,
-		`knell_notifications_failed_total{kind="history"} 0`,
+		`knell_notifications_sent_total{kind="missing",service="chat"} 0`,
+		`knell_notifications_sent_total{kind="recovered",service="chat"} 0`,
+		`knell_notifications_sent_total{kind="history",service="chat"} 0`,
+		`knell_notifications_failed_total{kind="missing",service="chat"} 0`,
+		`knell_notifications_failed_total{kind="recovered",service="chat"} 0`,
+		`knell_notifications_failed_total{kind="history",service="chat"} 0`,
 	}
 	// Keyed off notificationKinds so a new kind fails here until its want
 	// lines are added, rather than silently dropping out of this test.
 	if len(want) != 2*len(notificationKinds) {
 		t.Fatalf("want has %d lines for %d kinds x 2 counters: add the new kind's cold-start lines", len(want), len(notificationKinds))
 	}
+	InitService("chat")
 	assertExpositionLines(t, want, "at cold start")
 }
 
@@ -167,7 +168,7 @@ func exposition(t *testing.T) string {
 }
 
 // TestInitBeatMintsEveryColdStartSeriesForAConfiguredBeat pins the per-beat
-// cold-start series: InitBeat publishes six, with the four counters at zero, the
+// cold-start series: InitBeat publishes five, with the three counters at zero, the
 // last-seen gauge at the boot baseline and the deadline gauge at the
 // configured deadline; knell_beat_fresh comes from SetBeatFresh, which the
 // watch state machine owns. A counter first exposed nonzero has no sample for
@@ -183,7 +184,6 @@ func TestInitBeatMintsEveryColdStartSeriesForAConfiguredBeat(t *testing.T) {
 		"knell_beat_deadline_seconds",
 		"knell_beats_received_total",
 		"knell_beat_outages_total",
-		"knell_outage_records_dropped_total",
 		"knell_beats_recorded_while_throttled_total",
 	}
 	// The registry outlives one test iteration, so leaving the probe series
@@ -196,7 +196,6 @@ func TestInitBeatMintsEveryColdStartSeriesForAConfiguredBeat(t *testing.T) {
 		beatDeadline.Delete(id)
 		beatsReceived.Delete(id)
 		beatOutages.Delete(id)
-		outageRecordsDropped.Delete(id)
 		beatsRecordedWhileThrottled.Delete(id)
 	})
 	for _, name := range series {
@@ -216,7 +215,6 @@ func TestInitBeatMintsEveryColdStartSeriesForAConfiguredBeat(t *testing.T) {
 		"knell_beat_deadline_seconds":                "1200",
 		"knell_beats_received_total":                 "0",
 		"knell_beat_outages_total":                   "0",
-		"knell_outage_records_dropped_total":         "0",
 		"knell_beats_recorded_while_throttled_total": "0",
 	}
 	for _, name := range series {

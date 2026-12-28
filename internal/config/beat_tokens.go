@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -112,7 +113,7 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 		configured[b.ID] = true
 	}
 	var (
-		tokens []string
+		tokens []masked.Secret
 		lines  []int
 		out    BeatTokens
 		drops  tokenDrops
@@ -127,7 +128,7 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 			drops.lines = append(drops.lines, n)
 			continue
 		}
-		tokens = append(tokens, token)
+		tokens = append(tokens, masked.NewSecret(token))
 		lines = append(lines, n)
 		out.Covers = append(out.Covers, ids)
 	}

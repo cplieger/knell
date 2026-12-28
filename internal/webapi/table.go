@@ -35,11 +35,11 @@ func Table() *httpwire.Table {
 		Areas: []httpwire.Area{
 			{Name: "beats", Description: "A beat is one watched job; a ping records that the job ran."},
 		},
-		// The description rows: the document, its reference page and the
+		// The description rows: the document, its reference page, its version and the
 		// RFC 9727 API catalog, at /.well-known/api-catalog.
 		Adapters: []httpwire.AdapterUse{{
 			Adapter: &description,
-			Mount:   []string{httpwire.DocumentRow, httpwire.ReferenceRow, httpwire.APICatalogRow},
+			Mount:   []string{httpwire.DocumentRow, httpwire.ReferenceRow, httpwire.APICatalogRow, httpwire.VersionRow},
 		}},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "beats.ping", Method: http.MethodPost, Path: "/beats/{id}/ping",

@@ -43,7 +43,7 @@ func TestRefusalsNameTheSettingNotItsValue(t *testing.T) {
 			var logs bytes.Buffer
 			capture.SwapDefault(t, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
-			_, err := Load(maxNodeNameBytes)
+			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatal("Load() = nil, want a startup refusal")
 			}

@@ -48,14 +48,14 @@ func envxSecretFileError(t *testing.T, filePath string, open func(string) (fs.Fi
 	t.Helper()
 	src := envx.Source{
 		Lookup: func(k string) (string, bool) {
-			if k == webhookKey.String()+"_FILE" {
+			if k == discordKey.String()+"_FILE" {
 				return filePath, true
 			}
 			return "", false
 		},
 		Open: open,
 	}
-	_, _, err := src.SecretWithSource(webhookKey)
+	_, _, err := src.SecretWithSource(discordKey)
 	if err == nil {
 		t.Fatal("envx accepted the staged secret file; the fixture no longer reaches the class it names")
 	}
@@ -224,7 +224,7 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 	t.Setenv("BEAT_TOKENS_FILE", tokenFile)
 	rec := capture.Default(t)
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before knell runs with a token set that refuses every ping")
 	}
@@ -262,7 +262,7 @@ func TestLoadShowsWhyAnUnreadableSecretFileFailed(t *testing.T) {
 	t.Setenv("BEAT_TOKENS_FILE", dir)
 	rec := capture.Default(t)
 
-	_, err := Load(maxNodeNameBytes)
+	_, err := Load(t.Context(), "")
 	if err == nil {
 		t.Fatal("Load() with BEAT_TOKENS_FILE naming a directory = nil, want error: an unread secret file must fail startup")
 	}

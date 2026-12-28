@@ -52,7 +52,7 @@ func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T)
 	rec := capture.Default(t)
 	realLoad := loadConfig
 	t.Cleanup(func() { loadConfig = realLoad })
-	loadConfig = func(int) (config.Config, error) { return config.Config{}, errLoad }
+	loadConfig = func(context.Context, string) (config.Config, error) { return config.Config{}, errLoad }
 
 	err := runServer(t.Context(), func() {}, new(slog.LevelVar), time.Now())
 	if !errors.Is(err, errLoad) || !strings.HasPrefix(err.Error(), "configuration: ") {
@@ -65,7 +65,7 @@ func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T)
 	entered := make(chan struct{})
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
-	loadConfig = func(int) (config.Config, error) {
+	loadConfig = func(context.Context, string) (config.Config, error) {
 		close(entered)
 		<-held
 		return config.Config{}, errLoad
@@ -234,10 +234,10 @@ func TestRun_aStopSignalDuringTheConfigurationLoadIsAShutdown(t *testing.T) {
 	held := make(chan struct{})
 	release := sync.OnceFunc(func() { close(held) })
 	realLoad := loadConfig
-	loadConfig = func(maxNodeNameBytes int) (config.Config, error) {
+	loadConfig = func(ctx context.Context, templates string) (config.Config, error) {
 		close(entered)
 		<-held
-		return realLoad(maxNodeNameBytes)
+		return realLoad(ctx, templates)
 	}
 	t.Cleanup(func() { loadConfig = realLoad })
 

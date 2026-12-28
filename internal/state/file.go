@@ -16,8 +16,9 @@ const (
 	fileName   = "state.json"
 	brokenName = fileName + ".broken"
 	lockName   = "state.lock"
-	// maxFileBytes is far above the largest file 64 beats can make.
-	maxFileBytes = 1 << 20
+	// maxFileBytes is far above the largest file 64 beats and a hundred services
+	// can make.
+	maxFileBytes = 16 << 20
 	// staleTempAge is past every write that can still be running.
 	staleTempAge = time.Hour
 )

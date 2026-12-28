@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM scratch
 
-# CA bundle for the outbound Discord webhook TLS handshake.
+# CA bundle for the TLS connections to the services.
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder --chmod=755 /knell /knell
 COPY --from=builder /out/usr/share/licenses /usr/share/licenses

@@ -4,7 +4,7 @@ This page says what eight of knell's alert rules mean when they fire, and what t
 
 ## `KnellBeatOverdue`
 
-In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It exists for a wedged sender or a Discord outage, so route it to a different receiver or drop it.
+In the healthy case `KnellBeatOverdue` repeats knell's own notice. It exists for a wedged sender or a service that is down, so route it to a different receiver or drop it.
 
 ## `KnellAcceptFailing`
 
@@ -12,7 +12,7 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellNotifyFailing`
 
-`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means that attempts for one kind of notice have failed for some minutes and none succeeded. The notices are late and knell keeps trying, so check the webhook. One failed attempt that the next one makes good does not fire it. The `dropped` leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means that attempts to send one kind of notice to one service have failed for some minutes and none succeeded. The `service` label names it. The notices are late and knell keeps trying, so read [why they fail](how-it-works.md#when-a-notice-fails). One failed attempt that the next one makes good does not fire it. The `dropped` leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
 
 ## `KnellStateNotSaved`
 
@@ -36,7 +36,7 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellExitedWithError`
 
-`KnellExitedWithError` fires when knell exits with an error. Most such exits happen at startup, before knell binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, a webhook that is not https, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here.
+`KnellExitedWithError` fires when knell exits with an error. Most such exits happen at startup, before knell binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here.
 
 A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. The target rules report the silence 15 minutes later, without a cause. The log line has the cause on its `error` attribute.
 

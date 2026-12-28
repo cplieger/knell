@@ -1,8 +1,8 @@
 # Watching your alert pipeline
 
-This page shows how to make knell post to Discord when your Prometheus or Loki alert pipeline stops delivering. It is for operators who run Alertmanager and want to hear when it goes quiet.
+This page shows how to make knell tell you when your Prometheus or Loki alert pipeline stops delivering. It is for operators who run Alertmanager and want to hear when it goes quiet.
 
-knell can tell you when your alert pipeline itself stops, whether the rule evaluator, the metric store or Alertmanager failed. Keep one rule always firing and have Alertmanager deliver it to a knell beat. Then knell posts to Discord when those deliveries stop. knell never sends through Alertmanager, so it still reaches you when Alertmanager is the part that died.
+knell can tell you when your alert pipeline itself stops, whether the rule evaluator, the metric store or Alertmanager failed. Keep one rule always firing and have Alertmanager deliver it to a knell beat. Then knell tells you when those deliveries stop. knell never sends through Alertmanager, so it still reaches you when Alertmanager is the part that died.
 
 1. Add a beat for the pipeline to `BEATS`, such as `pipeline-watchdog:20m`.
 2. Add a rule that always fires to your ruler:
@@ -42,6 +42,6 @@ knell can tell you when your alert pipeline itself stops, whether the rule evalu
 
    The file holds the token of the `pipeline-watchdog` line in `BEAT_TOKENS`. knell ignores the request body, so Alertmanager's webhook payload is fine. List the name in the URL, here `knell`, in `ALLOWED_HOSTS`.
 
-With more than one ruler, give each its own always-firing rule, route and beat, so the Discord notice names the ruler that went quiet.
+With more than one ruler, give each its own always-firing rule, route and beat, so the notice names the ruler that went quiet.
 
 The alert rules that watch knell itself are in [Monitoring and alerts](monitoring.md#alerting).

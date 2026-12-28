@@ -4,22 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/notify"
 	"github.com/cplieger/knell/internal/watch"
 )
 
@@ -31,10 +28,8 @@ import (
 const (
 	testWebhookSecret = "verysecrettoken"
 	testWebhookURL    = "https://discord.example/api/webhooks/1234567890/" + testWebhookSecret
-	// testPlainHTTPWebhookURL is the same webhook over the one scheme the
-	// config gate must refuse, so the rejection test cannot drift off the
-	// secret above.
-	testPlainHTTPWebhookURL = "http://discord.example/api/webhooks/1234567890/" + testWebhookSecret
+	// testBrokenWebhookURL is one the config gate refuses, with the same secret.
+	testBrokenWebhookURL = "https://knell:" + testWebhookSecret + "@discord.example/api/webhooks/1234567890"
 	// testBeatToken is the required beat credential every boot test configures.
 	// It clears config's minTokenLength floor, so a boot test fails on the gate
 	// it means to exercise rather than on a too-short token.
@@ -130,11 +125,13 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 	// Serial (no t.Parallel): capture.Default swaps the process-global
 	// slog default to inspect the startup summary.
 	cfg := config.Config{
-		WebhookURL:    masked.NewSecret(testWebhookURL),
-		WebhookSource: envx.SecretSourceEnv,
-		Node:          "node-1",
-		ListenAddr:    ":9190",
-		Beats:         []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
+		Services: []config.Service{{
+			Template: webhook.Template{ID: "discord"},
+			Values:   webhook.Values{"address": masked.NewSecret(testWebhookURL)},
+		}},
+		Node:       "node-1",
+		ListenAddr: ":9190",
+		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
 
 	rec := capture.Default(t)
@@ -143,11 +140,8 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 	if !rec.Contains("configuration loaded") {
 		t.Fatalf("messages = %v, want the startup summary", rec.Messages())
 	}
-	// The channel that supplied the credential, never the credential: "env"
-	// means it is also in the process environment and in `docker inspect`
-	// output, which is the one thing about a required webhook worth publishing.
-	if !rec.HasAttr("configuration loaded", "webhook", "env") {
-		t.Error(`webhook attr must name the credential's source channel ("env" for the plain variable)`)
+	if !rec.HasAttr("configuration loaded", "services", "discord") {
+		t.Errorf("startup summary does not name the service: %v", rec.Messages())
 	}
 	if rec.Contains(testWebhookSecret) || rec.AttrContains("", "", testWebhookSecret) {
 		t.Errorf("startup log leaks the webhook URL: %v", rec.Messages())
@@ -182,12 +176,11 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
 	cfg := config.Config{
-		WebhookURL: masked.NewSecret("https://discord.example/hook"),
 		Node:       "node-1",
 		ListenAddr: ":9190",
 		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
-	tokens, refused := httpserver.NewTokenSet([]string{testBeatToken})
+	tokens, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(testBeatToken)})
 	if len(refused.Positions) > 0 {
 		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
@@ -201,37 +194,6 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 	}
 	if _, reported := rec.AttrValue("configuration loaded", "beat_auth"); reported {
 		t.Errorf("startup summary carries a beat_auth attr: %v; the token is required, so the attr reports no state and only gives a future edit a place to render the value", rec.Records())
-	}
-}
-
-// TestRunEnforcesTheNodeNameCapNotifyOwns pins the bound main passes from
-// notify, which owns the NODE_NAME limit its templates fit Discord under, to
-// config, which enforces it; neither package sees what main passes. A larger
-// bound admits a name whose notices Discord refuses with 400. The listen
-// address is occupied, so a too-large bound fails at the bind instead of
-// serving.
-func TestRunEnforcesTheNodeNameCapNotifyOwns(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv, plus run() installs a process-global
-	// slog default of its own.
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skipf("cannot bind a probe listener: %v", err)
-	}
-	t.Cleanup(func() { _ = occupied.Close() })
-
-	installRunEnv(t, "api:20m", occupied.Addr().String())
-	t.Setenv("NODE_NAME", strings.Repeat("n", notify.MaxNodeNameBytes+1))
-	capture.Default(t)
-
-	err = run(nil, os.Stderr)
-	if err == nil {
-		t.Fatal("run() = nil, want a NODE_NAME over notify's cap to fail the boot; a name past the cap renders notices over Discord's content limit, so the switch arms and every notice is refused")
-	}
-	if !strings.Contains(err.Error(), "configuration") || !strings.Contains(err.Error(), "NODE_NAME") {
-		t.Fatalf("run() = %v, want the configuration gate to reject an over-cap NODE_NAME; a composition root passing a LARGER bound than the render budget was measured against admits a name whose notices Discord refuses", err)
-	}
-	if want := strconv.Itoa(notify.MaxNodeNameBytes); !strings.Contains(err.Error(), want) {
-		t.Errorf("run() = %v, want the enforced cap %s named: config enforces whatever main passes, so a different constant here silently decouples the cap from the render budget it protects", err, want)
 	}
 }
 
@@ -359,32 +321,6 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 				t.Errorf("classifyServeError(%v) = %q, want the grace budget %s named so the ERROR line points at the constant to raise", tt.in, got, shutdownGrace)
 			}
 		})
-	}
-}
-
-// TestLogConfigWarnsWhileNoHostIsListed pins the startup WARN an empty
-// ALLOWED_HOSTS owes: the ping port then answers only IP-address and localhost
-// Hosts and knell's own requests, and the ops port only knell's own, so the
-// summary says so at WARN, and a list naming a host draws no warning.
-func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
-	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use"
-	blank, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", nil)
-	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "empty": blank} {
-		rec := capture.Default(t)
-		logConfig(&config.Config{OpsAllowedHosts: policy})
-		if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
-			t.Errorf("warnings with a %s policy = %d, want 1", name, got)
-		}
-	}
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"knell.example"})
-	if len(refused.Setting) > 0 {
-		t.Fatal(refused.Setting)
-	}
-	rec := capture.Default(t)
-	logConfig(&config.Config{OpsAllowedHosts: policy})
-	if got := rec.CountExact(warning); got != 0 {
-		t.Errorf("warnings with ALLOWED_HOSTS set = %d, want 0", got)
 	}
 }
 

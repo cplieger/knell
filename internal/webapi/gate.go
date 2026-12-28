@@ -76,7 +76,7 @@ const (
 func (v verdict) failure() bool { return v == verdictNone || v == verdictNotCovered }
 
 // bearerChallenge is the 401's WWW-Authenticate (RFC 9110 section 11.6.1).
-var bearerChallenge = httpserver.Challenge{Scheme: "Bearer"}.String()
+var bearerChallenge = textsafe.Challenge{Scheme: "Bearer"}.String()
 
 // beatGuard admits each ping: the credential's verdict, then one limiter
 // decision, then the answer. It admits a covering token as a key principal
@@ -89,7 +89,7 @@ type beatGuard struct {
 	beats   map[string]bool
 	limiter *httpserver.FailureLimiter
 	keyRate httpwire.KeyLimiter
-	trusted []netip.Prefix
+	client  func(*http.Request) httpserver.ClientResolution
 	// untrustedProxy warns once per process about a forwarded ping from a
 	// peer outside TRUSTED_PROXIES.
 	untrustedProxy sync.Once
@@ -145,7 +145,7 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
 	}
 	v, entry := g.verdictOf(r)
-	res := httpserver.ResolveClient(r, g.trusted...)
+	res := g.client(r)
 	if throttled, wait := g.limiter.Decide(res.IP, v.failure()); throttled {
 		// Off the request: only a matching token reaches this write, so the
 		// 429 must not wait on it.

@@ -16,7 +16,7 @@ const MaxEnded = 8
 // maxSilence bounds a stored length, so that no file can overflow a clock.
 const maxSilence = 100 * 365 * 24 * time.Hour
 
-// Told is how much the notification channel knows of an outage.
+// Told is how much a service knows of an outage.
 type Told uint8
 
 const (
@@ -76,13 +76,20 @@ func Longest(outages []Outage) time.Duration {
 type Beat struct {
 	// LastSeen is the date of the last ping, or of knell's first start.
 	LastSeen time.Time `json:"last_seen_at"`
+	// Services is what each service knows of the outages, by its name. One that
+	// knows of none is left out.
+	Services map[string]Owed `json:"services,omitempty"`
+	// Silence is how long knell has listened since LastSeen and heard nothing.
+	Silence time.Duration `json:"silence_ns"`
+}
+
+// Owed is what one service knows of a beat's outages, and still has to be told.
+type Owed struct {
 	// Running is what was told of the outage that has not ended, nil for none. It
-	// began with LastSeen, and its silence is the beat's.
+	// began with the beat's LastSeen, and its silence is the beat's.
 	Running *Told `json:"running,omitempty"`
 	// Ended are the outages that are over and still have to be told, oldest first.
 	Ended []Outage `json:"ended,omitempty"`
-	// Silence is how long knell has listened since LastSeen and heard nothing.
-	Silence time.Duration `json:"silence_ns"`
 	// RemindIn is the time left until the running outage is told again.
 	RemindIn time.Duration `json:"remind_in_ns,omitempty"`
 }
@@ -128,22 +135,37 @@ func decode(data []byte, now time.Time) (map[string]Beat, error) {
 	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion || doc.SavedAt.IsZero() || doc.Beats == nil {
 		return nil, errors.New("state: not in the form knell writes")
 	}
+	age := now.Sub(doc.SavedAt)
 	for _, b := range doc.Beats {
 		if !b.valid() {
 			return nil, errors.New("state: a value outside its range")
 		}
-		if age := now.Sub(doc.SavedAt); b.Running != nil && (age < 0 || age > staleAfter) {
-			*b.Running = min(*b.Running, ToldPerhaps)
+		for _, owed := range b.Services {
+			if owed.Running != nil && (age < 0 || age > staleAfter) {
+				*owed.Running = min(*owed.Running, ToldPerhaps)
+			}
 		}
 	}
 	return doc.Beats, nil
 }
 
 func (b *Beat) valid() bool {
-	if b.LastSeen.IsZero() || !length(b.Silence) || !length(b.RemindIn) || len(b.Ended) > MaxEnded {
+	if b.LastSeen.IsZero() || !length(b.Silence) {
 		return false
 	}
-	for _, o := range b.Ended {
+	for _, owed := range b.Services {
+		if !owed.valid() {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *Owed) valid() bool {
+	if !length(w.RemindIn) || len(w.Ended) > MaxEnded {
+		return false
+	}
+	for _, o := range w.Ended {
 		if o.Started.IsZero() || o.Observed.IsZero() || !length(o.Silence) {
 			return false
 		}

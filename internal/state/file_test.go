@@ -19,11 +19,16 @@ func sample() map[string]Beat {
 	return map[string]Beat{
 		"quiet": {LastSeen: seen, Silence: time.Minute},
 		"busy": {
-			LastSeen: seen, Silence: 2 * time.Hour, RemindIn: 5 * time.Minute,
-			Running: new(ToldPerhaps),
-			Ended: []Outage{
-				{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Told: ToldYes},
-				{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour},
+			LastSeen: seen, Silence: 2 * time.Hour,
+			Services: map[string]Owed{
+				"chat": {
+					RemindIn: 5 * time.Minute, Running: new(ToldPerhaps),
+					Ended: []Outage{
+						{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Told: ToldYes},
+						{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour},
+					},
+				},
+				"push": {Running: new(ToldPerhaps)},
 			},
 		},
 	}
@@ -73,18 +78,22 @@ func TestTheFormOfTheFile(t *testing.T) {
   "beats": {
     "job": {
       "last_seen_at": "2026-12-27T17:00:00Z",
-      "running": "yes",
-      "ended": [
-        {
-          "started_at": "2026-12-27T15:00:00Z",
-          "ended_at": "2026-12-27T16:00:00Z",
-          "silence_ns": 3600000000000,
-          "told": "no",
-          "restarted": true
+      "services": {
+        "ntfy": {
+          "running": "yes",
+          "ended": [
+            {
+              "started_at": "2026-12-27T15:00:00Z",
+              "ended_at": "2026-12-27T16:00:00Z",
+              "silence_ns": 3600000000000,
+              "told": "no",
+              "restarted": true
+            }
+          ],
+          "remind_in_ns": 1000000000
         }
-      ],
-      "silence_ns": 7200000000000,
-      "remind_in_ns": 1000000000
+      },
+      "silence_ns": 7200000000000
     }
   },
   "version": 1
@@ -92,9 +101,11 @@ func TestTheFormOfTheFile(t *testing.T) {
 `
 	seen := saved.Add(-3 * time.Hour)
 	want := map[string]Beat{"job": {
-		LastSeen: seen, Silence: 2 * time.Hour, RemindIn: time.Second,
-		Running: new(ToldYes),
-		Ended:   []Outage{{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Restarted: true}},
+		LastSeen: seen, Silence: 2 * time.Hour,
+		Services: map[string]Owed{"ntfy": {
+			Running: new(ToldYes), RemindIn: time.Second,
+			Ended: []Outage{{Started: seen.Add(-2 * time.Hour), Observed: seen.Add(-time.Hour), Silence: time.Hour, Restarted: true}},
+		}},
 	}}
 	got, err := encode(want, saved)
 	if err != nil {
@@ -114,7 +125,7 @@ func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
 	t.Parallel()
 	for told, want := range map[Told]Told{ToldNo: ToldNo, ToldPerhaps: ToldPerhaps, ToldYes: ToldPerhaps} {
 		for _, off := range []time.Duration{staleAfter + time.Second, -time.Second} {
-			data, err := encode(map[string]Beat{"job": {LastSeen: saved, Running: &told}, "quiet": {LastSeen: saved}}, saved)
+			data, err := encode(map[string]Beat{"job": {LastSeen: saved, Services: map[string]Owed{"chat": {Running: &told}}}, "quiet": {LastSeen: saved}}, saved)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,10 +133,10 @@ func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := *beats["job"].Running; got != want {
+			if got := *beats["job"].Services["chat"].Running; got != want {
 				t.Errorf("told %s in a file %s away reads as %s, want %s", told, off, got, want)
 			}
-			if beats["quiet"].Running != nil {
+			if len(beats["quiet"].Services) != 0 {
 				t.Error("a beat without an outage got one")
 			}
 		}
@@ -148,12 +159,12 @@ func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
 		"empty":              "",
 		"another form":       `{"beats": []}`,
 		"no version":         `{"beats": {}}`,
-		"a word for told":    `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "running": "maybe"}}}`,
+		"a word for told":    `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "services": {"x": {"running": "maybe"}}}}}`,
 		"a negative silence": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": -1}}}`,
 		"a silence too long": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "silence_ns": 9000000000000000000}}}`,
 		"no date":            `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"silence_ns": 1}}}`,
-		"an end without one": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [{"started_at": "2026-12-27T17:00:00Z"}]}}}`,
-		"too many ended":     `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "ended": [` + strings.TrimSuffix(strings.Repeat(`{"started_at": "2026-12-27T17:00:00Z", "ended_at": "2026-12-27T18:00:00Z"},`, MaxEnded+1), ",") + `]}}}`,
+		"an end without one": `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "services": {"x": {"ended": [{"started_at": "2026-12-27T17:00:00Z"}]}}}}}`,
+		"too many ended":     `{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"a": {"last_seen_at": "2026-12-27T17:00:00Z", "services": {"x": {"ended": [` + strings.TrimSuffix(strings.Repeat(`{"started_at": "2026-12-27T17:00:00Z", "ended_at": "2026-12-27T18:00:00Z"},`, MaxEnded+1), ",") + `]}}}}}`,
 		"no beats":           `{"version": 1, "saved_at": "2026-12-27T20:00:00Z"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -263,24 +274,29 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Add(good)
 	f.Add(good[:len(good)/2])
-	f.Add([]byte(`{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"": {"last_seen_at": "0001-01-02T00:00:00Z"}}}`))
+	f.Add([]byte(`{"version": 1, "saved_at": "2026-12-27T20:00:00Z", "beats": {"": {"last_seen_at": "0001-01-02T00:00:00Z", "services": {"": {}}}}}`))
 	f.Add([]byte(`{"version": 1, "version": 2, "beats": null}`))
 	f.Add([]byte(`{"version": 1e0, "beats": {"a": null}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		beats, err := decode(data, saved)
+		known, err := decode(data, saved)
 		if err != nil {
 			return
 		}
-		for id, b := range beats {
-			if b.Silence < 0 || b.Silence > maxSilence || b.RemindIn < 0 || len(b.Ended) > MaxEnded || b.LastSeen.IsZero() {
+		for id, b := range known {
+			if b.Silence < 0 || b.Silence > maxSilence || b.LastSeen.IsZero() {
 				t.Fatalf("decode accepted %q: %+v", id, b)
 			}
+			for service, owed := range b.Services {
+				if owed.RemindIn < 0 || len(owed.Ended) > MaxEnded {
+					t.Fatalf("decode accepted %q for %q: %+v", id, service, owed)
+				}
+			}
 		}
-		again, err := encode(beats, saved)
+		again, err := encode(known, saved)
 		if err != nil {
 			t.Skip() // a year json cannot write
 		}
-		if back, err := decode(again, saved); err != nil || len(back) != len(beats) {
+		if back, err := decode(again, saved); err != nil || len(back) != len(known) {
 			t.Fatalf("a saved memory does not read back: %v", err)
 		}
 	})
