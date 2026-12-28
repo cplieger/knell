@@ -158,14 +158,6 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
 
-	services := make([]watch.Service, len(cfg.Services), len(cfg.Services)+len(cfg.LeftOut))
-	for i := range cfg.Services {
-		services[i] = watch.Service{Name: cfg.Services[i].Template.ID, Notifier: notify.New(cfg.Services[i], cfg.Node, cfg.Proxy)}
-	}
-	for _, name := range cfg.LeftOut {
-		services = append(services, watch.Service{Name: name})
-	}
-
 	st := health.NewStatus()
 	loops, err := health.NewLoops(st, health.LoopsOptions{})
 	if err != nil {
@@ -173,7 +165,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	}
 	memory, closeMemory := openMemory(ctx)
 	defer closeMemory()
-	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), services, loops,
+	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), watchServices(&cfg), loops,
 		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart, memory)
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
@@ -371,6 +363,19 @@ func watchBeats(cfg []config.Beat, repeat time.Duration) []watch.Beat {
 		beats[i] = watch.Beat{ID: b.ID, Deadline: b.Deadline, Repeat: repeat}
 	}
 	return beats
+}
+
+// watchServices gives each service that works its notifier. One that was left out
+// gets none, so what it misses is kept for it.
+func watchServices(cfg *config.Config) []watch.Service {
+	services := make([]watch.Service, 0, len(cfg.Services)+len(cfg.LeftOut))
+	for _, s := range cfg.Services {
+		services = append(services, watch.Service{Name: s.Template.ID, Notifier: notify.New(s, cfg.Node, cfg.Proxy)})
+	}
+	for _, name := range cfg.LeftOut {
+		services = append(services, watch.Service{Name: name})
+	}
+	return services
 }
 
 // classifyServeError turns httpserver.Run's outcome into run's own contract, so
