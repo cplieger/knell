@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/errcode"
@@ -48,14 +50,12 @@ type notifyField struct {
 }
 
 // loadServices reads the services whose variables are set, sorted by name. folder
-// holds the operator's own templates and may be missing. What cannot work is left
-// out and logged, so one wrong letter does not take the other notices along. With
-// no service left knell could tell nobody anything, so that is an error.
-func loadServices(ctx context.Context, folder string) ([]Service, error) {
-	templates, problems := webhook.Load(ctx, folder)
-	for _, p := range problems {
-		slog.Warn("notify.template.refused", "file", p.File, "place", p.Place, "reason", p.Reason)
-	}
+// holds the operator's own templates and may be missing. A service that cannot
+// work is in leftOut and logged, so one wrong letter does not take the other
+// notices along. With no service left knell could tell nobody anything, so that is
+// an error.
+func loadServices(ctx context.Context, folder string) (services []Service, leftOut []string, err error) {
+	templates := loadTemplates(ctx, folder)
 	fields := map[string]notifyField{}
 	for _, t := range templates.All() {
 		for _, f := range t.Fields() {
@@ -65,29 +65,44 @@ func loadServices(ctx context.Context, folder string) ([]Service, error) {
 		}
 	}
 	warnUnknown(fields)
-	var services []Service
-	values := notifyValues(fields)
+	values, unusable := notifyValues(fields)
 	for _, id := range slices.Sorted(maps.Keys(values)) {
 		template, _ := templates.Get(id)
 		service, err := checkService(&template, values[id])
-		if err != nil {
-			slog.Warn("notify.service.left_out", "service", id, "reason", err)
+		if reason := cmp.Or(unusable[id], err); reason != nil {
+			slog.Warn("notify.service.left_out", "service", id, "reason", reason)
+			leftOut = append(leftOut, id)
 			continue
 		}
 		services = append(services, service)
 	}
 	if len(services) == 0 {
-		return nil, errors.New("no service for the notices is left. Set DISCORD_WEBHOOK_URL, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
+		return nil, leftOut, errors.New("no service for the notices is left. Set DISCORD_WEBHOOK_URL, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
 	}
-	return services, nil
+	return services, leftOut, nil
 }
 
-// notifyValues reads every variable of a field that is set, by template. A
-// service with one that cannot be read is left out: without its key each notice
-// would fail.
-func notifyValues(fields map[string]notifyField) map[string]webhook.Values {
-	values := map[string]webhook.Values{}
-	unusable := map[string]bool{}
+// loadTemplates returns the templates that come along and the operator's own. A
+// folder that cannot be read costs only the own ones: knell watches, whatever
+// state its folder is in.
+func loadTemplates(ctx context.Context, folder string) *webhook.Templates {
+	templates, problems := webhook.Load(ctx, folder)
+	for _, p := range problems {
+		if p.File == "" {
+			slog.Warn("notify.templates.unusable", "folder", folder, "reason", p.Reason, "effect", "only the templates that come with knell are there")
+			templates, _ = webhook.Load(ctx, "")
+			return templates
+		}
+		slog.Warn("notify.template.refused", "file", p.File, "place", p.Place, "reason", p.Reason)
+	}
+	return templates
+}
+
+// notifyValues reads every variable of a field that is set, by template. unusable
+// has the first fault of each service with one that cannot be read: without its
+// key each notice would fail.
+func notifyValues(fields map[string]notifyField) (values map[string]webhook.Values, unusable map[string]error) {
+	values, unusable = map[string]webhook.Values{}, map[string]error{}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		_, plain := os.LookupEnv(name)
 		_, file := os.LookupEnv(name + "_FILE")
@@ -95,21 +110,23 @@ func notifyValues(fields map[string]notifyField) map[string]webhook.Values {
 			continue
 		}
 		field := fields[name]
-		blank := fmt.Errorf("%s is blank. Give it a value, or remove it", field.key)
-		value, _, err := resolveSecret(field.key, blank, blank)
-		if err != nil {
-			slog.Warn("notify.service.left_out", "service", field.template, "reason", err)
-			unusable[field.template] = true
-			continue
-		}
 		if values[field.template] == nil {
 			values[field.template] = webhook.Values{}
 		}
-		values[field.template][field.id] = masked.NewSecret(value)
+		blank := fmt.Errorf("%s is blank. Give it a value, or remove it", field.key)
+		value, _, err := resolveSecret(field.key, blank, blank)
+		if err != nil {
+			unusable[field.template] = cmp.Or(unusable[field.template], err)
+			continue
+		}
+		values[field.template][field.id] = masked.NewSecret(strings.TrimFunc(value, unseen))
 	}
-	maps.DeleteFunc(values, func(template string, _ webhook.Values) bool { return unusable[template] })
-	return values
+	return values, unusable
 }
+
+// unseen reports what a value picks up at its ends when it is copied out of a
+// page, and what nobody can see there: spaces and signs that do not print.
+func unseen(c rune) bool { return c == ' ' || !unicode.IsPrint(c) }
 
 // warnUnknown names each variable that looks like a field's and is none.
 func warnUnknown(fields map[string]notifyField) {
@@ -132,10 +149,14 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		if f.Kind != webhook.KindAddress {
 			continue
 		}
-		if u, err := url.Parse(strings.TrimSpace(values[f.ID].Reveal())); err == nil {
-			u.RawQuery = ""
-			s.Reach.Servers = append(s.Reach.Servers, u.String())
+		u, err := url.Parse(values[f.ID].Reveal())
+		if err != nil || u.Host == "" {
+			continue // Check says it
 		}
+		if t.ID == "discord" && strings.Trim(u.Path, "/") == "" {
+			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", discordKey)
+		}
+		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
 	}
 	bad, ok := errors.AsType[errcode.FieldErrors](t.Check(values, s.Reach))
 	if !ok {

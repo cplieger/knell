@@ -87,7 +87,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			},
 			title: "🕓 knell node_a: beat db_dump outage history", text: "An earlier notice of it failed or may not have arrived",
 			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: perhaps\nObserver: node_a",
-			kind:    "history", state: "over", level: "info",
+			kind:    "history", state: "new", level: "important",
 		},
 		"several outages told late": {
 			send: func(ctx context.Context, n *Notifier) error {
@@ -95,7 +95,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			},
 			title: "🕓 knell node_a: beat db_dump outage history", text: "Their missing notices did not fail",
 			details: "Outages: 3\nLongest outage: 26m1s\nLast recovered at: 2026-01-02 03:30 UTC\nTold before: 1 yes, 2 not attempted\nObserver: node_a",
-			kind:    "history", state: "over", level: "info",
+			kind:    "history", state: "new", level: "important",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

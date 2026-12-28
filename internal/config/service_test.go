@@ -38,7 +38,7 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 			env:     map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/api/webhooks/1/a?thread_id=2"},
 			service: "discord",
 			values:  map[string]string{"address": "https://discord.example/api/webhooks/1/a?thread_id=2"},
-			servers: []string{"https://discord.example/api/webhooks/1/a"},
+			servers: []string{"https://discord.example"},
 		},
 		"ntfy at home, the token from a file": {
 			env: map[string]string{
@@ -48,11 +48,17 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 			values:  map[string]string{"address": "http://127.0.0.1:8080", "topic": "knell", "key": "tk_1"},
 			servers: []string{"http://127.0.0.1:8080"},
 		},
+		"signs nobody sees at the ends": {
+			env:     map[string]string{"DISCORD_WEBHOOK_URL": "\ufeff https://discord.example/a\u200b\n"},
+			service: "discord",
+			values:  map[string]string{"address": "https://discord.example/a"},
+			servers: []string{"https://discord.example"},
+		},
 		"a hyphen in the service is an underscore": {
 			env:     map[string]string{"NOTIFY_HOME_ASSISTANT_ADDRESS": "http://ha.lan:8123/api/webhook/knell"},
 			service: "home-assistant",
 			values:  map[string]string{"address": "http://ha.lan:8123/api/webhook/knell"},
-			servers: []string{"http://ha.lan:8123/api/webhook/knell"},
+			servers: []string{"http://ha.lan:8123"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -101,6 +107,7 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY_FILE": "/" + secret}, "NOTIFY_NTFY_KEY_FILE could not be read", nil,
 		},
 		"no address":              {map[string]string{"DISCORD_WEBHOOK_URL": secret}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"no path":                 {map[string]string{"DISCORD_WEBHOOK_URL": "https://" + secret + ".example/"}, "DISCORD_WEBHOOK_URL has no path", nil},
 		"login in the address":    {map[string]string{"DISCORD_WEBHOOK_URL": "https://bob:" + secret + "@d.example/a"}, "DISCORD_WEBHOOK_URL is malformed", nil},
 		"number that is none":     {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_THREAD": secret}, "NOTIFY_DISCORD_THREAD is refused (pattern)", nil},
 		"unknown name in a title": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_TITLE": "{{" + secret + "}}"}, "NOTIFY_DISCORD_TITLE holds a name in braces", nil},
@@ -122,6 +129,9 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 			} else if err != nil {
 				t.Fatalf("Load() = %v, want nil: the other service works", err)
 			}
+			if left := len(cfg.LeftOut); (left > 0) != strings.Contains(text, "notify.service.left_out") || left > 1 {
+				t.Errorf("LeftOut = %q, log = %q, want the one that is named", cfg.LeftOut, text)
+			}
 			if !strings.Contains(text, tc.says) {
 				t.Errorf("log = %q, want %q in it", text, tc.says)
 			}
@@ -129,6 +139,23 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 				t.Errorf("log %q quotes the value", text)
 			}
 		})
+	}
+}
+
+// knell watches whatever state its folder is in.
+func TestLoad_goes_on_without_a_folder_it_cannot_read(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "webhooks")
+	if err := os.WriteFile(folder, nil, 0o600); err != nil { // no folder, also for root
+		t.Fatal(err)
+	}
+	setService(t, map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/hook"})
+	rec := capture.Default(t)
+	cfg, err := Load(t.Context(), folder)
+	if got := serviceNames(cfg.Services); err != nil || !slices.Equal(got, []string{"discord"}) {
+		t.Errorf("Load() = services %q, %v, want discord", got, err)
+	}
+	if !rec.HasAttr("notify.templates.unusable", "folder", folder) {
+		t.Errorf("log = %v, want the folder named", rec.Messages())
 	}
 }
 

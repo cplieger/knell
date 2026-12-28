@@ -105,6 +105,8 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	// Services are where the notices go, sorted by name.
 	Services []Service
+	// LeftOut are the services that are set and cannot work.
+	LeftOut []string
 	// Proxy picks the proxy for each notice from http_proxy,
 	// https_proxy and no_proxy; it dials direct when none is set.
 	Proxy      func(*http.Request) (*url.URL, error)
@@ -178,7 +180,7 @@ func Load(ctx context.Context, templates string) (Config, error) {
 	}
 	cfg.MissingRepeat = repeat
 
-	cfg.Services, err = loadServices(ctx, templates)
+	cfg.Services, cfg.LeftOut, err = loadServices(ctx, templates)
 	if err != nil {
 		return cfg, err
 	}

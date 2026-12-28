@@ -67,7 +67,10 @@ func (n *Notifier) BeatRecovered(ctx context.Context, id string, o state.Outage)
 // in one message in the past tense. outages is never empty, the oldest first.
 func (n *Notifier) BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error {
 	last := outages[len(outages)-1]
-	m := webhook.Message{Title: n.title("🕓", id, "outage history"), Kind: "history", Over: true, Time: last.Observed}
+	m := webhook.Message{
+		// Not Over: the beat may be missing again by now.
+		Title: n.title("🕓", id, "outage history"), Kind: "history", Level: webhook.Important, Time: last.Observed,
+	}
 	if len(outages) == 1 {
 		m.Text = restartClause(last.Restarted) + lateClause(last.Told)
 		m.Details = []webhook.Detail{

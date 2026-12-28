@@ -602,3 +602,63 @@ func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
 		t.Errorf("beat_outages_total moved by %v, want 0: the knell before counted it", got)
 	}
 }
+
+// An outage counts once, whatever the restart does between its start and its end.
+func TestAnOutageCountsOnceOverARestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		owed     map[string]state.Owed
+		silence  time.Duration
+		deadline time.Duration
+		want     float64
+	}{
+		"counted, then the restart":                {chat(state.Owed{Running: new(state.ToldYes)}), 2 * time.Hour, time.Hour, 0},
+		"the restart came before the look":         {nil, 2 * time.Hour, time.Hour, 1},
+		"told, and the deadline is longer now":     {chat(state.Owed{Running: new(state.ToldYes)}), 2 * time.Hour, 2*time.Hour + time.Minute, 0},
+		"not told, and the deadline is longer now": {chat(state.Owed{Running: new(state.ToldNo)}), 2 * time.Hour, 2*time.Hour + time.Minute, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := newFakeClock()
+			outages := moved(t, `knell_beat_outages_total{beat="recount"}`)
+			w := mustNew(t, []Beat{{ID: "recount", Deadline: tc.deadline}}, &fakeNotifier{}, time.Hour, clock.Now, Memory{Restored: map[string]state.Beat{
+				"recount": {LastSeen: clock.Now().Add(-tc.silence), Silence: tc.silence, Services: tc.owed},
+			}})
+			clock.Advance(2 * time.Minute)
+			w.observeBeats()
+			if got := outages(); got != tc.want {
+				t.Errorf("beat_outages_total moved by %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A service that cannot work for a while is told afterwards what it missed.
+func TestAServiceLeftOutHearsLaterWhatItMissed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &disk{}
+		job := Beat{ID: "job", Deadline: time.Minute}
+		start := func(push Notifier) (*Watcher, func()) {
+			w, err := New([]Beat{job}, []Service{{Name: "chat", Notifier: &fakeNotifier{}}, {Name: "push", Notifier: push}},
+				quietLoops(t), Cadence{Tick: DefaultTick, SendBudget: DefaultTick}, time.Now, time.Now(), d.memory())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return w, run(t, w)
+		}
+		w, stop := start(nil)
+		if n := len(w.Pulses().Send); n != 1 {
+			t.Errorf("%d sender loops, want 1: the service left out has none", n)
+		}
+		time.Sleep(2 * time.Minute)
+		w.Beat("job")
+		time.Sleep(time.Second)
+		stop()
+
+		push := &fakeNotifier{}
+		_, stop = start(push)
+		time.Sleep(2 * DefaultTick)
+		stop()
+		if got := push.told(); len(got) != 1 || !strings.HasPrefix(got[0], "history job 2m") {
+			t.Errorf("notices after the repair = %q, want the outage it missed", got)
+		}
+	})
+}

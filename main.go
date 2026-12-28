@@ -158,9 +158,12 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
 
-	services := make([]watch.Service, len(cfg.Services))
+	services := make([]watch.Service, len(cfg.Services), len(cfg.Services)+len(cfg.LeftOut))
 	for i := range cfg.Services {
 		services[i] = watch.Service{Name: cfg.Services[i].Template.ID, Notifier: notify.New(cfg.Services[i], cfg.Node, cfg.Proxy)}
+	}
+	for _, name := range cfg.LeftOut {
+		services = append(services, watch.Service{Name: name})
 	}
 
 	st := health.NewStatus()

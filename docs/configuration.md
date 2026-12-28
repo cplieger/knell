@@ -43,7 +43,7 @@ A service is on when one of its variables is set. Set the variables of several, 
 | Home Assistant | `NOTIFY_HOME_ASSISTANT_ADDRESS`, the URL of an automation's webhook trigger | |
 | Apprise | `NOTIFY_APPRISE_ADDRESS`, your Apprise server with `/notify/` and the name of the configuration | `NOTIFY_APPRISE_TAG`, a tag. `NOTIFY_APPRISE_KEY`, the whole `Authorization` header |
 | Notifiarr | `NOTIFY_NOTIFIARR_KEY`, the key of the Passthrough integration. `NOTIFY_NOTIFIARR_CHANNEL`, the ID of the Discord channel | |
-| A program of your own | `NOTIFY_GENERIC_ADDRESS`, where it takes a `POST` with JSON | `NOTIFY_GENERIC_KEY`, a key to use in the next ones. `NOTIFY_GENERIC_METHOD`, `NOTIFY_GENERIC_QUERY`, `NOTIFY_GENERIC_HEADERS`, `NOTIFY_GENERIC_FORMAT` and `NOTIFY_GENERIC_DATA`, the parts of the request |
+| A program of your own | `NOTIFY_GENERIC_ADDRESS`, where it takes a `POST` with JSON | `NOTIFY_GENERIC_KEY`, a key, which stands where you write `{{my.key}}` in the next ones. `NOTIFY_GENERIC_METHOD`, `NOTIFY_GENERIC_QUERY`, `NOTIFY_GENERIC_HEADERS`, `NOTIFY_GENERIC_FORMAT` and `NOTIFY_GENERIC_DATA`, the parts of the request. A query and the headers are one `name: value` in each line |
 
 In `compose.yaml`, each variable is a line under `environment:`. This one takes a token from a [Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) and sends to Discord too:
 
@@ -58,10 +58,10 @@ In `compose.yaml`, each variable is a line under `environment:`. This one takes 
 For Telegram, let `@BotFather` make a bot, which gives you its token. Write to your bot once. Then open `https://api.telegram.org/bot<token>/getUpdates` in a browser. The number of the chat stands there after `"chat":{"id":`.
 
 - Every variable also has a `_FILE` form, such as `NOTIFY_NTFY_KEY_FILE`. [Secret files](#secret-files) has the rules.
-- Every service but the program of your own has a `TITLE` and a `CONTENT` too, such as `NOTIFY_NTFY_TITLE`. They hold what a notice says, with [names in braces](https://github.com/cplieger/go/blob/main/webhook/docs/templates.md#names-in-braces) for the parts knell fills in.
+- Every service but the program of your own has a `TITLE` and a `CONTENT` too, such as `NOTIFY_NTFY_TITLE`. They hold what a notice says, with [names in braces](https://github.com/cplieger/go/blob/dev/webhook/docs/templates.md#names-in-braces) for the parts knell fills in.
 - An address is written in full, with `https://`. `http://` works for a server on your own network. A user name, a `#` or a space in it is refused.
 - A variable that begins with `NOTIFY_` and belongs to no service is ignored, and knell logs one `notify.variable.unknown` warning with its name.
-- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. When no service is left, knell does not start.
+- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. With a state folder it keeps what that service misses, and tells it once it works again. When no service is left, knell does not start.
 
 The `services` field of the `configuration loaded` line names the services that are on.
 
@@ -69,9 +69,9 @@ To try one, add a beat with a deadline of `30s` that nothing pings. The missing 
 
 ### A service of your own
 
-knell takes the form of each service from a template, a small JSON file. Put a file of your own into the folder `webhooks` in the [state folder](#the-state-folder), such as `/data/webhooks/my-chat.json`. Its variables are then `NOTIFY_MY_CHAT_ADDRESS` and so on. [Template files](https://github.com/cplieger/go/blob/main/webhook/docs/templates.md) describes the form.
+knell takes the form of each service from a template, a small JSON file. Put a file of your own into the folder `webhooks` in the [state folder](#the-state-folder), such as `/data/webhooks/my-chat.json`. Its variables are then `NOTIFY_MY_CHAT_ADDRESS` and so on. The name of the file and that of a field have at most 31 characters together. [Template files](https://github.com/cplieger/go/blob/dev/webhook/docs/templates.md) describes the form.
 
-A file with the name of a service above replaces that service's template. knell logs one `notify.template.refused` warning for a file it cannot use, and then that service is off.
+A file with the name of a service above replaces that service's template. knell logs one `notify.template.refused` warning for a file it cannot use, and then that service is off. When knell cannot read the folder at all, it logs `notify.templates.unusable` and goes on with the templates that come with it.
 
 ## Outbound proxy
 

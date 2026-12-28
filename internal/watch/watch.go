@@ -42,7 +42,9 @@ type Notifier interface {
 	BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error
 }
 
-// Service is one place the notices go to. Name is unique among them.
+// Service is one place the notices go to. Name is unique among them. Without a
+// Notifier nothing is sent, and what it has to be told is kept for the knell that
+// has one again.
 type Service struct {
 	Notifier Notifier
 	Name     string
@@ -139,27 +141,31 @@ func (b *silence) live(o *state.Outage, now time.Time) state.Outage {
 }
 
 // restore takes over what an earlier run knew of the beat, whose silence goes on
-// from its stored length. An outage that ran then was counted then.
+// from its stored length. An outage in a record was counted by the knell that wrote
+// it, but for one nobody was told of that is none by the deadline of today.
 func (b *silence) restore(kept *state.Beat, names []string, now time.Time) {
 	b.since, b.lastSeen, b.restarted = now.Add(-kept.Silence), kept.LastSeen, true
-	b.counted = b.overdue(kept.Silence)
+	late := b.overdue(kept.Silence)
+	for _, owed := range kept.Services {
+		b.counted = b.counted || owed.Running != nil && (late || *owed.Running != state.ToldNo)
+	}
 	for i, r := range b.records {
 		if owed, ok := kept.Services[names[i]]; ok {
-			r.restore(&owed, now)
+			r.restore(&owed, late, now)
 		}
 	}
 }
 
-func (r *record) restore(owed *state.Owed, now time.Time) {
+func (r *record) restore(owed *state.Owed, late bool, now time.Time) {
 	r.remindAt = now.Add(min(owed.RemindIn, r.repeat))
 	for i := range owed.Ended {
 		ended := owed.Ended[i]
 		r.ended = append(r.ended, &ended)
 	}
-	if owed.Running == nil || !r.counted && *owed.Running == state.ToldNo {
+	if owed.Running == nil || !late && *owed.Running == state.ToldNo {
 		return // nobody was told of it, and by the deadline of today it is none
 	}
-	r.running, r.again = &state.Outage{Started: r.lastSeen, Told: *owed.Running}, !r.counted
+	r.running, r.again = &state.Outage{Started: r.lastSeen, Told: *owed.Running}, !late
 }
 
 // keep is the beat's memory at now.
@@ -219,14 +225,17 @@ type Cadence struct {
 }
 
 // New builds a Watcher and registers its loops on loops, a health.NewLoops owner
-// whose Run has not begun: one that observes and one for each service, of which
-// there is at least one. The registration's error comes before anything is
+// whose Run has not begun: one that observes and one for each service with a
+// Notifier. The registration's error comes before anything is
 // published. start is the start of the process, from which a beat without a
 // memory counts, and now is the ongoing clock.
 func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence, now func() time.Time, start time.Time, memory Memory) (*Watcher, error) {
 	specs := make([]health.LoopSpec, 0, 1+len(services))
 	specs = append(specs, health.LoopSpec{ID: "beat_observer", Lease: health.Lease{Interval: cadence.Tick, Cycles: 3}})
 	for _, s := range services {
+		if s.Notifier == nil {
+			continue
+		}
 		specs = append(specs, health.LoopSpec{
 			ID:    "notice_sender_" + strings.ReplaceAll(s.Name, "-", "_"),
 			Lease: health.Lease{Interval: cadence.Tick, Cycles: 3, Timeout: cadence.SendBudget + noteWait, Attempts: 1},
@@ -237,8 +246,13 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		return nil, err
 	}
 	w := &Watcher{observe: registered[0], now: now, beats: make(map[string]*silence, len(beats)), accepting: true}
-	for i, s := range services {
-		w.senders = append(w.senders, &sender{w: w, Service: s, pulse: registered[i+1], wake: make(chan struct{}, 1)})
+	pulses := registered[1:]
+	for _, s := range services {
+		sender := &sender{w: w, Service: s, wake: make(chan struct{}, 1)}
+		if s.Notifier != nil {
+			sender.pulse, pulses = pulses[0], pulses[1:]
+		}
+		w.senders = append(w.senders, sender)
 		w.names = append(w.names, s.Name)
 		obs.InitService(s.Name)
 	}
@@ -364,7 +378,9 @@ type Pulses struct {
 func (w *Watcher) Pulses() Pulses {
 	p := Pulses{Observe: w.observe}
 	for _, s := range w.senders {
-		p.Send = append(p.Send, s.pulse)
+		if s.pulse != nil {
+			p.Send = append(p.Send, s.pulse)
+		}
 	}
 	return p
 }
@@ -396,8 +412,11 @@ func (w *Watcher) Run(ctx context.Context) error {
 	w.keeper.start()
 	var sending sync.WaitGroup
 	for _, s := range w.senders {
-		sending.Go(func() { s.send(ctx) })
+		if s.Notifier != nil {
+			sending.Go(func() { s.send(ctx) })
+		}
 	}
+	<-ctx.Done()
 	sending.Wait()
 	// Admission closes before the last snapshot, also when main has not done it.
 	w.StopAccepting()
