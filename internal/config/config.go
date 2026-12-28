@@ -342,16 +342,6 @@ func secretFileError(key string, err error) error {
 	return fmt.Errorf("%s_FILE could not be read or validated, so %s was not configured. Point %s_FILE at a clean path without a \"..\" segment that names a readable secret file of at most %d MiB. A secret file holds a few dozen bytes", key, key, key, secretFileLimitMiB)
 }
 
-// fileSourcedValueError names the channel that supplied a credential whose
-// value this package refused, so a `_FILE` pointing at the wrong file does
-// not crash-loop with a message naming a variable the operator never set.
-func fileSourcedValueError(key string, src envx.SecretSource, err error) error {
-	if src != envx.SecretSourceFile {
-		return err
-	}
-	return fmt.Errorf("%w. This value came from %s_FILE, not %s, so fix the file's content or the mount it points at", err, key, key)
-}
-
 // resolveSecret reads one required credential through envx's KEY/KEY_FILE
 // pair and returns it with the channel that supplied it. A missing value or
 // a blank KEY gets the caller's diagnosis in front of envx's error, and any
