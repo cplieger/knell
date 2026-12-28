@@ -180,7 +180,7 @@ Both ports answer a request that calls them by an IP address or `localhost`, suc
 - Unset, knell honors no forwarded header and `client_ip` is the connecting address.
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 - Every machine in a network you list can claim to be any sender. Prefer the proxy's own address where it does not change.
-- A network never covers the addresses under which Docker and Podman can pass on a stranger's request, the network's gateway and the host's own. List such an address by itself if your proxy runs there.
+- A network never covers the addresses under which Docker and Podman can pass on a stranger's request, the network's gateway and the container's own. A proxy that runs on the Docker host itself can arrive from the gateway's address. List that address by itself then, and keep port `9190` off the internet, because whoever reaches the port may arrive from it too and name any sender.
 - A malformed entry is dropped, and the start goes on. The log shows `TRUSTED_PROXIES entries ignored` with its position, never its text.
 
 ## The state folder

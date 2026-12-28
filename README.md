@@ -110,7 +110,7 @@ knell reads its settings from environment variables when it starts. An invalid v
 
 | Port | Description |
 | --- | --- |
-| `9190` | Pings on `POST /api/beats/<id>/ping`, and the API's own description: its OpenAPI document on `/api/openapi.json`, its reference page on `/api/reference` and its RFC 9727 catalog on `/.well-known/api-catalog`, with no token. `LISTEN_ADDR` moves it |
+| `9190` | Pings on `POST /api/beats/<id>/ping`, and the API's own description: its version on `/api/version`, its OpenAPI document on `/api/openapi.json`, its reference page on `/api/reference` and its RFC 9727 catalog on `/.well-known/api-catalog`, with no token. `LISTEN_ADDR` moves it |
 | `9191` | `/healthz`, `/readyz` and the Prometheus metrics on `/metrics`, with no token. Publish it only to your monitoring network. `OPS_LISTEN_ADDR` moves it |
 
 | Mount | Description |

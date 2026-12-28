@@ -1651,6 +1651,31 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 	}
 }
 
+// Behind a trusted proxy each sender has a limit of its own, or one guesser
+// would throttle everybody the proxy serves.
+func TestAFailureLimitForEachSenderBehindATrustedProxy(t *testing.T) {
+	t.Parallel()
+	b := &fakeBeater{known: map[string]bool{"api": true}}
+	h := mustNew(b, withProxies(depsFor(testBeatToken, b.ids()...), netip.MustParsePrefix("192.0.2.1/32")))
+	wrong := func(sender string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/beats/api/ping", http.NoBody)
+		req.Header.Set("Authorization", "Bearer wrong-token-wrong-token")
+		req.Header.Set("X-Forwarded-For", sender)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for range failuresPerKey {
+		wrong("203.0.113.7")
+	}
+	if got := wrong("203.0.113.7"); got != http.StatusTooManyRequests {
+		t.Errorf("the guesser gets %d, want 429", got)
+	}
+	if got := wrong("203.0.113.8"); got != http.StatusUnauthorized {
+		t.Errorf("another sender behind the proxy gets %d, want 401", got)
+	}
+}
+
 // The label and marker vocabulary httpserver produces, restated here because these
 // tests assert on the exposition and the access line an operator reads. The
 // library applies the derivation (WithRecordRouteMetric), not exported strings, so if a

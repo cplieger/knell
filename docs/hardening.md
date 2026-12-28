@@ -7,7 +7,7 @@ This page covers what knell exposes, how to put it behind a reverse proxy and ho
 knell listens on two ports and serves plain HTTP on both. Pings use `9190` (`LISTEN_ADDR`), and `/healthz`, `/readyz` and `/metrics` use `9191` (`OPS_LISTEN_ADDR`).
 
 - `POST /api/beats/<id>/ping` needs a token from `BEAT_TOKENS` that names that beat. Without one, a stranger who can reach the port could send forged pings that keep a dead job looking alive.
-- `/api/openapi.json`, `/api/reference` and `/.well-known/api-catalog` need no token. They describe the API and hold no beat id, token or state.
+- `/api/version`, `/api/openapi.json`, `/api/reference` and `/.well-known/api-catalog` need no token. They describe the API and hold no beat id, token or state.
 - `/healthz`, `/readyz` and `/metrics` need no token, so probes and scrapes keep working. `/metrics` publishes every beat id with its last ping and its state. Anyone who can reach port `9191` can list the beats and see which one is about to fire.
 
 The compose example maps `9190` on every host interface, so publish it to a trusted network only. It leaves `9191` unpublished. A scraper on the network it shares with knell reaches `knell:9191`. To probe from another host, publish `9191` to the address that host reaches, such as `"192.0.2.10:9191:9191"`, and never to the internet.
@@ -37,7 +37,7 @@ Expose knell to the internet only through a TLS reverse proxy, and set it up lik
 
 1. Publish only the proxy. The proxy terminates TLS and forwards to knell's port `9190`.
 2. Never publish `9191`. Your scraper and prober reach it on the network they share with knell.
-3. Set `TRUSTED_PROXIES` to the proxy's address or its network. Without it, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
+3. Set `TRUSTED_PROXIES` to the proxy's own address. When that address changes, enter a network that only the proxy and knell share, because every machine in it can name any sender. Without the setting, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 4. Set `ALLOWED_HOSTS` to the public name and every name your local jobs, prober and scraper use, such as `knell.example.com,knell`. It covers both ports.
 5. Give each beat its own token from `openssl rand -hex 16`, in `BEAT_TOKENS_FILE`.
 
@@ -59,7 +59,7 @@ A proxy that adds many headers can push a ping past knell's 8704-byte header lim
 
 A trusted network is not enough against a browser. A web page an operator opens can make their browser reach knell under a hostname an attacker controls. knell refuses every name but `localhost` that `ALLOWED_HOSTS` does not list, which blocks that. List every name your senders, probes and Prometheus scraper use. An IP address needs no entry, because no attacker's page can take one for its name.
 
-Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means knell kept two entries. A number below the entries you listed means knell dropped an entry, and a warning gives its position. `allowed_hosts=allowlist(0)` means the list holds no entry, which is also what a misspelled variable name looks like.
+Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means knell kept two entries. The number is lower than your list when two entries name the same host, or when knell dropped an entry. A warning gives the position of a dropped one. `allowed_hosts=allowlist(0)` means the list holds no entry, which is also what a misspelled variable name looks like.
 
 ## Secrets
 

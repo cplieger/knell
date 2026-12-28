@@ -519,8 +519,8 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 			}
 
 			waitForLogWithin(t, logs, "dropped the ops host entries no Host can match", 3*time.Second)
-			if got := logs.String(); !strings.Contains(got, tt.wantPosition) || strings.Contains(got, "x/y") {
-				t.Errorf("run log = %q, want the dropped entry named by %s and never by its text, which can hold a credential", got, tt.wantPosition)
+			if got := logs.String(); !strings.Contains(got, "setting=ALLOWED_HOSTS "+tt.wantPosition) || strings.Contains(got, "x/y") {
+				t.Errorf("run log = %q, want the dropped entry named by its setting and %s and never by its text, which can hold a credential", got, tt.wantPosition)
 			}
 
 			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {

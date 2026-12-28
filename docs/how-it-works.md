@@ -79,6 +79,7 @@ An address can hold a key, as Discord's does. knell writes the server's name int
 | Endpoint | Port | Purpose |
 | --- | --- | --- |
 | `POST /api/beats/{id}/ping` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `204` with no body |
+| `GET /api/version` | `9190` | The version of the API, with no token |
 | `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
 | `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
 | `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
