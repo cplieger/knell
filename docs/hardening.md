@@ -37,8 +37,8 @@ Expose knell to the internet only through a TLS reverse proxy, and set it up lik
 
 1. Publish only the proxy. The proxy terminates TLS and forwards to knell's port `9190`.
 2. Never publish `9191`. Your scraper and prober reach it on the network they share with knell.
-3. Set `TRUSTED_PROXIES` to the proxy's address. Without it, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
-4. Set `ALLOWED_HOSTS` to the public name plus every name your local jobs, prober and scraper use, such as `knell.example.com,knell`. It covers both ports.
+3. Set `TRUSTED_PROXIES` to the proxy's address or its network. Without it, every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through the proxy with a public address in its forwarded header, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
+4. Set `ALLOWED_HOSTS` to the public name and every name your local jobs, prober and scraper use, such as `knell.example.com,knell`. It covers both ports.
 5. Give each beat its own token from `openssl rand -hex 16`, in `BEAT_TOKENS_FILE`.
 
 Caddy hides the `Authorization` header in its access log unless you set [`log_credentials`](https://caddyserver.com/docs/caddyfile/options#log-credentials). This Caddyfile site does the forwarding:
@@ -57,9 +57,9 @@ A proxy that adds many headers can push a ping past knell's 8704-byte header lim
 
 ## Browsers and DNS rebinding
 
-A trusted network is not enough against a browser. A web page an operator opens can make their browser reach knell under a hostname an attacker controls. `ALLOWED_HOSTS` refuses every `Host` name it does not list, which blocks that. List every name your senders, probes and Prometheus scraper use.
+A trusted network is not enough against a browser. A web page an operator opens can make their browser reach knell under a hostname an attacker controls. knell refuses every name that `ALLOWED_HOSTS` does not list, which blocks that. List every name your senders, probes and Prometheus scraper use. An IP address needs no entry, because no attacker's page can take one for its name.
 
-Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means knell kept two names. A number below the names you listed means knell dropped an entry, and the `ALLOWED_HOSTS entries ignored` warning gives its position. `allowed_hosts=allowlist(0)` means the list holds no name, which is also what a misspelled variable name looks like. Port `9190` then answers only pings sent to an IP address and knell's own requests, and port `9191` only knell's own.
+Check that the list took effect in the `configuration loaded` line knell logs at startup. `allowed_hosts=allowlist(2)` means knell kept two names. A number below the names you listed means knell dropped an entry, and a warning gives its position. `allowed_hosts=allowlist(0)` means the list holds no name, which is also what a misspelled variable name looks like.
 
 ## Secrets
 

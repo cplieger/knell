@@ -15,6 +15,7 @@ services:
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO
       NODE_NAME: "server-1"  # names this instance in every notice
+      ALLOWED_HOSTS: "knell"  # the name jobs and a scraper on this network use. An IP address needs none
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".

@@ -167,23 +167,21 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 
 ## Host allowlist
 
-`ALLOWED_HOSTS` is a comma-separated list of exact `Host` names to serve, such as `knell.internal,192.0.2.10`. Each entry is a bare hostname or IP with an optional port, with no scheme, path or CIDR.
+Both ports answer a request that calls them by an IP address or `localhost`, such as `http://192.0.2.10:9190/api/beats/backup/ping`. A name in the URL, such as `knell` in `http://knell:9191/metrics`, has to be listed in `ALLOWED_HOSTS`, a comma-separated list such as `knell,knell.example.com`. Any other name gets `403 host_not_allowed`. This is what blocks DNS rebinding from a browser inside your network.
 
-- Unset, port `9190` answers a ping whose `Host` is an IP address or `localhost`, such as `192.0.2.10:9190` or `localhost:9190`, and port `9191` answers only knell's own requests. A job on the Docker host can ping `localhost:9190` with no entry.
-- Set, port `9190` also answers the names it lists, and port `9191` answers the names and addresses it lists. Any other `Host` is refused with `403 host_not_allowed`. This is what blocks DNS rebinding from a browser inside your network.
-- Port `9191` serves `/healthz`, `/readyz` and `/metrics`, and answers an IP address only when the list holds it. List every name and address your probes and your Prometheus scraper use, such as the compose service name `knell`.
-- knell's own requests are always served. Those are a request from loopback to a loopback `Host`, and one from the address a listener binds to that same address as `Host`.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped. The other entries still apply. knell starts and logs one `ALLOWED_HOSTS entries ignored` warning, which names the positions of the first four dropped entries, never their text, and counts them all in `ignored_count`. A ping sent to the name that entry meant is refused until you fix it, unless that name is an IP address or `localhost`. A list whose every entry is dropped acts as an unset one.
-- The built-in `knell health` check is one of those requests when the host in `OPS_LISTEN_ADDR` is empty, `0.0.0.0`, `::`, `localhost` or an IP address without a zone. When `OPS_LISTEN_ADDR` names any other host, such as `knell.lan:9191`, the check sends that name as `Host`, so list it in `ALLOWED_HOSTS`.
+- List every name your jobs, your probes and your Prometheus scraper use, such as the compose service name `knell`. A port after a name needs no entry of its own.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. The start logs `httpserver: dropped the ops host entries no Host can match` with their `positions`, counted from 1, and never their text.
+- `OPS_LISTEN_ADDR` may name a host, such as `knell.lan:9191`. The built-in `knell health` check then calls knell by that name, so list it.
 
 ## Trusted proxies
 
-`TRUSTED_PROXIES` lists the reverse proxies in front of knell as comma-separated IP addresses, one per proxy, such as `192.0.2.7,198.51.100.5`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
+`TRUSTED_PROXIES` lists the reverse proxies in front of knell, separated by commas. An entry is the address of a proxy, such as `192.0.2.7`, or its network, such as `172.18.0.0/16`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
 
 - Unset, knell honors no forwarded header and `client_ip` is the connecting address.
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
-- List exactly those hops, each by its own address.
-- A malformed entry, or one naming a subnet such as `192.0.2.0/24`, is logged and dropped, and startup goes on.
+- Every machine in a network you list can claim to be any sender. Prefer the proxy's own address where it does not change.
+- A network never covers the addresses under which Docker and Podman can pass on a stranger's request, the network's gateway and the host's own. List such an address by itself if your proxy runs there.
+- A malformed entry is dropped, and the start goes on. The log shows `TRUSTED_PROXIES entries ignored` with its position, never its text.
 
 ## The state folder
 
@@ -208,7 +206,7 @@ A deadline you change counts for the silence so far. When the new deadline is lo
 
 ## Startup summary
 
-After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, the names of the `services`, `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it. While `ALLOWED_HOSTS` lists no host, knell also logs a warning at startup.
+After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, the names of the `services`, `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it.
 
 ## What stops startup
 

@@ -56,6 +56,7 @@ services:
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO
       NODE_NAME: "server-1"  # names this instance in every notice
+      ALLOWED_HOSTS: "knell"  # the name jobs and a scraper on this network use. An IP address needs none
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".
@@ -99,8 +100,8 @@ knell reads its settings from environment variables when it starts. An invalid v
 | `NODE_NAME` | Names this instance in every notice | container hostname |
 | `LISTEN_ADDR` | TCP listen address of the pings, `host:port` | `:9190` |
 | `OPS_LISTEN_ADDR` | TCP listen address of `/healthz`, `/readyz` and `/metrics`, `host:port`. It must use another port than `LISTEN_ADDR` | `:9191` |
-| `ALLOWED_HOSTS` | Comma-separated exact-match `Host` names or IPs to serve. Unset, port `9190` answers only pings sent to an IP address or `localhost` and knell's own, and port `9191` only knell's own | _(unset)_ |
-| `TRUSTED_PROXIES` | Comma-separated IP addresses, one per reverse proxy, whose `X-Forwarded-For` names the real sender | _(unset)_ |
+| `ALLOWED_HOSTS` | Comma-separated host names your jobs, probes and scraper use in the URL, such as `knell`. An IP address and `localhost` need no entry | _(unset)_ |
+| `TRUSTED_PROXIES` | Comma-separated addresses or networks of your reverse proxies, whose `X-Forwarded-For` names the real sender | _(unset)_ |
 | `MISSING_REPEAT` | Repeats a beat's missing notice at this interval while it stays missing, such as `6h`. At least `10m`. `0` sends one notice per outage | `0` |
 | `LOG_LEVEL` | `debug`, `info`, `warn` or `error`. An unknown value falls back to `info` | `info` |
 | `HTTP_PROXY` | Proxy for a service you reach over `http://`. `http_proxy` wins when both are set | _(unset)_ |
