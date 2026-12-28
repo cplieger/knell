@@ -61,6 +61,10 @@ knell_beat_last_seen_timestamp_seconds{beat="cron-nightly"} 1700000000
 # TYPE knell_beat_deadline_seconds gauge
 knell_beat_deadline_seconds{beat="backup"} 1200
 knell_beat_deadline_seconds{beat="cron-nightly"} 93601.5
+# HELP knell_notifications_oldest_wait_seconds How long the oldest notice has waited to arrive, by service; 0 when none waits.
+# TYPE knell_notifications_oldest_wait_seconds gauge
+knell_notifications_oldest_wait_seconds{service="discord"} 0
+knell_notifications_oldest_wait_seconds{service="ntfy"} 0
 # HELP knell_build_info Always 1; the version label is the version of the running knell build.
 # TYPE knell_build_info gauge
 knell_build_info{version="v1.2.3-dev.4"} 1

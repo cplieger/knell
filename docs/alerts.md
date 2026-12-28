@@ -12,12 +12,13 @@ In the healthy case `KnellBeatOverdue` repeats knell's own notice. It exists for
 
 ## `KnellNotifyFailing`
 
-`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means that attempts to send one kind of notice to one service have failed for some minutes and none succeeded. The `service` label names it. The notices are late and knell keeps trying, so read [why they fail](how-it-works.md#when-a-notice-fails). One failed attempt that the next one makes good does not fire it. The `dropped` leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+`KnellNotifyFailing` has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that knell left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise knell keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
 
 ## `KnellStateNotSaved`
 
-`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. Read the log:
+`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. It also fires when knell had a folder and has none any more, for a day after the last save, such as after a mount was lost. Taking the folder away on purpose does the same. Read the log:
 
+- `state.folder.absent` at the start: nothing is mounted at `/data`. Put the mount back, or let the alert end after a day.
 - `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer knell, or a second knell uses the folder. Fix it and restart knell.
 - `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can. Repair the disk before you restart knell.
 

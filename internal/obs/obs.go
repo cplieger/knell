@@ -192,6 +192,15 @@ var notificationsFailed = measure.NewLabeledCounter(
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
+// oldestWait is a length and no date, so the alert rule needs no clock that
+// agrees with knell's.
+var oldestWait = measure.NewLabeledGauge(
+	"notifications_oldest_wait_seconds",
+	"How long the oldest notice has waited to arrive, by service; 0 when none waits.",
+	measure.UnitSeconds,
+	[]string{serviceLabel},
+)
+
 // stateSaved is registered by InitState alone, so without a state folder there is
 // no series to alert on.
 var stateSaved = measure.NewGauge(
@@ -275,6 +284,7 @@ func init() {
 		outageRecordsDropped,
 		notificationsSent,
 		notificationsFailed,
+		oldestWait,
 		preRouteRefusals,
 		authFailures,
 		beatsRecordedWhileThrottled,
@@ -311,6 +321,7 @@ func InitService(service string) {
 		notificationsSent.Add(0, service, string(kind))
 		notificationsFailed.Add(0, service, string(kind))
 	}
+	oldestWait.Set(0, service)
 }
 
 // InitOutageRecordsDropped mints the counter of the beat id and service at zero.
@@ -394,6 +405,9 @@ func RecordNotificationSent(service string, kind Kind) {
 func RecordNotificationFailed(service string, kind Kind) {
 	notificationsFailed.Inc(service, string(kind))
 }
+
+// RecordOldestWait publishes how long the oldest notice for service has waited.
+func RecordOldestWait(service string, long time.Duration) { oldestWait.Set(long.Seconds(), service) }
 
 var initState = sync.OnceFunc(func() { registry.MustRegister(stateSaved) })
 

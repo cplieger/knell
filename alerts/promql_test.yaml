@@ -113,51 +113,34 @@ tests:
                 for a wedged sender or a service that is down, so route it to a
                 different receiver or drop it.
 
-  - name: each of the two notification legs pages on its own, one attempt made good does not
+  - name: a notice that waits pages while others get through, a dropped one too, a short wait does not
     interval: 1m
     input_series:
-      - series: 'knell_notifications_failed_total{job="knell", instance="a", kind="missing", service="ntfy"}'
-        values: "0 4+4x8 36x30"
-      - series: 'knell_notifications_sent_total{job="knell", instance="a", kind="missing", service="ntfy"}'
+      - series: 'knell_notifications_oldest_wait_seconds{job="knell", instance="a", service="ntfy"}'
+        values: "0 60+60x8 0x30"
+      - series: 'knell_notifications_oldest_wait_seconds{job="knell", instance="a", service="discord"}'
         values: "0x40"
-      # Another service that takes the same notices does not hide the one that fails.
-      - series: 'knell_notifications_sent_total{job="knell", instance="a", kind="missing", service="discord"}'
-        values: "0+1x40"
-      - series: 'knell_notifications_failed_total{job="knell", instance="b", kind="missing", service="discord"}'
-        values: "0 1 1x30"
-      - series: 'knell_notifications_sent_total{job="knell", instance="b", kind="missing", service="discord"}'
-        values: "0 0 1x30"
-      - series: 'knell_notifications_failed_total{job="knell", instance="d", kind="history", service="discord"}'
-        values: "0 4+4x8 36x30"
-      - series: 'knell_notifications_sent_total{job="knell", instance="d", kind="history", service="discord"}'
-        values: "0x40"
-      - series: 'knell_notifications_sent_total{job="knell", instance="d", kind="missing", service="discord"}'
-        values: "0+1x40"
+      - series: 'knell_notifications_oldest_wait_seconds{job="knell", instance="b", service="discord"}'
+        values: "0 110 110 0x30"
       - series: 'knell_outage_records_dropped_total{job="knell", instance="c", beat="backup", service="discord"}'
-        values: "0 1 1x30"
+        values: "0x3 1x30"
     alert_rule_test:
       - eval_time: 2m
         alertname: KnellNotifyFailing
         exp_alerts: []
-      - eval_time: 4m
+      - eval_time: 3m
+        alertname: KnellNotifyFailing
+        exp_alerts: []
+      - eval_time: 5m
         alertname: KnellNotifyFailing
         exp_alerts:
           - exp_labels:
               severity: warning
               job: knell
               instance: a
-              kind: missing
               service: ntfy
             exp_annotations:
               summary: "knell on a cannot reach ntfy or dropped a notice"
-          - exp_labels:
-              severity: warning
-              job: knell
-              instance: d
-              kind: history
-              service: discord
-            exp_annotations:
-              summary: "knell on d cannot reach discord or dropped a notice"
           - exp_labels:
               severity: warning
               job: knell
@@ -167,18 +150,6 @@ tests:
             exp_annotations:
               summary: "knell on c cannot reach discord or dropped a notice"
       - eval_time: 20m
-        alertname: KnellNotifyFailing
-        exp_alerts: []
-
-  - name: two failed attempts stay quiet, also when the beat came back before a third
-    interval: 1m
-    input_series:
-      - series: 'knell_notifications_failed_total{job="knell", instance="e", kind="missing", service="discord"}'
-        values: "7 7 7 9x40"
-      - series: 'knell_notifications_sent_total{job="knell", instance="e", kind="missing", service="discord"}'
-        values: "3x43"
-    alert_rule_test:
-      - eval_time: 6m
         alertname: KnellNotifyFailing
         exp_alerts: []
 
@@ -203,8 +174,9 @@ tests:
               summary: "knell on never cannot write its state file"
               description: >
                 knell still watches its beats, but a restart now would take it
-                back to the last state it saved. Read its log for the cause,
-                and check the owner, the free space and the mount of /data.
+                back to the last state it saved, or to none. Read its log for
+                the cause, and check the owner, the free space and the mount of
+                /data.
       - eval_time: 18m
         alertname: KnellStateNotSaved
         exp_alerts:
@@ -216,8 +188,9 @@ tests:
               summary: "knell on never cannot write its state file"
               description: >
                 knell still watches its beats, but a restart now would take it
-                back to the last state it saved. Read its log for the cause,
-                and check the owner, the free space and the mount of /data.
+                back to the last state it saved, or to none. Read its log for
+                the cause, and check the owner, the free space and the mount of
+                /data.
           - exp_labels:
               severity: warning
               job: knell
@@ -226,8 +199,52 @@ tests:
               summary: "knell on stuck cannot write its state file"
               description: >
                 knell still watches its beats, but a restart now would take it
-                back to the last state it saved. Read its log for the cause,
-                and check the owner, the free space and the mount of /data.
+                back to the last state it saved, or to none. Read its log for
+                the cause, and check the owner, the free space and the mount of
+                /data.
+
+  - name: a folder that is no longer mounted pages for a day, one that never was does not
+    interval: 5m
+    input_series:
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="lost"}'
+        values: "0+300x12 stale"
+      - series: 'knell_build_info{job="knell", instance="lost", version="v5.0.0"}'
+        values: "1x400"
+      # A knell that is gone altogether is the target rules' to tell.
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="off"}'
+        values: "0+300x12 stale"
+      - series: 'knell_build_info{job="knell", instance="off", version="v5.0.0"}'
+        values: "1x12 stale"
+      - series: 'knell_build_info{job="knell", instance="none", version="v5.0.0"}'
+        values: "1x400"
+      # Another label of the target changed, the folder is there.
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="a"}'
+        values: "0+300x12 stale"
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="b"}'
+        values: "_x12 3900+300x390"
+      - series: 'knell_build_info{job="knell", instance="moved", node="b", version="v5.0.0"}'
+        values: "1x400"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: KnellStateNotSaved
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: KnellStateNotSaved
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: knell
+              instance: lost
+            exp_annotations:
+              summary: "knell on lost cannot write its state file"
+              description: >
+                knell still watches its beats, but a restart now would take it
+                back to the last state it saved, or to none. Read its log for
+                the cause, and check the owner, the free space and the mount of
+                /data.
+      - eval_time: 26h
+        alertname: KnellStateNotSaved
+        exp_alerts: []
 
   - name: two restarts inside the window page, one does not
     interval: 1h
