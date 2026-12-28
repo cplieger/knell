@@ -76,7 +76,7 @@ const (
 func (v verdict) failure() bool { return v == verdictNone || v == verdictNotCovered }
 
 // bearerChallenge is the 401's WWW-Authenticate (RFC 9110 section 11.6.1).
-var bearerChallenge = httpserver.Challenge{Scheme: "Bearer"}.String()
+var bearerChallenge = textsafe.Challenge{Scheme: "Bearer"}.String()
 
 // beatGuard admits each ping: the credential's verdict, then one limiter
 // decision, then the answer. It admits a covering token as a key principal
