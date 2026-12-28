@@ -31,12 +31,15 @@ type Service struct {
 // variable is NOTIFY_, the template and the field, as notifyKey builds it.
 var discordKey = envx.K("DISCORD_WEBHOOK_URL")
 
-const notifyPrefix = "NOTIFY_"
+const (
+	notifyPrefix = "NOTIFY_"
+	discord      = "discord"
+)
 
 // notifyKey is the variable of one field, false for one whose name is longer
 // than envx takes.
 func notifyKey(template, field string) (envx.Key, bool) {
-	if template == "discord" && field == "address" {
+	if template == discord && field == "address" {
 		return discordKey, true
 	}
 	key, err := envx.KeyOf(notifyPrefix, strings.ToUpper(strings.ReplaceAll(template, "-", "_")+"_"+field))
@@ -158,7 +161,7 @@ func unknownVariables(fields map[string]notifyField, broken []string) (leftOut [
 
 // names reports whether variable would set a field of template.
 func names(variable, template string) bool {
-	return template == "discord" && variable == discordKey.String() ||
+	return template == discord && variable == discordKey.String() ||
 		strings.HasPrefix(variable, notifyPrefix+strings.ToUpper(strings.ReplaceAll(template, "-", "_"))+"_")
 }
 
@@ -174,7 +177,7 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		if err != nil || u.Host == "" {
 			continue // Check says it
 		}
-		if t.ID == "discord" && strings.Trim(u.Path, "/") == "" {
+		if t.ID == discord && strings.Trim(u.Path, "/") == "" {
 			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(discordKey))
 		}
 		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
