@@ -305,16 +305,17 @@ func InitBeat(id string, deadline time.Duration, start time.Time) {
 	beatsRecordedWhileThrottled.Add(0, id)
 }
 
-// InitService mints a configured service's counters at zero, those per beat for
-// every beat in ids.
-func InitService(service string, ids []string) {
+// InitService mints a configured service's counters at zero.
+func InitService(service string) {
 	for _, kind := range notificationKinds {
 		notificationsSent.Add(0, service, string(kind))
 		notificationsFailed.Add(0, service, string(kind))
 	}
-	for _, id := range ids {
-		outageRecordsDropped.Add(0, id, service)
-	}
+}
+
+// InitOutageRecordsDropped mints the counter of the beat id and service at zero.
+func InitOutageRecordsDropped(id, service string) {
+	outageRecordsDropped.Add(0, id, service)
 }
 
 // RecordBeat records an accepted ping for id observed at now. The caller

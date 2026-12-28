@@ -12,11 +12,12 @@ import (
 )
 
 // sender brings one service everything it has to be told. Watcher.mu guards its
-// beats.
+// records.
 type sender struct {
 	w     *Watcher
 	pulse *health.Loop
-	beats map[string]*beatState
+	// records has one for each beat.
+	records []*record
 	// wake says that a beat came back, ahead of the next tick.
 	wake chan struct{}
 	Service
@@ -24,7 +25,7 @@ type sender struct {
 
 // notice is the one thing a beat has to tell next.
 type notice struct {
-	st   *beatState
+	st   *record
 	kind obs.Kind
 	// about are the outages it reports: the running one, or ended ones.
 	about    []*state.Outage
@@ -34,20 +35,20 @@ type notice struct {
 // due returns what the beat has to tell at now, nil for nothing. The running
 // outage goes first, so an old notice the service keeps refusing can never hold
 // it up. Its reminders take turns with the old ones.
-func (st *beatState) due(now time.Time) *notice {
-	r := st.running
-	late := r != nil && st.overdue(now.Sub(st.since))
-	remind := late && st.repeat > 0 && !now.Before(st.remindAt)
+func (r *record) due(now time.Time) *notice {
+	running := r.running
+	late := running != nil && r.overdue(now.Sub(r.since))
+	remind := late && r.repeat > 0 && !now.Before(r.remindAt)
 	switch {
-	case late && r.Told != state.ToldYes:
-		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}}
-	case remind && (len(st.ended) == 0 || !st.reminded):
-		return &notice{st: st, kind: obs.KindMissing, about: []*state.Outage{r}, reminder: true}
-	case len(st.ended) == 1 && r == nil && st.ended[0].Told == state.ToldYes:
-		return &notice{st: st, kind: obs.KindRecovered, about: []*state.Outage{st.ended[0]}}
-	case len(st.ended) > 0:
+	case late && running.Told != state.ToldYes:
+		return &notice{st: r, kind: obs.KindMissing, about: []*state.Outage{running}}
+	case remind && (len(r.ended) == 0 || !r.reminded):
+		return &notice{st: r, kind: obs.KindMissing, about: []*state.Outage{running}, reminder: true}
+	case len(r.ended) == 1 && running == nil && r.ended[0].Told == state.ToldYes:
+		return &notice{st: r, kind: obs.KindRecovered, about: []*state.Outage{r.ended[0]}}
+	case len(r.ended) > 0:
 		// In the past tense, because the beat may be missing again by now.
-		return &notice{st: st, kind: obs.KindHistory, about: append([]*state.Outage(nil), st.ended...)}
+		return &notice{st: r, kind: obs.KindHistory, about: append([]*state.Outage(nil), r.ended...)}
 	}
 	return nil
 }
@@ -68,8 +69,8 @@ func (s *sender) next() *notice {
 	now := s.w.now()
 	s.w.look(now)
 	var first *notice
-	for _, st := range s.beats {
-		if n := st.due(now); n != nil && (first == nil || n.before(first)) {
+	for _, r := range s.records {
+		if n := r.due(now); n != nil && (first == nil || n.before(first)) {
 			first = n
 		}
 	}

@@ -132,6 +132,19 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 	}
 }
 
+func TestLoad_reads_a_value_given_twice_once(t *testing.T) {
+	setService(t, map[string]string{"NOTIFY_NTFY_TOPIC": "knell", "NOTIFY_NTFY_KEY": "x", "NOTIFY_NTFY_KEY_FILE": "/sentinel"})
+	rec := capture.Default(t)
+	if _, err := Load(t.Context(), ""); err == nil {
+		t.Fatal("Load() = nil, want a refusal: the file wins and is missing")
+	}
+	for _, line := range []string{"envx.secret.key_ignored", "notify.service.left_out"} {
+		if n := rec.CountLevel(slog.LevelWarn, line); n != 1 {
+			t.Errorf("%d lines %q, want 1: %v", n, line, rec.Messages())
+		}
+	}
+}
+
 func TestLoad_takes_the_operators_own_templates(t *testing.T) {
 	folder := t.TempDir()
 	write := func(name, content string) {

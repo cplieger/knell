@@ -35,7 +35,7 @@ var ErrNoFolder = errors.New("state: no folder")
 // Open reads the state file in dir and holds it. A missing file is an empty
 // memory, and a broken one is set aside and begins anew. Every other fault leaves
 // the folder as it is and returns an error, ErrNoFolder when dir does not exist.
-func Open(ctx context.Context, dir string) (*File, Services, error) {
+func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, ErrNoFolder
@@ -52,7 +52,7 @@ func Open(ctx context.Context, dir string) (*File, Services, error) {
 	return f, beats, nil
 }
 
-func (f *File) open(ctx context.Context) (Services, error) {
+func (f *File) open(ctx context.Context) (map[string]Beat, error) {
 	reach, err := filesafe.CheckDataDirInRoot(f.root, ".")
 	if err != nil {
 		return nil, fmt.Errorf("checking the folder: %w", err)
@@ -73,7 +73,7 @@ func (f *File) open(ctx context.Context) (Services, error) {
 	return beats, nil
 }
 
-func (f *File) read(ctx context.Context) (Services, error) {
+func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 	file, _, err := filesafe.OpenRegularInRootNoFollow(f.root, fileName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -100,9 +100,9 @@ func (f *File) read(ctx context.Context) (Services, error) {
 	return nil, nil
 }
 
-// Save replaces the file with what was known at at.
-func (f *File) Save(known Services, at time.Time) error {
-	data, err := encode(known, at)
+// Save replaces the file with beats as they were at at.
+func (f *File) Save(beats map[string]Beat, at time.Time) error {
+	data, err := encode(beats, at)
 	if err != nil {
 		return err
 	}

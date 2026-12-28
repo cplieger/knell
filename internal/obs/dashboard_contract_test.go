@@ -250,7 +250,8 @@ func row(t *testing.T, tb *layoutNode, title string) *layoutNode {
 func servedSeries(t *testing.T) map[string][]string {
 	t.Helper()
 	InitBeat("dashboard-beat", time.Minute, time.Unix(1700000000, 0))
-	InitService("dashboard-service", []string{"dashboard-beat"})
+	InitService("dashboard-service")
+	InitOutageRecordsDropped("dashboard-beat", "dashboard-service")
 	SetBuildInfo("v0.0.0-dashboard")
 	t.Cleanup(buildInfo.Delete)
 	SetBeatFresh("dashboard-beat", true)

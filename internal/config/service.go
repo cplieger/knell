@@ -64,6 +64,7 @@ func loadServices(ctx context.Context, folder string) ([]Service, error) {
 			}
 		}
 	}
+	warnUnknown(fields)
 	var services []Service
 	values := notifyValues(fields)
 	for _, id := range slices.Sorted(maps.Keys(values)) {
@@ -81,36 +82,46 @@ func loadServices(ctx context.Context, folder string) ([]Service, error) {
 	return services, nil
 }
 
-// notifyValues reads every variable that is a field's, by template. A service with
-// one that cannot be read is left out: without its key each notice would fail.
+// notifyValues reads every variable of a field that is set, by template. A
+// service with one that cannot be read is left out: without its key each notice
+// would fail.
 func notifyValues(fields map[string]notifyField) map[string]webhook.Values {
 	values := map[string]webhook.Values{}
 	unusable := map[string]bool{}
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		field, ok := fields[name]
-		if !ok {
-			field, ok = fields[strings.TrimSuffix(name, "_FILE")]
-		}
-		if !ok {
-			if strings.HasPrefix(name, notifyPrefix) || strings.TrimSuffix(name, "_FILE") == discordKey.String() {
-				slog.Warn("notify.variable.unknown", "name", name, "effect", "it is ignored. The name is NOTIFY_, the service and its field, such as NOTIFY_NTFY_TOPIC")
-			}
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		_, plain := os.LookupEnv(name)
+		_, file := os.LookupEnv(name + "_FILE")
+		if !plain && !file {
 			continue
 		}
-		if values[field.template] == nil {
-			values[field.template] = webhook.Values{}
-		}
+		field := fields[name]
 		blank := fmt.Errorf("%s is blank. Give it a value, or remove it", field.key)
 		value, _, err := resolveSecret(field.key, blank, blank)
 		if err != nil {
 			slog.Warn("notify.service.left_out", "service", field.template, "reason", err)
 			unusable[field.template] = true
+			continue
+		}
+		if values[field.template] == nil {
+			values[field.template] = webhook.Values{}
 		}
 		values[field.template][field.id] = masked.NewSecret(value)
 	}
 	maps.DeleteFunc(values, func(template string, _ webhook.Values) bool { return unusable[template] })
 	return values
+}
+
+// warnUnknown names each variable that looks like a field's and is none.
+func warnUnknown(fields map[string]notifyField) {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		base := strings.TrimSuffix(name, "_FILE")
+		_, known := fields[name]
+		_, knownFile := fields[base]
+		if !known && !knownFile && (strings.HasPrefix(name, notifyPrefix) || base == discordKey.String()) {
+			slog.Warn("notify.variable.unknown", "name", name, "effect", "it is ignored. The name is NOTIFY_, the service and its field, such as NOTIFY_NTFY_TOPIC")
+		}
+	}
 }
 
 // checkService judges the values. The operator's own address may be a server at

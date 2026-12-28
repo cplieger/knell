@@ -77,8 +77,11 @@ func fixedState() {
 	RecordBeat("backup", start.Add(10*time.Minute))
 	RecordBeat("backup", start.Add(25*time.Minute+500*time.Millisecond))
 	RecordOutage("cron-nightly")
-	InitService("discord", []string{"backup", "cron-nightly"})
-	InitService("ntfy", []string{"backup", "cron-nightly"})
+	for _, service := range []string{"discord", "ntfy"} {
+		InitService(service)
+		InitOutageRecordsDropped("backup", service)
+		InitOutageRecordsDropped("cron-nightly", service)
+	}
 	RecordOutageRecordDropped("cron-nightly", "ntfy")
 	RecordNotificationSent("discord", KindMissing)
 	RecordNotificationSent("discord", KindRecovered)

@@ -30,7 +30,7 @@ func TestNotificationCountersSeedEveryKind(t *testing.T) {
 	if len(want) != 2*len(notificationKinds) {
 		t.Fatalf("want has %d lines for %d kinds x 2 counters: add the new kind's cold-start lines", len(want), len(notificationKinds))
 	}
-	InitService("chat", nil)
+	InitService("chat")
 	assertExpositionLines(t, want, "at cold start")
 }
 

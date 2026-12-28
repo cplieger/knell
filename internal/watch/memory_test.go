@@ -27,8 +27,7 @@ type disk struct {
 	mu     sync.Mutex
 }
 
-func (d *disk) save(known state.Services, _ time.Time) error {
-	beats := known["chat"]
+func (d *disk) save(beats map[string]state.Beat, _ time.Time) error {
 	if d.slow != nil {
 		<-d.slow
 	}
@@ -63,8 +62,11 @@ func (d *disk) setErr(err error) {
 	d.err = err
 }
 
+// chat is the record of the one service these tests have.
+func chat(owed state.Owed) map[string]state.Owed { return map[string]state.Owed{"chat": owed} }
+
 func (d *disk) memory() Memory {
-	return Memory{Restored: state.Services{"chat": d.content()}, Save: d.save}
+	return Memory{Restored: d.content(), Save: d.save}
 }
 
 // knell runs a watcher for beats on d until its stop.
@@ -156,7 +158,7 @@ func TestAKillAroundANoticeLosesNothing(t *testing.T) {
 				start := time.Now().Add(-time.Hour)
 				d := &disk{beats: map[string]state.Beat{"job": {
 					LastSeen: start, Silence: 21 * time.Minute,
-					Running: &c.told,
+					Services: chat(state.Owed{Running: &c.told}),
 				}}}
 				n := &fakeNotifier{}
 				w, stop := d.knell(t, n, job)
@@ -182,7 +184,7 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 		atSend := make(chan state.Told, 1)
 		n.setAnswer(func(sent) error {
 			told := state.ToldNo
-			if r := d.content()["job"].Running; r != nil {
+			if r := d.content()["job"].Services["chat"].Running; r != nil {
 				told = *r
 			}
 			atSend <- told
@@ -193,7 +195,7 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 		if told := <-atSend; told != state.ToldPerhaps {
 			t.Errorf("the file said told=%s while the notice was sent, want perhaps", told)
 		}
-		if got := d.content()["job"].Running; got == nil || *got != state.ToldYes {
+		if got := d.content()["job"].Services["chat"].Running; got == nil || *got != state.ToldYes {
 			t.Errorf("the file after the answer: %v, want yes", got)
 		}
 		stop()
@@ -226,8 +228,8 @@ func TestAWrongDateMakesNoBeatLate(t *testing.T) {
 			d := &disk{beats: map[string]state.Beat{
 				"quiet": {LastSeen: seen, Silence: time.Minute},
 				"told": {
-					LastSeen: seen, Silence: time.Hour, RemindIn: 30 * time.Minute,
-					Running: new(state.ToldYes),
+					LastSeen: seen, Silence: time.Hour,
+					Services: chat(state.Owed{Running: new(state.ToldYes), RemindIn: 30 * time.Minute}),
 				},
 			}}
 			n := &fakeNotifier{}
@@ -249,7 +251,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	kept := func(told state.Told) *disk {
 		return &disk{beats: map[string]state.Beat{"job": {
 			LastSeen: time.Now(), Silence: 30 * time.Minute,
-			Running: &told,
+			Services: chat(state.Owed{Running: &told}),
 		}}}
 	}
 	longer := Beat{ID: "job", Deadline: time.Hour, Repeat: time.Minute}
@@ -286,7 +288,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	clock.Advance(40 * time.Minute)
 	w.observeBeats()
 	w.observeBeats()
-	if r := w.senders[0].beats["job"].running; r == nil || r.Told != state.ToldNo {
+	if r := w.beats["job"].records[0].running; r == nil || r.Told != state.ToldNo {
 		t.Errorf("the outage at the new deadline = %+v, want one nobody was told of", r)
 	}
 }
@@ -322,8 +324,11 @@ func TestARefusedHistoryHoldsBackNoReminder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		seen := time.Now()
 		d := &disk{beats: map[string]state.Beat{"job": {
-			LastSeen: seen, Silence: time.Hour, RemindIn: time.Minute, Running: new(state.ToldYes),
-			Ended: []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+			LastSeen: seen, Silence: time.Hour,
+			Services: chat(state.Owed{
+				Running: new(state.ToldYes), RemindIn: time.Minute,
+				Ended: []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+			}),
 		}}}
 		n := &fakeNotifier{}
 		n.setAnswer(func(s sent) error {
@@ -352,8 +357,11 @@ func TestARefusedReminderHoldsBackNoHistory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		seen := time.Now()
 		d := &disk{beats: map[string]state.Beat{"job": {
-			LastSeen: seen, Silence: time.Hour, Running: new(state.ToldYes),
-			Ended: []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+			LastSeen: seen, Silence: time.Hour,
+			Services: chat(state.Owed{
+				Running: new(state.ToldYes),
+				Ended:   []state.Outage{{Started: seen.Add(-time.Hour), Observed: seen, Silence: time.Hour}},
+			}),
 		}}}
 		n := &fakeNotifier{}
 		n.setAnswer(func(s sent) error {
@@ -384,7 +392,7 @@ func TestTheEndOfAnOutageIsStoredAtOnce(t *testing.T) {
 		time.Sleep(time.Second)
 		w.Beat("job")
 		synctest.Wait()
-		if got := d.content()["job"]; got.Running != nil || len(got.Ended) != 1 {
+		if got := d.content()["job"].Services["chat"]; got.Running != nil || len(got.Ended) != 1 {
 			t.Errorf("the file right after the ping: running %v, %d ended, want one ended", got.Running, len(got.Ended))
 		}
 		close(answered)
@@ -399,7 +407,7 @@ func TestSilenceCountsOnTheMonotonicClock(t *testing.T) {
 	w := mustNew(t, []Beat{{ID: "kept", Deadline: time.Hour}, {ID: "new", Deadline: time.Hour}}, &fakeNotifier{}, DefaultTick, time.Now, d.memory())
 	monotonic := func(when string) {
 		t.Helper()
-		for id, st := range w.senders[0].beats {
+		for id, st := range w.beats {
 			if !strings.Contains(st.since.String(), " m=") {
 				t.Errorf("%s: the silence of %s counts from %s, without a monotonic reading", when, id, st.since)
 			}
@@ -486,7 +494,7 @@ func TestAPingDuringTheNoteCallsTheNoticeOff(t *testing.T) {
 		d.before = sync.OnceValue(func() func(map[string]state.Beat) {
 			held := false
 			return func(beats map[string]state.Beat) {
-				if r := beats["job"].Running; !held && r != nil && *r == state.ToldPerhaps {
+				if r := beats["job"].Services["chat"].Running; !held && r != nil && *r == state.ToldPerhaps {
 					held = true
 					close(noting)
 					<-written
@@ -523,8 +531,8 @@ func TestASaveUnderPingsStoresNoNegativeSilence(t *testing.T) {
 		})
 	}
 	for range 20_000 {
-		if known, _ := w.snapshot(); known["chat"]["job"].Silence < 0 {
-			t.Errorf("stored silence = %s", known["chat"]["job"].Silence)
+		if beats, _ := w.snapshot(); beats["job"].Silence < 0 {
+			t.Errorf("stored silence = %s", beats["job"].Silence)
 			break
 		}
 	}
@@ -545,7 +553,7 @@ func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
 		ready := make(chan struct{})
 		d.before = func(kept map[string]state.Beat) {
 			for id, b := range kept {
-				if b.Running != nil && *b.Running == state.ToldPerhaps {
+				if r := b.Services["chat"].Running; r != nil && *r == state.ToldPerhaps {
 					<-ready
 					time.Sleep(noteWait - time.Millisecond)
 					w.Beat(id)
@@ -571,12 +579,16 @@ func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
 	})
 }
 
-// A service that is added while a beat is silent hears of it at once, and the one
-// that was there before hears nothing twice.
+// A service that is added while a beat is silent hears of it at once, the one
+// that was there before hears nothing twice, and it stays one outage.
 func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
 	clock, chat, push := newFakeClock(), &fakeNotifier{}, &fakeNotifier{}
-	known := state.Services{"chat": {"job": {LastSeen: clock.Now().Add(-2 * time.Hour), Silence: 2 * time.Hour, Running: new(state.ToldYes)}}}
-	w, err := New([]Beat{{ID: "job", Deadline: time.Hour}}, []Service{{Name: "chat", Notifier: chat}, {Name: "push", Notifier: push}},
+	known := map[string]state.Beat{"added": {
+		LastSeen: clock.Now().Add(-2 * time.Hour), Silence: 2 * time.Hour,
+		Services: map[string]state.Owed{"chat": {Running: new(state.ToldYes)}},
+	}}
+	outages := moved(t, `knell_beat_outages_total{beat="added"}`)
+	w, err := New([]Beat{{ID: "added", Deadline: time.Hour}}, []Service{{Name: "chat", Notifier: chat}, {Name: "push", Notifier: push}},
 		quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{Restored: known})
 	if err != nil {
 		t.Fatal(err)
@@ -585,5 +597,8 @@ func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
 		_ = s.sendDue(t.Context())
 	}
 	chat.expect(t)
-	push.expect(t, "missing job 2h0m0s")
+	push.expect(t, "missing added 2h0m0s")
+	if got := outages(); got != 0 {
+		t.Errorf("beat_outages_total moved by %v, want 0: the knell before counted it", got)
+	}
 }

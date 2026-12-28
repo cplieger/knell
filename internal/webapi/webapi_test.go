@@ -586,7 +586,7 @@ func TestMetricsExposition(t *testing.T) {
 	// tests run in isolation (labeled metrics emit no output until a first
 	// series is recorded). The notification counters need no touch: the
 	// obs package declares every kind, which seeds it at 0.
-	obs.InitService("webapi-chat", []string{"webapi-test"})
+	obs.InitService("webapi-chat")
 	obs.InitBeat("webapi-test", 20*time.Minute, time.Unix(0, 0))
 	// The freshness verdict is published by the watch state machine, not by
 	// InitBeat, so this test mints the gauge series itself.

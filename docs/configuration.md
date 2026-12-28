@@ -45,6 +45,18 @@ A service is on when one of its variables is set. Set the variables of several, 
 | Notifiarr | `NOTIFY_NOTIFIARR_KEY`, the key of the Passthrough integration. `NOTIFY_NOTIFIARR_CHANNEL`, the ID of the Discord channel | |
 | A program of your own | `NOTIFY_GENERIC_ADDRESS`, where it takes a `POST` with JSON | `NOTIFY_GENERIC_KEY`, a key to use in the next ones. `NOTIFY_GENERIC_METHOD`, `NOTIFY_GENERIC_QUERY`, `NOTIFY_GENERIC_HEADERS`, `NOTIFY_GENERIC_FORMAT` and `NOTIFY_GENERIC_DATA`, the parts of the request |
 
+In `compose.yaml`, each variable is a line under `environment:`. This one takes a token from a [Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) and sends to Discord too:
+
+```yaml
+    environment:
+      DISCORD_WEBHOOK_URL:  # an empty value is taken from .env
+      NOTIFY_NTFY_ADDRESS: "https://ntfy.example.com"
+      NOTIFY_NTFY_TOPIC: "knell"
+      NOTIFY_NTFY_KEY_FILE: "/run/secrets/ntfy_token"
+```
+
+For Telegram, let `@BotFather` make a bot, which gives you its token. Write to your bot once. Then open `https://api.telegram.org/bot<token>/getUpdates` in a browser. The number of the chat stands there after `"chat":{"id":`.
+
 - Every variable also has a `_FILE` form, such as `NOTIFY_NTFY_KEY_FILE`. [Secret files](#secret-files) has the rules.
 - Every service but the program of your own has a `TITLE` and a `CONTENT` too, such as `NOTIFY_NTFY_TITLE`. They hold what a notice says, with [names in braces](https://github.com/cplieger/go/blob/main/webhook/docs/templates.md#names-in-braces) for the parts knell fills in.
 - An address is written in full, with `https://`. `http://` works for a server on your own network. A user name, a `#` or a space in it is refused.

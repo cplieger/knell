@@ -555,3 +555,30 @@ func TestAServiceThatFailsHoldsUpNoOther(t *testing.T) {
 		t.Errorf("beat_outages_total moved by %v, want 1: two services are told of one outage", got)
 	}
 }
+
+// A service that does not answer holds its own sender for the whole time limit.
+// The other one is told meanwhile.
+func TestAServiceThatHangsHoldsUpNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stuck, up := &fakeNotifier{}, &fakeNotifier{}
+		answer := make(chan struct{})
+		stuck.setAnswer(func(sent) error { <-answer; return errDown })
+		w, err := New([]Beat{{ID: "hang", Deadline: time.Minute}}, []Service{{Name: "stuck", Notifier: stuck}, {Name: "up", Notifier: up}},
+			quietLoops(t), Cadence{Tick: DefaultTick, SendBudget: DefaultTick}, time.Now, time.Now(), Memory{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := run(t, w)
+		time.Sleep(time.Minute + 2*DefaultTick)
+		w.Beat("hang")
+		time.Sleep(time.Second)
+		if got := up.told(); len(got) != 2 {
+			t.Errorf("the service that works was told %q, want missing and recovered", got)
+		}
+		if got := stuck.told(); len(got) != 1 {
+			t.Errorf("the service that hangs was asked %q, want one attempt", got)
+		}
+		close(answer)
+		stop()
+	})
+}
