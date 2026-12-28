@@ -25,6 +25,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 | `knell_outage_records_dropped_total{beat,service}` | counter | Outages dropped because 8 older ones of the beat were waiting to be told. No notice of them will ever arrive there |
 | `knell_notifications_sent_total{kind,service}` | counter | Delivered notices by service, such as `discord`, and kind, `missing`, `recovered` or `history`, one per message, a repeat counting as `missing`. A history notice covering several outages counts once |
 | `knell_notifications_failed_total{kind,service}` | counter | Attempts to send a notice that failed. knell tries each notice again until it arrives |
+| `knell_notifications_oldest_wait_seconds{service}` | gauge | How long the oldest notice has waited to arrive, `0` when none waits |
 | `knell_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. Absent when no state folder is mounted |
 | `knell_listener_accept_errors_total` | counter | Failed accepts on the ping listener, port `9190`, usually an exhausted file-descriptor budget. The server retries each one. A shutdown is not counted |
 | `knell_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
@@ -66,8 +67,8 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 | `KnellTargetAbsent` | `absent(up{job="knell"})` for 15m, so knell is not a scrape target at all | critical |
 | `KnellBeatOverdue` | `knell_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
 | `KnellAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`knell_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
-| `KnellNotifyFailing` | notices fail for 2 minutes and none gets through, or an outage was dropped before it could be told | warning |
-| `KnellStateNotSaved` | knell has a state folder and has not written its file for 10 to 15 minutes | warning |
+| `KnellNotifyFailing` | a notice has waited for more than 2 minutes, or an outage was dropped before it could be told | warning |
+| `KnellStateNotSaved` | knell has a state folder and has not written its file for 10 to 15 minutes, or it had one within the last day and has none any more | warning |
 | `KnellRestartChurn` | knell restarted more than once inside a beat's deadline window | warning |
 | `KnellAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
 | `KnellPingsThrottled` | knell answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |

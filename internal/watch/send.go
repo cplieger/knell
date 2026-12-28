@@ -62,18 +62,30 @@ func (n *notice) before(other *notice) bool {
 	return n.about[0].Started.Before(other.about[0].Started)
 }
 
-// next takes the notice to attempt now, nil when nothing is due.
+// next takes the notice to attempt now, nil when nothing is due, and publishes
+// how long the oldest one has waited.
 func (s *sender) next() *notice {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	now := s.w.now()
 	s.w.look(now)
 	var first *notice
+	var longest time.Duration
 	for _, r := range s.records {
-		if n := r.due(now); n != nil && (first == nil || n.before(first)) {
+		n := r.due(now)
+		if n == nil {
+			r.waits = time.Time{}
+			continue
+		}
+		if r.waits.IsZero() {
+			r.waits = now
+		}
+		longest = max(longest, now.Sub(r.waits))
+		if first == nil || n.before(first) {
 			first = n
 		}
 	}
+	obs.RecordOldestWait(s.Name, longest)
 	if first != nil {
 		first.st.lastAttempt, first.st.reminded = now, first.reminder
 	}
@@ -202,6 +214,9 @@ func (w *Watcher) settle(n *notice, delivered bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	st := n.st
+	if delivered {
+		st.waits = time.Time{}
+	}
 	switch {
 	case n.kind != obs.KindMissing && delivered:
 		// A ping can only have added at the end.

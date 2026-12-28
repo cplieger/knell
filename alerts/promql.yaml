@@ -82,27 +82,30 @@ groups:
             lasts. Check the container's file-descriptor limit and the rate of
             incoming connections.
 
-      # The first arm: attempts of one kind of notice fail and none succeeds, so
-      # it is late while knell keeps trying. One failed attempt that the next one
-      # makes good stays quiet. The second arm: the end of an outage is never told.
+      # The first arm: a notice has waited for more than two minutes, whatever else
+      # gets through. Failed attempts that the next one makes good stay quiet. The
+      # second arm: the end of an outage is never told.
       - alert: KnellNotifyFailing
         expr: >
-          (
-            increase(knell_notifications_failed_total[5m]) > 3
-            unless
-            increase(knell_notifications_sent_total[5m]) > 0
-          )
+          knell_notifications_oldest_wait_seconds > 120
           or increase(knell_outage_records_dropped_total[15m]) > 0
-        for: 2m
+        for: 1m
         labels:
           severity: warning
         annotations:
           summary: "knell on {{ $labels.instance }} cannot reach {{ $labels.service }} or dropped a notice"
 
       # The series exists only when a state folder is mounted. knell writes at
-      # least once a minute. Counting changes needs no clock on knell's side.
+      # least once a minute. Counting changes needs no clock on knell's side. The
+      # second arm: the folder was mounted within the last day and is no longer,
+      # which also fires for a day after you take it away on purpose.
       - alert: KnellStateNotSaved
-        expr: changes(knell_state_saved_timestamp_seconds[10m]) == 0
+        expr: >
+          changes(knell_state_saved_timestamp_seconds[10m]) == 0
+          or (
+            last_over_time(knell_state_saved_timestamp_seconds[1d])
+            unless knell_state_saved_timestamp_seconds
+          ) and on (job, instance) knell_build_info
         for: 5m
         labels:
           severity: warning
@@ -110,8 +113,8 @@ groups:
           summary: "knell on {{ $labels.instance }} cannot write its state file"
           description: >
             knell still watches its beats, but a restart now would take it back
-            to the last state it saved. Read its log for the cause, and check
-            the owner, the free space and the mount of /data.
+            to the last state it saved, or to none. Read its log for the cause,
+            and check the owner, the free space and the mount of /data.
 
       # Set the window to your longest beat deadline (26h here).
       - alert: KnellRestartChurn

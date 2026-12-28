@@ -556,6 +556,43 @@ func TestAServiceThatFailsHoldsUpNoOther(t *testing.T) {
 	}
 }
 
+// One notice that is refused each time stands in the wait, whatever else gets
+// through.
+func TestTheOldestWaitIsThatOfTheNoticeThatNeverArrives(t *testing.T) {
+	const wait = `knell_notifications_oldest_wait_seconds{service="chat"}`
+	w, clock, n := newTestWatcher(t, Beat{ID: "refused", Deadline: deadline}, Beat{ID: "taken", Deadline: deadline})
+	n.setAnswer(func(s sent) error {
+		if s.id == "refused" {
+			return errDown
+		}
+		return nil
+	})
+	round := func() {
+		for range 3 {
+			_ = w.senders[0].sendDue(t.Context())
+		}
+	}
+	round()
+	if got := series(t, wait); got != 0 {
+		t.Errorf("wait = %v with nothing to tell, want 0", got)
+	}
+	clock.Advance(deadline + time.Minute)
+	round()
+	for i := range 4 {
+		clock.Advance(time.Minute)
+		w.Beat("taken") // comes back, and is late again
+		round()
+		if got, want := series(t, wait), float64(60*(i+1)); got != want {
+			t.Errorf("wait = %v after %d minutes, want %v", got, i+1, want)
+		}
+	}
+	n.setAnswer(nil)
+	round()
+	if got := series(t, wait); got != 0 {
+		t.Errorf("wait = %v after everything arrived, want 0", got)
+	}
+}
+
 // A service that does not answer holds its own sender for the whole time limit.
 // The other one is told meanwhile.
 func TestAServiceThatHangsHoldsUpNoOther(t *testing.T) {
