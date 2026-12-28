@@ -14,7 +14,7 @@ knell tells you when a scheduled job stops running:
 - Tells you when a job misses its deadline, and again when it checks in, on your phone or in your chat.
 - Can repeat that notice while the job stays silent.
 - Reports a job that never checks in at all.
-- Keeps each notice until every service you use has taken it, also over a restart.
+- Keeps up to 8 outages of each job until every service you use has taken them, also over a restart.
 - Publishes each job's state as Prometheus metrics.
 
 Each watched job is a beat. Its deadline is the longest silence allowed between two pings.

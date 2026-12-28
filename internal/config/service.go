@@ -46,6 +46,7 @@ func notifyKey(template, field string) (envx.Key, bool) {
 // notifyField is what one variable sets.
 type notifyField struct {
 	template, id string
+	kind         webhook.FieldKind
 	key          envx.Key
 }
 
@@ -55,16 +56,16 @@ type notifyField struct {
 // notices along. With no service left knell could tell nobody anything, so that is
 // an error.
 func loadServices(ctx context.Context, folder string) (services []Service, leftOut []string, err error) {
-	templates := loadTemplates(ctx, folder)
+	templates, broken := loadTemplates(ctx, folder)
 	fields := map[string]notifyField{}
 	for _, t := range templates.All() {
 		for _, f := range t.Fields() {
 			if key, ok := notifyKey(t.ID, f.ID); ok {
-				fields[key.String()] = notifyField{template: t.ID, id: f.ID, key: key}
+				fields[key.String()] = notifyField{template: t.ID, id: f.ID, kind: f.Kind, key: key}
 			}
 		}
 	}
-	warnUnknown(fields)
+	leftOut = unknownVariables(fields, broken)
 	values, unusable := notifyValues(fields)
 	for _, id := range slices.Sorted(maps.Keys(values)) {
 		template, _ := templates.Get(id)
@@ -84,18 +85,19 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 
 // loadTemplates returns the templates that come along and the operator's own. A
 // folder that cannot be read costs only the own ones: knell watches, whatever
-// state its folder is in.
-func loadTemplates(ctx context.Context, folder string) *webhook.Templates {
+// state its folder is in. broken names the templates whose file is refused.
+func loadTemplates(ctx context.Context, folder string) (templates *webhook.Templates, broken []string) {
 	templates, problems := webhook.Load(ctx, folder)
 	for _, p := range problems {
 		if p.File == "" {
 			slog.Warn("notify.templates.unusable", "folder", folder, "reason", p.Reason, "effect", "only the templates that come with knell are there")
 			templates, _ = webhook.Load(ctx, "")
-			return templates
+			return templates, nil
 		}
 		slog.Warn("notify.template.refused", "file", p.File, "place", p.Place, "reason", p.Reason)
+		broken = append(broken, strings.TrimSuffix(p.File, ".json"))
 	}
-	return templates
+	return templates, broken
 }
 
 // notifyValues reads every variable of a field that is set, by template. unusable
@@ -119,26 +121,45 @@ func notifyValues(fields map[string]notifyField) (values map[string]webhook.Valu
 			unusable[field.template] = cmp.Or(unusable[field.template], err)
 			continue
 		}
-		values[field.template][field.id] = masked.NewSecret(strings.TrimFunc(value, unseen))
+		if field.kind == webhook.KindAddress {
+			value = strings.TrimFunc(value, unseen)
+		}
+		values[field.template][field.id] = masked.NewSecret(value)
 	}
 	return values, unusable
 }
 
-// unseen reports what a value picks up at its ends when it is copied out of a
-// page, and what nobody can see there: spaces and signs that do not print.
+// unseen reports what an address picks up at its ends when it is copied out of a
+// page: spaces and signs that do not print. A key keeps them, they may be its own.
 func unseen(c rune) bool { return c == ' ' || !unicode.IsPrint(c) }
 
-// warnUnknown names each variable that looks like a field's and is none.
-func warnUnknown(fields map[string]notifyField) {
+// unknownVariables names each variable that looks like a field's and is none, and
+// returns the services among them whose own template is broken.
+func unknownVariables(fields map[string]notifyField, broken []string) (leftOut []string) {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		base := strings.TrimSuffix(name, "_FILE")
 		_, known := fields[name]
 		_, knownFile := fields[base]
-		if !known && !knownFile && (strings.HasPrefix(name, notifyPrefix) || base == discordKey.String()) {
-			slog.Warn("notify.variable.unknown", "name", name, "effect", "it is ignored. The name is NOTIFY_, the service and its field, such as NOTIFY_NTFY_TOPIC")
+		if known || knownFile || !strings.HasPrefix(name, notifyPrefix) && base != discordKey.String() {
+			continue
 		}
+		if i := slices.IndexFunc(broken, func(template string) bool { return names(base, template) }); i >= 0 {
+			if !slices.Contains(leftOut, broken[i]) {
+				slog.Warn("notify.service.left_out", "service", broken[i], "reason", "its template is refused")
+				leftOut = append(leftOut, broken[i])
+			}
+			continue
+		}
+		slog.Warn("notify.variable.unknown", "name", name, "effect", "it is ignored. The name is NOTIFY_, the service and its field, such as NOTIFY_NTFY_TOPIC")
 	}
+	return leftOut
+}
+
+// names reports whether variable would set a field of template.
+func names(variable, template string) bool {
+	return template == "discord" && variable == discordKey.String() ||
+		strings.HasPrefix(variable, notifyPrefix+strings.ToUpper(strings.ReplaceAll(template, "-", "_"))+"_")
 }
 
 // checkService judges the values. The operator's own address may be a server at
@@ -154,7 +175,7 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 			continue // Check says it
 		}
 		if t.ID == "discord" && strings.Trim(u.Path, "/") == "" {
-			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", discordKey)
+			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(discordKey))
 		}
 		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
 	}
@@ -173,7 +194,7 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 func refusedValue(template, field string, code errcode.Code) string {
 	name := "the " + template + " template"
 	if key, ok := notifyKey(template, field); ok && field != "values" {
-		name = key.String()
+		name = setBy(key)
 	}
 	switch code {
 	case errcode.FieldRequired:
@@ -185,4 +206,12 @@ func refusedValue(template, field string, code errcode.Code) string {
 	default:
 		return name + " is refused (" + string(code) + ")"
 	}
+}
+
+// setBy is the variable a value of key came from: the file wins.
+func setBy(key envx.Key) string {
+	if _, ok := os.LookupEnv(key.String() + "_FILE"); ok {
+		return key.String() + "_FILE"
+	}
+	return key.String()
 }

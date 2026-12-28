@@ -662,3 +662,31 @@ func TestAServiceLeftOutHearsLaterWhatItMissed(t *testing.T) {
 		}
 	})
 }
+
+// knell stops after a deadline has passed and before the next look. What came due
+// in between stands in the file.
+func TestAStopRightAfterTheDeadlineForgetsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		outages := moved(t, `knell_beat_outages_total{beat="edge"}`)
+		d := &disk{beats: map[string]state.Beat{"edge": {
+			LastSeen: time.Now(), Silence: time.Minute - time.Second,
+			Services: chat(state.Owed{Running: new(state.ToldYes)}),
+		}}}
+		longer := Beat{ID: "edge", Deadline: time.Minute}
+		n := &fakeNotifier{}
+		_, stop := d.knell(t, n, longer)
+		time.Sleep(2 * time.Second) // past the deadline, before the first tick
+		stop()
+		n.expect(t)
+
+		_, stop = d.knell(t, n, longer)
+		time.Sleep(DefaultTick + time.Second)
+		stop()
+		if got := n.told(); len(got) != 1 || !strings.HasPrefix(got[0], "missing edge") {
+			t.Errorf("notices after the restart = %q, want the outage told again at the longer deadline", got)
+		}
+		if got := outages(); got != 0 {
+			t.Errorf("beat_outages_total moved by %v, want 0: it is the outage the first knell counted", got)
+		}
+	})
+}

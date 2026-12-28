@@ -284,6 +284,8 @@ func (w *Watcher) snapshot() (beats map[string]state.Beat, at time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
+	// An outage may have come due since the last look, and a stop follows no other.
+	w.look(now)
 	kept := make(map[string]state.Beat, len(w.beats))
 	for id, b := range w.beats {
 		kept[id] = b.keep(w.names, now)

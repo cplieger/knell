@@ -28,7 +28,7 @@ The deadline is the silence knell tolerates. A job that runs once a day with a 2
 
 ## Where the notices go
 
-A service is on when one of its variables is set. Set the variables of several, and each gets every notice. knell keeps for each of them what it was told, so one that is down gets its notices later and holds up no other.
+A service is on when one of its variables is set. Set the variables of several, and each gets every notice. knell keeps for each of them what it was told, so one that is down gets its notices later and holds up no other. [How many outages wait](how-it-works.md#how-many-outages-wait) has the limit.
 
 | Service | Needed | If you want |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ For Telegram, let `@BotFather` make a bot, which gives you its token. Write to y
 - Every service but the program of your own has a `TITLE` and a `CONTENT` too, such as `NOTIFY_NTFY_TITLE`. They hold what a notice says, with [names in braces](https://github.com/cplieger/go/blob/dev/webhook/docs/templates.md#names-in-braces) for the parts knell fills in.
 - An address is written in full, with `https://`. `http://` works for a server on your own network. A user name, a `#` or a space in it is refused.
 - A variable that begins with `NOTIFY_` and belongs to no service is ignored, and knell logs one `notify.variable.unknown` warning with its name.
-- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. With a state folder it keeps what that service misses, and tells it once it works again. When no service is left, knell does not start.
+- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. With a state folder it keeps what that service misses, up to [8 outages of each beat](how-it-works.md#how-many-outages-wait), and tells it once it works again. When no service is left, knell does not start.
 
 The `services` field of the `configuration loaded` line names the services that are on.
 

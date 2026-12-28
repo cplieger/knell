@@ -159,6 +159,28 @@ func TestLoad_goes_on_without_a_folder_it_cannot_read(t *testing.T) {
 	}
 }
 
+// A key is the service's own and may end in a space. The file it came from is
+// named when it is wrong.
+func TestLoad_keeps_a_key_as_it_is_and_names_its_file(t *testing.T) {
+	setService(t, map[string]string{"NOTIFY_GOTIFY_ADDRESS": " https://push.example ", "NOTIFY_GOTIFY_KEY": "key "})
+	cfg, err := Load(t.Context(), "")
+	if err != nil || cfg.Services[0].Values["key"].Reveal() != "key " || cfg.Services[0].Values["address"].Reveal() != "https://push.example" {
+		t.Errorf("Load() = %+v, %v, want the key with its space and the address without", cfg.Services, err)
+	}
+
+	file := filepath.Join(t.TempDir(), "url")
+	if err := os.WriteFile(file, []byte("no address"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unsetEnv(t, "NOTIFY_GOTIFY_ADDRESS")
+	unsetEnv(t, "NOTIFY_GOTIFY_KEY")
+	setService(t, map[string]string{"DISCORD_WEBHOOK_URL_FILE": file})
+	rec := capture.Default(t)
+	if _, err := Load(t.Context(), ""); err == nil || !rec.AttrContains("notify.service.left_out", "reason", "DISCORD_WEBHOOK_URL_FILE is malformed") {
+		t.Errorf("Load() = %v, log = %v, want the file's variable named", err, rec.Messages())
+	}
+}
+
 func TestLoad_reads_a_value_given_twice_once(t *testing.T) {
 	setService(t, map[string]string{"NOTIFY_NTFY_TOPIC": "knell", "NOTIFY_NTFY_KEY": "x", "NOTIFY_NTFY_KEY_FILE": "/sentinel"})
 	rec := capture.Default(t)
@@ -194,8 +216,12 @@ func TestLoad_takes_the_operators_own_templates(t *testing.T) {
 	unsetEnv(t, "NOTIFY_MY_CHAT_ADDRESS")
 	setService(t, map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/hook"})
 	rec := capture.Default(t)
-	if _, err := Load(t.Context(), folder); err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {
+	cfg, err = Load(t.Context(), folder)
+	if err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {
 		t.Errorf("Load() = %v, want a refusal: its template is broken", err)
+	}
+	if !slices.Equal(cfg.LeftOut, []string{"discord"}) || !rec.HasAttr("notify.service.left_out", "service", "discord") {
+		t.Errorf("LeftOut = %q, log = %v, want Discord, so what it has to be told is kept", cfg.LeftOut, rec.Messages())
 	}
 	if !rec.HasAttr("notify.template.refused", "file", "discord.json") {
 		t.Errorf("log = %v, want the broken file named", rec.Messages())
