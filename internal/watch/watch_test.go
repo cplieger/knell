@@ -571,6 +571,7 @@ func TestTheOldestWaitIsThatOfTheNoticeThatNeverArrives(t *testing.T) {
 		for range 3 {
 			_ = w.senders[0].sendDue(t.Context())
 		}
+		w.observeBeats()
 	}
 	round()
 	if got := series(t, wait); got != 0 {

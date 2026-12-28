@@ -83,7 +83,7 @@ groups:
             incoming connections.
 
       # The first arm: a notice has waited for more than two minutes, whatever else
-      # gets through. Failed attempts that the next one makes good stay quiet. The
+      # gets through, also for a service left out because of a wrong setting. Failed attempts that the next one makes good stay quiet. The
       # second arm: the end of an outage is never told.
       - alert: KnellNotifyFailing
         expr: >
@@ -104,7 +104,7 @@ groups:
           changes(knell_state_saved_timestamp_seconds[10m]) == 0
           or (
             present_over_time(knell_state_saved_timestamp_seconds[1d])
-            unless knell_state_saved_timestamp_seconds
+            unless on (job, instance) knell_state_saved_timestamp_seconds
           ) and on (job, instance) knell_build_info
         for: 5m
         labels:

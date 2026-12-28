@@ -428,10 +428,19 @@ func (w *Watcher) Run(ctx context.Context) error {
 	return nil
 }
 
-// observeBeats looks at every beat without sending anything.
+// observeBeats looks at every beat without sending anything, and publishes how
+// long each service has waited, also one that is left out for a wrong setting.
 func (w *Watcher) observeBeats() {
 	w.mu.Lock()
-	w.look(w.now())
+	now := w.now()
+	w.look(now)
+	for _, s := range w.senders {
+		var oldest time.Duration
+		for _, r := range s.records {
+			oldest = max(oldest, r.wait(now))
+		}
+		obs.RecordOldestWait(s.Name, oldest)
+	}
 	w.mu.Unlock()
 	w.logDropped()
 }

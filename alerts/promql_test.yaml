@@ -121,11 +121,14 @@ tests:
       - series: 'knell_notifications_oldest_wait_seconds{job="knell", instance="a", service="discord"}'
         values: "0x40"
       - series: 'knell_notifications_oldest_wait_seconds{job="knell", instance="b", service="discord"}'
-        values: "0 60 75 0x30"
+        values: "0 110 110 0x30"
       - series: 'knell_outage_records_dropped_total{job="knell", instance="c", beat="backup", service="discord"}'
-        values: "0 1 1x30"
+        values: "0x3 1x30"
     alert_rule_test:
-      - eval_time: 1m
+      - eval_time: 2m
+        alertname: KnellNotifyFailing
+        exp_alerts: []
+      - eval_time: 3m
         alertname: KnellNotifyFailing
         exp_alerts: []
       - eval_time: 5m
@@ -213,6 +216,13 @@ tests:
       - series: 'knell_build_info{job="knell", instance="off", version="v5.0.0"}'
         values: "1x12 stale"
       - series: 'knell_build_info{job="knell", instance="none", version="v5.0.0"}'
+        values: "1x400"
+      # Another label of the target changed, the folder is there.
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="a"}'
+        values: "0+300x12 stale"
+      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="b"}'
+        values: "_x12 3900+300x390"
+      - series: 'knell_build_info{job="knell", instance="moved", node="b", version="v5.0.0"}'
         values: "1x400"
     alert_rule_test:
       - eval_time: 1h

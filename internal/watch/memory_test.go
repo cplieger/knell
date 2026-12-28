@@ -649,6 +649,9 @@ func TestAServiceLeftOutHearsLaterWhatItMissed(t *testing.T) {
 			t.Errorf("%d sender loops, want 1: the service left out has none", n)
 		}
 		time.Sleep(2 * time.Minute)
+		if got := series(t, `knell_notifications_oldest_wait_seconds{service="push"}`); got < 30 {
+			t.Errorf("the service left out has waited %v seconds, want about 60", got)
+		}
 		w.Beat("job")
 		time.Sleep(time.Second)
 		stop()
