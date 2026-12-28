@@ -16,7 +16,7 @@ knell looks at every beat every 15 seconds.
 
 ## The notices
 
-A live outage and one that is already over are reported differently. No notice announces a resolved outage as a beat that is down right now. Each notice is a one-line Discord message plus a card with the figures. The card shows how long the beat was silent, when the silence began and the `NODE_NAME` of the instance that saw it. Every notice asks Discord to confirm that it saved the message, so one it did not save counts as a failed send.
+A live outage and one that is already over are reported differently. No notice announces a resolved outage as a beat that is down right now. Each notice has a title, a sentence on what to check, and the figures, one in each line: how long the beat was silent, when the silence began and the `NODE_NAME` of the instance that saw it. Discord is asked to confirm that it saved the message, so one it did not save counts as a failed send.
 
 ### Missing
 
@@ -32,33 +32,47 @@ knell sends a recovered notice on the first accepted ping after a missing notice
 
 An outage that ended before its missing notice arrived is reported once, in the past tense. The notice says what was told of it before:
 
-- "not attempted" means the outage was over before knell looked, so the webhook is not the place to look.
-- "perhaps" means an earlier notice failed, or knell stopped before the answer came. Check the webhook.
+- "not attempted" means the outage was over before knell looked, so the service is not the place to look.
+- "perhaps" means an earlier notice failed, or knell stopped before the answer came. Check the service.
 - "yes" means that its missing notice arrived.
 
-Several ended outages of one beat become one card with their number, the longest one, the last recovery time and how many of them were told before. No recovered notice follows for them.
+Several ended outages of one beat become one notice with their number, the longest one, the last recovery time and how many of them were told before. No recovered notice follows for them.
 
 ### When a notice fails
 
-Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as Discord asks for in `Retry-After`, up to 60 seconds. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
+Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as the service asks for in `Retry-After`, up to 60 seconds. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
+
+Each service has a sender of its own, so all of this happens for each one apart.
+
+The log line `notice failed, it will be tried again` names the service, and its `error` field says why:
+
+| The error says | What to do |
+| --- | --- |
+| `busy`, `unreachable` | Wait. The service is down or asks for a pause |
+| `forbidden`, `not_found` | Check the key and the address. The webhook may be deleted |
+| `rejected` | The service does not take the message. Check a `TITLE`, a `CONTENT` or a template of your own |
+| `redirected` | The address leads to another one. Set that one, because knell follows no redirect |
+| `certificate` | knell does not trust the server's certificate |
+| `not_allowed` | An `http://` address leads to the internet. Use `https://` |
+| `proxy` | Check the [outbound proxy](configuration.md#outbound-proxy) |
 
 The beat whose last attempt is longest ago goes first. For one beat, an outage that still runs goes before everything older, so an old notice that keeps failing never holds up a new one. Its reminders take turns with the older ones.
 
 ### How many outages wait
 
-Each beat keeps up to 8 ended outages until they are told. When one more ends, that newest one is dropped, because the oldest ones are the ones to act on. Its end is never told. `knell_outage_records_dropped_total{beat}` goes up by one and knell logs one warning with both dates of the outage. An outage that still runs is never dropped.
+Each beat keeps up to 8 ended outages for each service until they are told. When one more ends, that newest one is dropped, because the oldest ones are the ones to act on. Its end is never told. `knell_outage_records_dropped_total{beat,service}` goes up by one and knell logs one warning with both dates of the outage. An outage that still runs is never dropped.
 
 ## What a restart keeps
 
-With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what was told of each. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, and the file could be written, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
+With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what each service was told of them. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, and the file could be written, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
 
 knell writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If knell is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
 
 Without a state folder, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. knell logs each such beat with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
 
-### The webhook URL stays secret
+### Addresses and keys stay secret
 
-The webhook URL is treated as a credential. It never appears in a log line or an error message, including the errors knell logs when Discord rejects a notice.
+An address can hold a key, as Discord's does. knell writes the server's name into a failure line, and nothing else of an address or a key into any log line or error.
 
 ## The endpoints
 

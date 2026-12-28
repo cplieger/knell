@@ -26,40 +26,53 @@ The deadline is the silence knell tolerates. A job that runs once a day with a 2
 - A repeat that fails to send is retried on the next sweep, like the first notice.
 - The first ping after the outage ends the repeats and sends the recovered notice.
 
-## Webhook URL
+## Where the notices go
 
-`DISCORD_WEBHOOK_URL` is the webhook every notice is posted to. Its path is the credential Discord issues, `/api/webhooks/<id>/<token>`. A [blank](#secret-files) value stops startup. knell then trims spaces and non-printing characters from both ends of the value. A non-printing character is one that Unicode does not class as a letter, mark, number, punctuation or symbol, such as a tab, a no-break space, a zero-width space or a control character. knell accepts the URL only when:
+A service is on when one of its variables is set. Set the variables of several, and each gets every notice. knell keeps for each of them what it was told, so one that is down gets its notices later and holds up no other.
 
-- something is left after the trim,
-- the scheme is `https`,
-- it has a host, and a port between 1 and 65535 when it names one,
-- it has a path other than `/`, because a host-only URL cannot deliver anything,
-- it contains no space, no non-printing character, no default-ignorable character and no byte that is not valid UTF-8. Percent-encode such a character if the credential holds it.
+| Service | Needed | If you want |
+| --- | --- | --- |
+| Discord | `DISCORD_WEBHOOK_URL`, the webhook URL of the channel | `NOTIFY_DISCORD_THREAD`, the ID of a thread |
+| ntfy | `NOTIFY_NTFY_TOPIC` | `NOTIFY_NTFY_ADDRESS`, your own server in place of `https://ntfy.sh`. `NOTIFY_NTFY_KEY`, an access token |
+| Gotify | `NOTIFY_GOTIFY_ADDRESS`, the server. `NOTIFY_GOTIFY_KEY`, the token of an app | |
+| Telegram | `NOTIFY_TELEGRAM_KEY`, the token of your bot. `NOTIFY_TELEGRAM_CHAT`, the number of the chat | `NOTIFY_TELEGRAM_TOPIC`, the topic of a group |
+| Pushover | `NOTIFY_PUSHOVER_KEY`, the token of an application. `NOTIFY_PUSHOVER_USER`, your user key | |
+| Slack | `NOTIFY_SLACK_ADDRESS`, the URL of an incoming webhook | |
+| Mattermost | `NOTIFY_MATTERMOST_ADDRESS`, the URL of an incoming webhook | |
+| Rocket.Chat | `NOTIFY_ROCKETCHAT_ADDRESS`, the URL of an incoming integration | |
+| Home Assistant | `NOTIFY_HOME_ASSISTANT_ADDRESS`, the URL of an automation's webhook trigger | |
+| Apprise | `NOTIFY_APPRISE_ADDRESS`, your Apprise server with `/notify/` and the name of the configuration | `NOTIFY_APPRISE_TAG`, a tag. `NOTIFY_APPRISE_KEY`, the whole `Authorization` header |
+| Notifiarr | `NOTIFY_NOTIFIARR_KEY`, the key of the Passthrough integration. `NOTIFY_NOTIFIARR_CHANNEL`, the ID of the Discord channel | |
+| A program of your own | `NOTIFY_GENERIC_ADDRESS`, where it takes a `POST` with JSON | `NOTIFY_GENERIC_KEY`, a key to use in the next ones. `NOTIFY_GENERIC_METHOD`, `NOTIFY_GENERIC_QUERY`, `NOTIFY_GENERIC_HEADERS`, `NOTIFY_GENERIC_FORMAT` and `NOTIFY_GENERIC_DATA`, the parts of the request |
 
-A default-ignorable character is one Unicode marks `Default_Ignorable_Code_Point`, such as a zero-width space, U+3164 HANGUL FILLER, U+034F COMBINING GRAPHEME JOINER or a variation selector. Most text shows it as nothing. The trim removes only the non-printing ones, so a Hangul filler, a combining grapheme joiner or a variation selector at an end stops startup.
+- Every variable also has a `_FILE` form, such as `NOTIFY_NTFY_KEY_FILE`. [Secret files](#secret-files) has the rules.
+- Every service but the program of your own has a `TITLE` and a `CONTENT` too, such as `NOTIFY_NTFY_TITLE`. They hold what a notice says, with [names in braces](https://github.com/cplieger/go/blob/main/webhook/docs/templates.md#names-in-braces) for the parts knell fills in.
+- An address is written in full, with `https://`. `http://` works for a server on your own network. A user name, a `#` or a space in it is refused.
+- A variable that begins with `NOTIFY_` and belongs to no service is ignored, and knell logs one `notify.variable.unknown` warning with its name.
+- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. When no service is left, knell does not start.
 
-knell never sends the part of the URL from a `#` on, because an HTTP request carries no fragment. A URL that passes these rules still starts when it holds a `#`, and knell logs one `config.webhook.fragment_dropped` warning, with `webhook` set to `env` or `file` and never the value. Write a `#` that belongs to the credential as `%23`.
+The `services` field of the `configuration loaded` line names the services that are on.
 
-Any other `https` path is accepted, so a Discord-compatible relay works too, provided it accepts Discord's `content` plus `embeds` message shape.
+To try one, add a beat with a deadline of `30s` that nothing pings. The missing notice comes within a minute.
+
+### A service of your own
+
+knell takes the form of each service from a template, a small JSON file. Put a file of your own into the folder `webhooks` in the [state folder](#the-state-folder), such as `/data/webhooks/my-chat.json`. Its variables are then `NOTIFY_MY_CHAT_ADDRESS` and so on. [Template files](https://github.com/cplieger/go/blob/main/webhook/docs/templates.md) describes the form.
+
+A file with the name of a service above replaces that service's template. knell logs one `notify.template.refused` warning for a file it cannot use, and then that service is off.
 
 ## Outbound proxy
 
-knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PROXY` is set. It reads the proxy settings once, at startup. With none set, it connects to the webhook directly.
+knell sends its notices through a proxy when `HTTPS_PROXY` or `HTTP_PROXY` is set. It reads the proxy settings once, at startup. With none set, it connects to the service directly.
 
-- `HTTPS_PROXY` is used for the `https` webhook. `HTTP_PROXY` is read and checked too, but knell sends nothing over `http`.
-- Each must be an `http://`, `https://`, `socks5://` or `socks5h://` address with a host and an optional port, such as `http://proxy.example:3128` or `socks5://proxy.example:1080`. Both SOCKS forms let the proxy resolve the webhook's host name. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
+- `HTTPS_PROXY` is used for a service at an `https://` address, `HTTP_PROXY` for one at an `http://` address.
+- Each must be an `http://`, `https://`, `socks5://` or `socks5h://` address with a host and an optional port, such as `http://proxy.example:3128` or `socks5://proxy.example:1080`. Both SOCKS forms let the proxy resolve the service's host name. A user name and password before the host, such as `http://user:password@proxy.example:3128`, are sent to the proxy.
 - `NO_PROXY` lists hosts, domains or IP ranges, separated by commas, that are reached directly. Localhost and loopback addresses are never proxied. knell does not check `NO_PROXY`. It skips an entry it cannot read, so that host goes through the proxy.
 - The lowercase forms `http_proxy`, `https_proxy` and `no_proxy` win over the uppercase ones when both are set.
 - A malformed `HTTP_PROXY` or `HTTPS_PROXY` stops startup. That covers an address without `http://`, such as `proxy.example:3128`, and a `socks4://` address. It also covers an address with a path other than `/`, a query or a fragment, and a port outside 1 to 65535. The error names the setting at fault and why it was refused, and never shows its value, because a proxy address can hold a password. Two of the refusals are easy to trip over:
   - The host must be an IP address or a name made of letters, digits, hyphens and underscores. Write an internationalized name in its `xn--` form and an IPv4 address in dotted decimal. `127.1` is refused, and so is a name whose last part is a number, such as `proxy.123`.
   - The login must fit the scheme. An `http://` or `https://` user name cannot hold a colon. A `socks5://` or `socks5h://` user name cannot be empty, and neither it nor the password may be over 255 bytes.
-- When the outbound proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason. A SOCKS5 proxy's failures read the same reasons as an `http://` or `https://` proxy's:
-  - `proxy_auth_required`: the proxy answered 407, or a SOCKS5 proxy refused the login or accepted none of the methods knell offered. Check the login in `HTTPS_PROXY` and the methods the proxy accepts.
-  - `proxy_refused`: the proxy would not open the tunnel. An `http://` or `https://` proxy answered with anything but 200, a 407 or a server error, or with a server error that a retry cannot change: 501, 505, 506, 508, 510 or 511. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise. A SOCKS4 proxy behind a `socks5://` address answers that way.
-  - `proxy_unavailable`: the proxy answered with any other server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side.
-  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up.
-  - `proxy_lookup_failed`: the proxy's host name did not resolve.
-  - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
+- When the proxy fails a delivery, the failure line says `webhook: proxy`. Check the host and the port in the setting, the login, and whether the proxy may reach the service.
 
   knell tries again after each of these. A proxy that stalls without answering reaches knell's 10-second limit for one attempt first, so that line names no proxy reason. The line never shows the proxy's address or login.
 
@@ -115,20 +128,20 @@ knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOK
 
 ## Secret files
 
-`DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
+`BEAT_TOKENS_FILE`, `DISCORD_WEBHOOK_URL_FILE` and the `_FILE` form of every `NOTIFY_` variable read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
 
-- A value is blank when it is empty or when every character in it has the Unicode `White_Space` or `Default_Ignorable_Code_Point` property, such as a space, a tab, a line ending, a zero-width space or U+3164 HANGUL FILLER. A blank value stops startup on either channel.
-- A `_FILE` variable that is set but empty or only white space, names a missing or unreadable file, or names a blank file stops startup. Only an unset `_FILE` falls back to the plain variable.
+- A value is blank when it is empty or when every character in it has the Unicode `White_Space` or `Default_Ignorable_Code_Point` property, such as a space, a tab, a line ending, a zero-width space or U+3164 HANGUL FILLER. A blank value is refused on either channel.
+- A `_FILE` variable that is set but empty or only white space, names a missing or unreadable file, or names a blank file is refused. Only an unset `_FILE` falls back to the plain variable.
+- A refused `BEAT_TOKENS` stops startup. A refused value of a service leaves that service out.
 - The user the container runs as must be able to read the file. That is the one `user:` names, or 65534 without it.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. At most one trailing line ending, LF or CRLF, is removed.
-- When both the `_FILE` variable and the plain variable are set, even to an empty value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
-- With the `_FILE` variable unset, a blank plain variable stops startup with an error saying it is blank. The error saying it is required means both the plain variable and its `_FILE` variable are unset.
-- The webhook checks and the token parsing run only after a successful read of a value that is not blank. A value made only of characters such as U+0600 ARABIC NUMBER SIGN is not blank. As a webhook URL, nothing is left of it after the trim, so startup stops. As `BEAT_TOKENS`, its line is dropped, so knell starts with no token and refuses every ping.
+- When both the `_FILE` variable and the plain variable are set, even to an empty value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file is then refused.
+- A value made only of characters such as U+0600 ARABIC NUMBER SIGN is not blank. As `BEAT_TOKENS`, its line is dropped, so knell starts with no token and refuses every ping.
 
 ## Node name
 
-`NODE_NAME` names this instance in every notice. It defaults to the container hostname, or `unknown` when the hostname is blank. It holds at most 256 bytes, because it prefixes every notice and Discord caps a message at 2000 characters.
+`NODE_NAME` names this instance in every notice. It defaults to the container hostname, or `unknown` when the hostname is blank.
 
 ## Listen addresses
 
@@ -169,11 +182,11 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 | No `/data` | Runs without a memory and logs `state.folder.absent` once |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
-| A folder or file of another user, a link in place of the file, a file from a newer knell or over 1 MiB, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+| A folder or file of another user, a link in place of the file, a file from a newer knell or over 16 MiB, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
 
 knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 
-`state.json` holds the ids of your beats, dates and lengths, and no token and no webhook URL. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` is forgotten at the next start.
+`state.json` holds the ids of your beats, dates, lengths, the names of your services, and no token, key or address. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` and a service you turn off are forgotten at the next start. A service you add hears at once of the beats that are missing.
 
 A deadline you change counts for the silence so far. When the new deadline is longer, an outage nobody was told of ends without a notice, and one you were told of is told again once the new deadline passes.
 
@@ -183,7 +196,7 @@ A deadline you change counts for the silence so far. When the new deadline is lo
 
 ## Startup summary
 
-After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, `webhook` and `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it. While `ALLOWED_HOSTS` lists no host, knell also logs a warning at startup.
+After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, the names of the `services`, `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it. While `ALLOWED_HOSTS` lists no host, knell also logs a warning at startup.
 
 ## What stops startup
 
@@ -191,17 +204,15 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 
 - a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`,
 - a duplicate `BEATS` id, or more than 64 beats,
-- no webhook URL to read: `DISCORD_WEBHOOK_URL_FILE` unset and `DISCORD_WEBHOOK_URL` unset or blank,
-- a webhook URL that breaks a rule of [Webhook URL](#webhook-url) once its ends are trimmed,
+- no service that works: none is set, or each one that is set was [left out](#where-the-notices-go),
 - a `MISSING_REPEAT` that is not a Go duration, is negative, or is above `0` and below `10m`,
-- a `NODE_NAME` over 256 bytes,
 - an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
 - a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
 - no `BEAT_TOKENS` to read: `BEAT_TOKENS_FILE` unset and `BEAT_TOKENS` unset or blank,
-- a `_FILE` variable that is set but unusable,
+- a `BEAT_TOKENS_FILE` that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
 - a listen address it cannot bind.
 
-Each one logs `knell exited with error` with an `error` field naming the setting and the fix.
+Each one logs `knell exited with error` with an `error` field naming the setting and the fix. For a service, the warning above it does.
 
 A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.

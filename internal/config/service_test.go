@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/webhook"
 )
 
 // setService replaces the service of setValidLoadEnv.
@@ -158,5 +159,26 @@ func TestLoad_takes_the_operators_own_templates(t *testing.T) {
 	}
 	if !rec.HasAttr("notify.template.refused", "file", "discord.json") {
 		t.Errorf("log = %v, want the broken file named", rec.Messages())
+	}
+}
+
+// TestTheDocsNameEveryVariable fails when go/webhook brings a service or a field
+// that docs/configuration.md does not list.
+func TestTheDocsNameEveryVariable(t *testing.T) {
+	page, err := os.ReadFile("../../docs/configuration.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, _ := webhook.Load(t.Context(), "")
+	for _, template := range templates.All() {
+		for _, field := range template.Fields() {
+			if field.ID == "title" || field.ID == "content" {
+				continue // told once for all
+			}
+			key, ok := notifyKey(template.ID, field.ID)
+			if !ok || !strings.Contains(string(page), "`"+key.String()+"`") {
+				t.Errorf("docs/configuration.md does not name the variable of %s in %s", field.ID, template.ID)
+			}
+		}
 	}
 }

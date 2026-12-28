@@ -1,5 +1,5 @@
 // Package main is the knell entry point: a dead-man switch that listens for
-// heartbeat pings and rings a Discord webhook when a beat falls silent.
+// heartbeat pings and tells the operator when a beat falls silent.
 // main.go is the composition root plus what only the process boundary owns:
 // the two listeners, the `knell health` probe dispatch, the health verdict
 // lifecycle, and shutdown/exit-code classification; everything else lives in

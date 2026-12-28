@@ -10,7 +10,7 @@ services:
 
     environment:
       BEATS: "cron-backup:26h,pipeline-watchdog:20m"  # one id:deadline pair per job you watch
-      DISCORD_WEBHOOK_URL: "https://discord.com/"  # replace with your full Discord webhook URL, or knell refuses to start
+      DISCORD_WEBHOOK_URL:  # from .env, the webhook URL of your channel. ntfy, Telegram and others: see README "Where the notices go"
       BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; knell drops a line it cannot use, such as a placeholder, and logs its number
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO

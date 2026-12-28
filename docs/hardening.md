@@ -63,11 +63,11 @@ Check that the list took effect in the `configuration loaded` line knell logs at
 
 ## Secrets
 
-The webhook URL is a credential, because its path is the token Discord issued. knell accepts it over `https` only and never writes it to a log line or an error message. The `configuration loaded` line reports only whether each credential came from its variable or from a `_FILE` secret. Use `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` to keep both out of `docker inspect` output, as [Configuration](configuration.md#secret-files) describes.
+The address of a service can be a credential, because the path of a Discord webhook is its token. knell sends nothing over `http` to the internet, and of an address it writes the server alone to a log line. Use the `_FILE` form of a variable, such as `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE`, to keep a credential out of `docker inspect` output, as [Configuration](configuration.md#secret-files) describes.
 
 ## What the image contains
 
-The image is built on `scratch`. It holds the static knell binary, and a CA certificate bundle for the HTTPS connection to Discord. It also carries the license text of every bundled component under `/usr/share/licenses/`. It has no shell. knell runs as the numeric non-root user 65534 unless `user:` names another one. It writes one file, `state.json` in the mounted `/data`, and none without that mount.
+The image is built on `scratch`. It holds the static knell binary, and a CA certificate bundle for the HTTPS connections to the services. It also carries the license text of every bundled component under `/usr/share/licenses/`. It has no shell. knell runs as the numeric non-root user 65534 unless `user:` names another one. It writes one file, `state.json` in the mounted `/data`, and none without that mount.
 
 ## Hardened compose profile
 

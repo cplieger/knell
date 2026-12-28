@@ -1627,8 +1627,8 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Load() with %s_FILE holding the credential itself = nil, want error: the file channel must fail closed", tt.key)
 			}
-			if !strings.Contains(err.Error(), tt.key+"_FILE") {
-				t.Errorf("error = %q, want it to name %s_FILE so the operator knows which variable is broken", err, tt.key)
+			if named := tt.key + "_FILE"; !strings.Contains(err.Error(), named) && !rec.AttrContains("notify.service.left_out", "reason", named) {
+				t.Errorf("error = %q, log = %v, want %s named so the operator knows which variable is broken", err, rec.Messages(), named)
 			}
 			for _, marker := range tt.markers {
 				if strings.Contains(err.Error(), marker) {

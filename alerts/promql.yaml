@@ -41,7 +41,7 @@ groups:
             ServiceMonitor.
 
       # A beat is overdue but its missing notice may not have reached you, for
-      # example during a Discord outage. The metric is the ground truth.
+      # example while the service is down. The metric is the ground truth.
       - alert: KnellBeatOverdue
         expr: knell_beat_fresh == 0
         for: 5m
@@ -50,9 +50,9 @@ groups:
         annotations:
           summary: "beat {{ $labels.beat }} is overdue on {{ $labels.instance }}"
           description: >
-            In the healthy case this repeats knell's own Discord notice. It
-            exists for a wedged sender or a Discord outage, so route it to a
-            different receiver or drop it.
+            In the healthy case this repeats knell's own notice. It exists for a
+            wedged sender or a service that is down, so route it to a different
+            receiver or drop it.
 
       # With several knell instances, use this rule in place of
       # KnellBeatOverdue: it pages when fewer than 2 instances still see a beat
@@ -97,7 +97,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} failed or dropped a notification"
+          summary: "knell on {{ $labels.instance }} cannot reach {{ $labels.service }} or dropped a notice"
 
       # The series exists only when a state folder is mounted. knell writes at
       # least once a minute. Counting changes needs no clock on knell's side.
