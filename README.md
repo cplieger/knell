@@ -76,7 +76,7 @@ services:
 backup-command && curl -fsS --retry 8 --retry-connrefused -X POST -H @/path/to/cron-backup.header http://192.0.2.10:9190/api/beats/cron-backup/ping
 ```
 
-Replace `192.0.2.10` with the address of the host that runs knell. Run the `curl` part once from the job's account: it prints nothing and exits `0`.
+Replace `192.0.2.10` with the address of the host that runs knell. Run the `curl` part once from the job's account. It prints nothing and exits `0`.
 
 `--retry 8 --retry-connrefused` makes curl try for about four minutes. Without it, a job that pings while knell restarts is reported missing although it ran.
 
