@@ -1,6 +1,6 @@
 # What the alerts mean
 
-This page says what seven of knell's alert rules mean when they fire, and what to check. It is for anyone who loads the rules in [`alerts/`](../alerts/). [Monitoring and alerts](monitoring.md#alerting) lists every rule and how to load it, and explains `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`.
+This page says what eight of knell's alert rules mean when they fire, and what to check. It is for anyone who loads the rules in [`alerts/`](../alerts/). [Monitoring and alerts](monitoring.md#alerting) lists every rule and how to load it, and explains `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`.
 
 ## `KnellBeatOverdue`
 
@@ -12,7 +12,14 @@ In the healthy case `KnellBeatOverdue` repeats knell's own Discord notice. It ex
 
 ## `KnellNotifyFailing`
 
-`KnellNotifyFailing` has three `or` legs on purpose. The `failed` leg means the notice is late and the 15-second sweep retries it, so you wait. Either `dropped` leg means nothing will arrive, and you rebuild the window from `knell_beat_last_seen_timestamp_seconds`. Drop the third leg and a permanently lost outage record pages nobody.
+`KnellNotifyFailing` has two `or` legs on purpose. The `failed` leg means that attempts for one kind of notice have failed for some minutes and none succeeded. The notices are late and knell keeps trying, so check the webhook. One failed attempt that the next one makes good does not fire it. The `dropped` leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+
+## `KnellStateNotSaved`
+
+`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. Read the log:
+
+- `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer knell, or a second knell uses the folder. Fix it and restart knell.
+- `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can. Repair the disk before you restart knell.
 
 ## `KnellAuthFailures`
 
@@ -35,6 +42,6 @@ A stop that outlived its grace ends here too. A startup failure leaves no metric
 
 ## `KnellNoticeLostForGood`
 
-`KnellNoticeLostForGood` covers what the counters cannot reach. It keys on the `retryable=false` field every notice-loss line carries, which includes the losses a stop causes. Queued records and pending recovered notices die with the process and move no counter. A send cancelled mid-flight is in no counter either. The rule also matches a recovered notice whose send failed, and a teardown that outlived its grace while still holding notices. It overlaps `KnellNotifyFailing` on purpose, because the log line names the beat and the counters do not.
+`KnellNoticeLostForGood` covers what the counters cannot reach. It keys on the `retryable=false` field, which every line about a notice that is lost for good carries. With a state folder that is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. Without one, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `KnellNotifyFailing` on purpose, because the log line names the beat.
 
-Keep `LOG_LEVEL` at its `info` default for `KnellNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` the notices abandoned mid-send are hidden. At `LOG_LEVEL=error` the shutdown losses are hidden too, and the rule covers only the one loss a counter already reports. `KnellExitedWithError` keys on `ERROR` and works at every level. Go renders the level in capitals, so the matchers read `level=ERROR`, never `level=error`.
+Keep `LOG_LEVEL` at its `info` default for `KnellNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` a notice that a stop cut off mid-send is hidden. At `LOG_LEVEL=error` every loss is hidden. `KnellExitedWithError` keys on `ERROR` and works at every level. Go renders the level in capitals, so the matchers read `level=ERROR`, never `level=error`.

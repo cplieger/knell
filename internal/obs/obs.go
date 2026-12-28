@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/measure/v3"
@@ -161,9 +162,8 @@ var beatOutages = measure.NewLabeledCounter(
 )
 
 // outageRecordsDropped counts outage records discarded for good per beat: one
-// increment per record whose outage had already ended when a full per-beat
-// queue refused it, so no notice for it will ever arrive. The still-ongoing
-// overflow case does not reach here: it is re-recorded by a later sweep.
+// increment per outage that ended while the beat's list of ended outages was
+// full, so no notice for it will ever arrive.
 var outageRecordsDropped = measure.NewLabeledCounter(
 	"outage_records_dropped_total",
 	"Ended-outage records discarded per beat because the per-beat queue was full; no notice for them will ever arrive.",
@@ -181,28 +181,22 @@ var notificationsSent = measure.NewLabeledCounter(
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
-// notificationsFailed counts delivery attempts that failed after retries and
-// still have a record to retry from (missing and history in practice).
-// failed{kind="recovered"} stays at its seeded zero: recovered is
-// fire-once, so a failed one is counted on notificationsDropped instead.
+// notificationsFailed counts delivery attempts that failed. The notice is tried
+// again as long as knell runs.
 var notificationsFailed = measure.NewLabeledCounter(
 	"notifications_failed_total",
-	"Webhook delivery attempts that failed after retries, by kind ("+notificationKindsText+"); one per failed message. kind=recovered never moves here: recovered is fire-once with nothing left to retry, so a failed recovered send is counted on notifications_dropped_total instead.",
+	"Webhook delivery attempts that failed, by kind ("+notificationKindsText+"); knell tries the notice again.",
 	measure.UnitCount,
 	[]string{kindLabel},
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
-// notificationsDropped counts notification messages that will never be
-// delivered. Distinct from notificationsFailed by what survives: a failed
-// notification still has its record and retries; a dropped one does not.
-// Today only the fire-once recovered kind can land here.
-var notificationsDropped = measure.NewLabeledCounter(
-	"notifications_dropped_total",
-	"Notification messages that will never be delivered, by kind ("+notificationKindsText+"); a fire-once recovered notice whose send failed with nothing left to retry from; distinct from a delivery that failed and will retry.",
-	measure.UnitCount,
-	[]string{kindLabel},
-	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
+// stateSaved is registered by InitState alone, so without a state folder there is
+// no series to alert on.
+var stateSaved = measure.NewGauge(
+	"state_saved_timestamp_seconds",
+	"Unix timestamp of the last successful write of the state file, 0 before the first; absent when no state folder is mounted.",
+	measure.UnitSeconds,
 )
 
 // preRouteRefusals counts requests knell refuses before the mux routes, by
@@ -280,7 +274,6 @@ func init() {
 		outageRecordsDropped,
 		notificationsSent,
 		notificationsFailed,
-		notificationsDropped,
 		preRouteRefusals,
 		authFailures,
 		beatsRecordedWhileThrottled,
@@ -384,14 +377,16 @@ func RecordNotificationSent(kind Kind) {
 }
 
 // RecordNotificationFailed counts one notification message of kind whose
-// delivery was attempted and failed after retries.
+// delivery was attempted and failed.
 func RecordNotificationFailed(kind Kind) {
 	notificationsFailed.Inc(string(kind))
 }
 
-// RecordNotificationDropped counts one notification message of kind that
-// will never be delivered: a fire-once recovered notice whose send failed
-// with nothing left to retry from.
-func RecordNotificationDropped(kind Kind) {
-	notificationsDropped.Inc(string(kind))
-}
+var initState = sync.OnceFunc(func() { registry.MustRegister(stateSaved) })
+
+// InitState publishes the state file's gauge at zero, for a knell that has a
+// state folder.
+func InitState() { initState() }
+
+// RecordStateSaved publishes the date of a successful write of the state file.
+func RecordStateSaved(at time.Time) { stateSaved.Set(float64(at.Unix())) }

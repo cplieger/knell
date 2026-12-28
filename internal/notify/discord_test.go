@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 )
 
@@ -79,32 +80,15 @@ func captureDeliveryLogs(t *testing.T) *capture.Recorder {
 	return capture.Default(t)
 }
 
-// requireLogged fails the test when httpclient.Do's delivery lines are absent: every
-// absence assertion against the log surface is vacuous if the records it scans
-// were never emitted.
-func requireLogged(t *testing.T, rec *capture.Recorder) {
-	t.Helper()
-	// Both of httpclient.Do's lines, not just "something logged": the per-attempt
-	// retry line and the exhausted line are the surface these leak assertions
-	// scan, so a run that emitted neither would satisfy them vacuously.
-	if rec.Count("failed, retrying") == 0 || rec.Count("retries exhausted") == 0 {
-		t.Fatalf("delivery logs missing httpclient's retry/exhausted lines, the leak assertion would be vacuous; records = %v", rec.Records())
-	}
-}
-
-// liveSilence builds the value a live notice carries for a beat that has been
-// unseen for d: the two instants watch measures the silence between. It exists
-// so these tests construct the new watch.Transition parameter; the figure the
-// notice renders is still exactly d (Transition.DownFor), so every expected
-// string below is unchanged.
-func liveSilence(d time.Duration) watch.Transition {
+// liveSilence is the outage a live notice carries for a beat that has been silent
+// for d.
+func liveSilence(d time.Duration) state.Outage {
 	started := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
-	return watch.Transition{Started: started, Observed: started.Add(d)}
+	return state.Outage{Started: started, Observed: started.Add(d), Silence: d}
 }
 
-// probeNotice is the payload for the tests whose subject is the retry loop, the
-// attempt deadline, the rate-limit ceiling or the send budget. What the notice
-// says is incidental to all of them, so it carries the minimum a render needs.
+// probeNotice is the payload for the tests whose subject is the attempt and not
+// what the notice says.
 func probeNotice() *notice {
 	return &notice{kind: kindMissing, id: "probe", guidance: "probe"}
 }
@@ -219,117 +203,56 @@ func TestBeatRecoveredDelivers(t *testing.T) {
 	}
 }
 
-// TestBeatOutageHistoryStatesTheTrueReasonForALateNotice pins the mapping from
-// a record's delivery blame to the clause an operator acts on, for every shape of
-// batch. Each case asserts BOTH the wording that belongs to its case and the
-// wording that belongs to the OTHER one: a want-only assertion still passes if
-// the clauses are swapped (they all mention the outage and a duration), and
-// swapping them is precisely the bug this prevents — telling an operator to
-// inspect a webhook that delivered this message on its first attempt, or
-// vouching for one that had just refused it.
-func TestBeatOutageHistoryStatesTheTrueReasonForALateNotice(t *testing.T) {
+// TestBeatOutageHistorySaysWhatWasToldBefore renders each case and forbids the
+// words of the others: a notice must send nobody to a webhook that was working,
+// nor vouch for one that has just failed.
+func TestBeatOutageHistorySaysWhatWasToldBefore(t *testing.T) {
 	t.Parallel()
 
 	recovered := time.Date(2026, 7, 23, 14, 7, 0, 0, time.UTC)
-	// outage builds one ended outage of span, blaming delivery or not; the spans
-	// differ per entry only so the summary's "longest" is unambiguous.
-	outage := func(span time.Duration, undelivered bool) watch.Outage {
-		return watch.Outage{
-			Started:     recovered.Add(-span),
-			Recovered:   recovered,
-			Undelivered: undelivered,
-		}
+	outage := func(span time.Duration, told state.Told) state.Outage {
+		return state.Outage{Started: recovered.Add(-span), Observed: recovered, Silence: span, Told: told}
 	}
 	const (
-		webhookClause = "check the webhook"
-		delayedOne    = "This notice is late because delivery was delayed"
-		delayedAll    = "Delivery was delayed for every outage"
-		// The nothing-attempted clauses. Only a refused delivery may send an
-		// operator to the webhook, so these must not contain webhookClause.
-		noAttemptOne = "no delivery was ever attempted for it"
-		noAttemptAll = "No delivery was ever attempted for any of them"
-		notThePlace  = "the webhook is not the place to look"
+		check    = "so check the webhook"
+		notPlace = "the webhook is not the place to look"
+		began    = "You were told when it began."
 	)
-	// wantFields carries the figures the card states as labelled values rather
-	// than as prose, asserted by exact equality: a stronger oracle than the
-	// substring it replaces. The Delivery row is what stops the compact field
-	// and the description sentence disagreeing about the same fact.
 	cases := map[string]struct {
-		outages    []watch.Outage
+		outages    []state.Outage
 		wantFields map[string]string
-		want       []string
+		want       string
 		forbid     []string
 	}{
-		// The reason the split exists: nothing was ever sent for this outage, so
-		// the notice must not spend the operator's evening on a healthy webhook.
-		"one outage nothing was attempted for": {
-			outages: []watch.Outage{outage(12*time.Minute, false)},
-			wantFields: map[string]string{
-				"Was missing for": "12m0s",
-				"Recovered at":    "2026-07-23 14:07 UTC",
-				"Delivery":        "never attempted",
-			},
-			want:   []string{noAttemptOne, notThePlace},
-			forbid: []string{webhookClause, delayedOne, "notifications were failing"},
+		"nothing was attempted": {
+			outages:    []state.Outage{outage(12*time.Minute, state.ToldNo)},
+			wantFields: map[string]string{"Was missing for": "12m0s", "Recovered at": "2026-07-23 14:07 UTC", "Told before": "not attempted"},
+			want:       notPlace,
+			forbid:     []string{check, began},
 		},
-		"one outage whose alert the webhook refused": {
-			outages: []watch.Outage{outage(12*time.Minute, true)},
-			wantFields: map[string]string{
-				"Was missing for": "12m0s",
-				"Recovered at":    "2026-07-23 14:07 UTC",
-				"Delivery":        "refused",
-			},
-			want:   []string{delayedOne, webhookClause},
-			forbid: []string{noAttemptOne, notThePlace},
+		"an earlier notice failed": {
+			outages:    []state.Outage{outage(12*time.Minute, state.ToldPerhaps)},
+			wantFields: map[string]string{"Told before": "perhaps"},
+			want:       check,
+			forbid:     []string{notPlace, began},
 		},
-		"a batch of outages nothing was attempted for": {
-			outages: []watch.Outage{
-				outage(12*time.Minute, false),
-				outage(47*time.Minute, false),
-			},
-			wantFields: map[string]string{
-				"Outages":           "2",
-				"Longest outage":    "47m0s",
-				"Last recovered at": "2026-07-23 14:07 UTC",
-				"Delivery":          "none attempted",
-			},
-			want:   []string{noAttemptAll, notThePlace},
-			forbid: []string{webhookClause, delayedAll},
+		"its beginning was told": {
+			outages:    []state.Outage{outage(12*time.Minute, state.ToldYes)},
+			wantFields: map[string]string{"Told before": "yes"},
+			want:       began,
+			forbid:     []string{notPlace, check},
 		},
-		"a batch of outages whose alerts the webhook all refused": {
-			outages: []watch.Outage{
-				outage(12*time.Minute, true),
-				outage(47*time.Minute, true),
-			},
-			wantFields: map[string]string{
-				"Outages":           "2",
-				"Longest outage":    "47m0s",
-				"Last recovered at": "2026-07-23 14:07 UTC",
-				"Delivery":          "all refused",
-			},
-			want:   []string{delayedAll, webhookClause},
-			forbid: []string{noAttemptAll, notThePlace},
+		"several, none failed": {
+			outages:    []state.Outage{outage(12*time.Minute, state.ToldYes), outage(47*time.Minute, state.ToldNo)},
+			wantFields: map[string]string{"Outages": "2", "Longest outage": "47m0s", "Last recovered at": "2026-07-23 14:07 UTC", "Told before": "1 yes, 1 not attempted"},
+			want:       "is not the place to look",
+			forbid:     []string{check, began},
 		},
-		// The batch a real webhook outage produces on a flapping beat: some
-		// alerts refused, some outages over before a sweep could see them. Both
-		// counts must be stated; picking one for the batch says something false
-		// about the other outages.
-		"a batch that mixes a refusal with an unattempted outage": {
-			outages: []watch.Outage{
-				outage(12*time.Minute, true),
-				outage(47*time.Minute, true),
-				outage(9*time.Minute, false),
-			},
-			wantFields: map[string]string{
-				"Outages":        "3",
-				"Longest outage": "47m0s",
-				"Delivery":       "2 refused, 1 never attempted",
-			},
-			want: []string{
-				"Delivery was delayed for 2 of them, so check the webhook", "For the other 1, no delivery was ever attempted", webhookClause,
-			},
-			// No single-case clause may stand in for a mixed batch.
-			forbid: []string{delayedAll, noAttemptAll},
+		"several, some failed": {
+			outages:    []state.Outage{outage(time.Hour, state.ToldPerhaps), outage(47*time.Minute, state.ToldPerhaps), outage(9*time.Minute, state.ToldNo)},
+			wantFields: map[string]string{"Outages": "3", "Longest outage": "1h0m0s", "Told before": "2 perhaps, 1 not attempted"},
+			want:       check,
+			forbid:     []string{"not the place to look", began},
 		},
 	}
 	for name, tc := range cases {
@@ -339,7 +262,6 @@ func TestBeatOutageHistoryStatesTheTrueReasonForALateNotice(t *testing.T) {
 			rec := newWebhookRecorder(http.StatusNoContent)
 			srv := httptest.NewServer(rec.handler(t))
 			defer srv.Close()
-
 			d := newTestNotifier(t, srv.URL, "node-1")
 			defer d.Close()
 
@@ -348,14 +270,12 @@ func TestBeatOutageHistoryStatesTheTrueReasonForALateNotice(t *testing.T) {
 			}
 			payload := <-rec.payloads
 			rendered := payload.text()
-			for _, want := range tc.want {
-				if !strings.Contains(rendered, want) {
-					t.Errorf("the notice %q is missing %q", rendered, want)
-				}
+			if !strings.Contains(rendered, tc.want) {
+				t.Errorf("the notice %q is missing %q", rendered, tc.want)
 			}
 			for _, forbidden := range tc.forbid {
 				if strings.Contains(rendered, forbidden) {
-					t.Errorf("the notice %q states %q, which belongs to the other case", rendered, forbidden)
+					t.Errorf("the notice %q states %q, which belongs to another case", rendered, forbidden)
 				}
 			}
 			for field, want := range tc.wantFields {
@@ -367,48 +287,33 @@ func TestBeatOutageHistoryStatesTheTrueReasonForALateNotice(t *testing.T) {
 	}
 }
 
-func TestTransientFailureRetries(t *testing.T) {
+// TestANoticeSaysThatKnellWasRestarted pins the sentence that explains a silence
+// shorter than its two dates.
+func TestANoticeSaysThatKnellWasRestarted(t *testing.T) {
 	t.Parallel()
 
-	// The gateway answers (502, 503, 504) retry within the call, like an
-	// attempt timeout.
-	for _, code := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
-		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			t.Parallel()
-
-			rec := newWebhookRecorder(code, http.StatusNoContent)
-			srv := httptest.NewServer(rec.handler(t))
-			defer srv.Close()
-
-			d := newTestNotifier(t, srv.URL, "node-1")
-			defer d.Close()
-
-			if err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour)); err != nil {
-				t.Fatalf("BeatMissing after retry: %v", err)
-			}
-			if got := rec.hits.Load(); got != 2 {
-				t.Errorf("attempts = %d, want 2", got)
-			}
-		})
-	}
-}
-
-func TestPermanentFailureDoesNotRetry(t *testing.T) {
-	t.Parallel()
-
-	rec := newWebhookRecorder(http.StatusNotFound)
+	rec := newWebhookRecorder(http.StatusNoContent)
 	srv := httptest.NewServer(rec.handler(t))
 	defer srv.Close()
-
 	d := newTestNotifier(t, srv.URL, "node-1")
 	defer d.Close()
 
-	err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
-	if err == nil {
-		t.Fatal("BeatMissing on 404 = nil, want error")
-	}
-	if got := rec.hits.Load(); got != 1 {
-		t.Errorf("attempts = %d, want 1 (no retry on 4xx)", got)
+	const sentence = "knell was restarted during this silence and counts only the time it was listening."
+	for _, restarted := range []bool{false, true} {
+		o := liveSilence(time.Hour)
+		o.Restarted = restarted
+		for name, send := range map[string]func() error{
+			"missing":   func() error { return d.BeatMissing(t.Context(), "api", o) },
+			"recovered": func() error { return d.BeatRecovered(t.Context(), "api", o) },
+			"history":   func() error { return d.BeatOutageHistory(t.Context(), "api", []state.Outage{o}) },
+		} {
+			if err := send(); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains((<-rec.payloads).text(), sentence); got != restarted {
+				t.Errorf("%s with restarted=%t says so: %t", name, restarted, got)
+			}
+		}
 	}
 }
 
@@ -462,7 +367,7 @@ func TestUnfollowedRedirectIsNotDelivery(t *testing.T) {
 
 	// A final 3xx (a redirect the client did not follow, here a bare 300
 	// with no Location) means the webhook was NOT accepted: httpclient accepts
-	// only a 2xx as success, so postAttempt reports an error and the sweep
+	// only a 2xx as success, so attempt reports an error and the sweep
 	// keeps retrying delivery.
 	rec := newWebhookRecorder(http.StatusMultipleChoices)
 	srv := httptest.NewServer(rec.handler(t))
@@ -591,9 +496,8 @@ func unwrapAll(err error) []error {
 }
 
 // TestSafeTransportErrorKeepsTheClassificationsCallersRead pins what survives
-// the reduction: cancellation and deadline for watch and httpclient's
-// terminal-context check, the transient verdict for httpclient's retry, and
-// httpclient's redirect refusal with an empty Origin. Every error the chain
+// the reduction: cancellation and deadline for watch, and httpclient's redirect
+// refusal with an empty Origin. Every error the chain
 // reaches is checked for the credential.
 func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
 	t.Parallel()
@@ -604,15 +508,14 @@ func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
 	refused := &httpclient.RedirectRefusedError{Origin: "https://other.example", Reason: httpclient.RedirectOtherOrigin}
 
 	for name, tc := range map[string]struct {
-		in            error
-		wantCanceled  bool
-		wantDeadline  bool
-		wantTransient bool
-		wantRedirect  bool
+		in           error
+		wantCanceled bool
+		wantDeadline bool
+		wantRedirect bool
 	}{
 		"canceled":           {in: wrap(context.Canceled), wantCanceled: true},
 		"caller deadline":    {in: wrap(context.DeadlineExceeded), wantDeadline: true},
-		"refused connection": {in: wrap(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}), wantTransient: true},
+		"refused connection": {in: wrap(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED})},
 		"redirect refusal":   {in: wrap(fmt.Errorf("checking redirect: %w", refused)), wantRedirect: true},
 		"remote text":        {in: wrap(errors.New(`parse "/api/webhooks/1234567890/` + secret + `%zz": invalid URL escape`))},
 	} {
@@ -625,9 +528,6 @@ func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
 			}
 			if is := errors.Is(got, context.DeadlineExceeded); is != tc.wantDeadline {
 				t.Errorf("errors.Is(got, context.DeadlineExceeded) = %t, want %t", is, tc.wantDeadline)
-			}
-			if is := httpclient.IsTransient(got); is != tc.wantTransient {
-				t.Errorf("httpclient.IsTransient(got) = %t, want %t", is, tc.wantTransient)
 			}
 			r, ok := errors.AsType[*httpclient.RedirectRefusedError](got)
 			if ok != tc.wantRedirect || (ok && r.Reason != httpclient.RedirectOtherOrigin) {
@@ -650,7 +550,7 @@ func TestSafeTransportErrorKeepsTheClassificationsCallersRead(t *testing.T) {
 func TestSafeTransportErrorNeverReducesAFailureToNil(t *testing.T) {
 	t.Parallel()
 
-	// postAttempt's return IS httpclient.Do's success signal, so a nil for a
+	// attempt's nil is the success signal, so a nil for a
 	// *url.Error carrying a nil cause would report an UNDELIVERED notification
 	// as delivered: watch would flip the beat to alerted and the missing
 	// notice this app exists to send would never be retried.
@@ -687,29 +587,6 @@ func TestFormattedNotifierNeverRendersTheWebhookCredential(t *testing.T) {
 	}
 }
 
-func TestDeliveryLogsNeverLeakWebhookURL(t *testing.T) {
-	// Deliberately NOT t.Parallel: slog.Default() is process-global.
-	//
-	// This scans httpclient.Do's captured retry and exhaustion records for the
-	// credential, apart from the returned error.
-	const secret = "verysecretlogtoken"
-
-	rec := captureDeliveryLogs(t)
-
-	// Connection refused is transient, so all maxAttempts run and both the
-	// per-attempt and exhausted lines are emitted.
-	d := newTestNotifier(t, "http://127.0.0.1:9/api/webhooks/1234567890/"+secret, "node-1")
-	t.Cleanup(d.Close)
-
-	if err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour)); err == nil {
-		t.Fatal("BeatMissing against a refused connection = nil, want error")
-	}
-	requireLogged(t, rec)
-	if rec.Contains(secret) || rec.AttrContains("", "", secret) {
-		t.Errorf("delivery logs leak the webhook credential; records = %v", rec.Records())
-	}
-}
-
 // TestStatusBodyNeverPublishesAnUnrecognizedCode covers a relay that echoes a
 // credential segment back as a code, in both positions a code is read from.
 // Both surfaces are asserted: the returned error, which watch logs as its
@@ -739,7 +616,6 @@ func TestStatusBodyNeverPublishesAnUnrecognizedCode(t *testing.T) {
 			if err == nil {
 				t.Fatal("BeatMissing against a persistent 503 = nil, want error")
 			}
-			requireLogged(t, rec)
 			if !strings.Contains(err.Error(), "HTTP 503") {
 				t.Fatalf("err = %v, want the HTTP 503 status error", err)
 			}
@@ -804,7 +680,7 @@ func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
 	// Started an hour ago with a one-minute deadline, so the first sweep finds
 	// the beat missing.
 	w, err := watch.New([]watch.Beat{{ID: "api", Deadline: time.Minute}}, d, quietLoops(t),
-		watch.Cadence{Tick: 10 * time.Millisecond, SendBudget: SendBudget}, time.Now, time.Now().Add(-time.Hour))
+		watch.Cadence{Tick: 10 * time.Millisecond, SendBudget: SendBudget}, time.Now, time.Now().Add(-time.Hour), watch.Memory{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +692,7 @@ func TestWatcherLogsTheSafeDetailOfAFailedDelivery(t *testing.T) {
 			t.Errorf("Run = %v, want nil", err)
 		}
 	}()
-	const failed = "missing notification failed"
+	const failed = "notice failed, it will be tried again"
 	var logged string
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if v, ok := rec.AttrValue(failed, "error"); ok {
@@ -860,7 +736,6 @@ func TestStatusBodyEchoingTheRequestPathContributesNothing(t *testing.T) {
 	if err == nil {
 		t.Fatal("BeatMissing against a persistent 503 = nil, want error")
 	}
-	requireLogged(t, rec)
 	// Pinning the status keeps the absence assertions below meaningful: a run
 	// that failed before any response would satisfy them.
 	if !strings.Contains(err.Error(), "HTTP 503") {
@@ -1032,231 +907,87 @@ func TestStatusBodyReportsDiscordErrorCode(t *testing.T) {
 	}
 }
 
-func TestAttemptTimeoutIsRetried(t *testing.T) {
+// TestAnAttemptEndsAtItsBudget pins the limit of one delivery, and that the error
+// of one that ran into it says so without a part of the webhook URL.
+func TestAnAttemptEndsAtItsBudget(t *testing.T) {
 	t.Parallel()
 
-	// A per-attempt deadline is a retryable condition, but httpclient.IsTransient
-	// rejects a bare context.DeadlineExceeded as terminal caller cancellation
-	// before it consults the Transient interface. httpclient.WithAttemptTimeout is
-	// what tells it apart: the retry loop installs the bound itself and marks
-	// an expiry that fired while the CALLER's context was still live. Without
-	// the option a stalled attempt ends its notification after one attempt, and
-	// a recovered notice is best-effort-once and would be lost outright.
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hits.Add(1) == 1 {
-			// Outlast the first attempt's (shortened) deadline. The body is
-			// drained first and the wait carries a hard bound because the
-			// request context is NOT a reliable client-disconnect signal here
-			// (with an unread body the server never notices the closed
-			// connection), and an unbounded wait hangs the test binary
-			// rather than failing it.
-			_, _ = io.Copy(io.Discard, r.Body)
-			select {
-			case <-r.Context().Done():
-			case <-time.After(2 * time.Second):
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(srv.Close)
-
-	d := newTestNotifier(t, srv.URL, "node-1")
-	t.Cleanup(d.Close)
-	// The seam is a test affordance, not the policy, so pin the production
-	// wiring BEFORE shortening it: a New that drops the assignment leaves the
-	// field zero, which httpclient reads as the option's ABSENCE (no per-attempt
-	// bound at all), so a stalled webhook is bounded only by the client
-	// timeout and its expiry is classified terminal instead of retryable.
-	// Nothing below notices, because the assertions run against this
-	// notifier's shortened deadline.
-	if d.attemptTimeout != attemptTimeout {
-		t.Fatalf("New() attemptTimeout = %s, want %s: a non-positive bound is httpclient's option-absent path, so no attempt deadline is applied", d.attemptTimeout, attemptTimeout)
-	}
-	// Shorten only this notifier's per-attempt deadline: the branch under
-	// test cares that the ATTEMPT's bound fired while the caller's budget is
-	// still live, not how long it took to fire.
-	d.attemptTimeout = 100 * time.Millisecond
-
-	if err := d.post(t.Context(), "missing probe", probeNotice()); err != nil {
-		t.Fatalf("post() after a retried attempt timeout = %v, want nil", err)
-	}
-	if got := hits.Load(); got != 2 {
-		t.Errorf("delivery attempts = %d, want 2 (an attempt timeout must be retried)", got)
-	}
-	// The production constants keep the attempt deadline shorter than the
-	// client's timeout: Do marks a timeout only when its attempt context expires
-	// while the caller's is live, so a client timeout firing first would carry
-	// no mark.
-	if d.client.Timeout <= attemptTimeout {
-		t.Errorf("client timeout %s <= per-attempt timeout %s: the transport bound would preempt the attempt context", d.client.Timeout, attemptTimeout)
-	}
-}
-
-// TestNewUsesProductionAttemptTimeout pins the per-attempt bound against a
-// LITERAL, because every other assertion on it compares the wired field with
-// the same production constant and therefore moves with any change to it. The
-// value is a policy an operator depends on: shrinking it turns a slow-but-
-// working webhook into a retried failure, and growing it lets a stalled POST
-// eat the client timeout before the retries are spent.
-func TestNewUsesProductionAttemptTimeout(t *testing.T) {
-	t.Parallel()
-
-	d := newTestNotifier(t, "https://discord.example/api/webhooks/1234567890/plainsegment", "node-1")
-	t.Cleanup(d.Close)
-
-	if got, want := d.attemptTimeout, 10*time.Second; got != want {
-		t.Errorf("New() attempt timeout = %s, want %s", got, want)
-	}
-}
-
-func TestAttemptTimeoutReportsSafeDiagnostic(t *testing.T) {
-	t.Parallel()
-
-	// The exhausted attempt timeout is the whole incident record an operator
-	// reads (httpclient.Do returns it verbatim, watch logs it at Error). Four
-	// properties keep it useful and safe, and only driving the real retry loop
-	// exercises them: knell's own phrase is carried, httpclient classifies it
-	// transient (so every attempt is spent, not just the first), the deadline
-	// stays visible to errors.Is for knell's own callers, and no part of the
-	// webhook URL reaches the message.
 	const secret = "verysecrettimeouttoken"
 	d := newTestNotifier(t, "https://discord.example/api/webhooks/1234567890/"+secret, "node-1")
 	t.Cleanup(d.Close)
-	d.attemptTimeout = time.Millisecond
-	var hits atomic.Int32
+	if d.budget != 10*time.Second || SendBudget != 10*time.Second {
+		t.Errorf("one delivery may take %s, and the watcher's lease counts %s, want 10s for both", d.budget, SendBudget)
+	}
+	if d.client.Timeout <= SendBudget {
+		t.Errorf("the client's own timeout %s ends an attempt before its budget", d.client.Timeout)
+	}
+	d.budget = time.Millisecond
 	d.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		hits.Add(1)
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})
 
 	err := d.post(t.Context(), "missing probe", probeNotice())
-	if err == nil {
-		t.Fatal("post() with every attempt timing out = nil, want error")
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "webhook transport failed") {
+		t.Errorf("post() past its budget = %v, want knell's own phrase over the expired deadline", err)
 	}
-	if got := hits.Load(); got != maxAttempts {
-		t.Errorf("delivery attempts = %d, want %d (an attempt timeout must be retried, not terminal)", got, maxAttempts)
-	}
-	// "webhook transport failed" is safeTransportError's phrase for the cause;
-	// the cause's own text is never rendered, because a transport cause can be
-	// written from a response header (see
-	// FuzzRedirectResponsesNeverCarryLocationText).
-	if !strings.Contains(err.Error(), "webhook transport failed") {
-		t.Errorf("timeout error = %q, want it to contain knell's own phrase", err)
-	}
-	if !httpclient.IsAttemptTimeout(err) {
-		t.Errorf("httpclient.IsAttemptTimeout(%v) = false, want the per-attempt bound to be marked", err)
-	}
-	if !httpclient.IsTransient(err) {
-		t.Errorf("httpclient.IsTransient(%v) = false, want a retryable attempt timeout", err)
-	}
-	// The mark WRAPS instead of replacing, so the timeout stays legible to
-	// knell's own callers. The old hand-rolled error deliberately hid this to
-	// stay retryable; WithAttemptTimeout does not have to.
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("timeout error = %v, want the expired deadline to remain visible to errors.Is", err)
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Errorf("timeout error leaks the webhook credential: %v", err)
+	if err != nil && strings.Contains(err.Error(), secret) {
+		t.Errorf("the error leaks the webhook credential: %v", err)
 	}
 }
 
-func TestRateLimitWaitIsCappedByKnellsOwnCeiling(t *testing.T) {
+// TestOneCallIsOneAttempt pins that the watcher alone decides about a second one,
+// so a notice is never repeated for a beat that has pinged meanwhile.
+func TestOneCallIsOneAttempt(t *testing.T) {
 	t.Parallel()
 
-	// A 429's Retry-After is the OTHER end's number, and honoring it verbatim
-	// parks the sweep's single sender: no beat's notice is delivered during that
-	// window while /healthz stays green. Two bounds, and only both together
-	// bound the park: this ceiling caps ONE wait (and IS the wait when no
-	// Retry-After header parses), and sendBudget caps the delivery. Nothing else
-	// in the package pins either -- every other assertion here is satisfied by a
-	// ceiling of 30s, of 30 minutes, or of 0 (httpclient's own 60s fallback)
-	// identically.
-	var attempts atomic.Int64
-	d := newTestNotifier(t, "https://discord.example/api/webhooks/1234567890/plainsegment", "node-1")
-	t.Cleanup(d.Close)
-	// The seam is a test affordance, not the policy, so pin the production
-	// wiring BEFORE shortening it: a New that drops either assignment leaves the
-	// field zero, which is httpclient's option-absent path -- its own 60s cap for the
-	// ceiling, and no budget at all for the delivery. Neither shows up in the
-	// timing assertions below, which run against this notifier's shortened
-	// values.
-	if d.rateLimitMaxWait != rateLimitMaxWait {
-		t.Fatalf("New() rateLimitMaxWait = %s, want %s: httpclient falls back to its own 60s cap for a non-positive ceiling", d.rateLimitMaxWait, rateLimitMaxWait)
-	}
-	if d.sendBudget != SendBudget {
-		t.Fatalf("New() sendBudget = %s, want %s: a non-positive budget is ContextWithDefaultTimeout's pass-through path, so the delivery keeps whatever the caller brought -- for watch's ctx, no deadline at all", d.sendBudget, SendBudget)
-	}
-	if rateLimitMaxWait <= 0 || SendBudget > 4*watch.DefaultTick {
-		t.Errorf("rateLimitMaxWait = %s gives sendBudget = %s, want a positive ceiling whose delivery budget stays within four %s sweep ticks: the sweep is the single sender, so the budget is what holds every other beat's notice", rateLimitMaxWait, SendBudget, watch.DefaultTick)
-	}
-	// The budget has a floor: httpclient parks up to rateLimitMaxWait before a
-	// retry and then spends up to attemptTimeout on it, so a budget below one park
-	// plus one attempt makes maxAttempts behave as 1 behind a header-less 429. A
-	// non-positive budget is worse: ContextWithDefaultTimeout passes it through,
-	// leaving the delivery and the sweep's single sender with no deadline.
-	if SendBudget <= rateLimitMaxWait+attemptTimeout {
-		t.Errorf("SendBudget = %s, want more than one %s rate-limit park plus one %s attempt: a budget the retry schedule cannot fit inside is spent on attempt one, so the other %d never run", SendBudget, rateLimitMaxWait, attemptTimeout, maxAttempts-1)
-	}
-	// Shorten only this notifier's ceiling: the branch under test cares that
-	// knell's own ceiling bounds the wait, not how long the production one is.
-	const ceiling = 50 * time.Millisecond
-	d.rateLimitMaxWait = ceiling
-	d.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		attempts.Add(1)
-		if _, copyErr := io.Copy(io.Discard, r.Body); copyErr != nil {
-			t.Errorf("reading request body: %v", copyErr)
-		}
-		header := make(http.Header)
-		// An hour: the shape a global rate limit or an edge in front of the
-		// webhook answers with, and far past any wait this app can afford.
-		header.Set("Retry-After", "3600")
-		return &http.Response{
-			StatusCode: http.StatusTooManyRequests,
-			Status:     "429 Too Many Requests",
-			Header:     header,
-			Body:       http.NoBody,
-			Request:    r,
-		}, nil
-	})
+	for _, code := range []int{http.StatusNotFound, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			t.Parallel()
 
-	// The caller's budget is bounded so an UNCAPPED wait fails this test in
-	// seconds instead of hanging the package for the hour the response asked
-	// for: httpclient observes the dead context before its next retry, so the
-	// attempt count below is what reports the regression. That deadline is also
-	// what the door defers to, so this half measures the ceiling alone.
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	start := time.Now()
-	err := d.post(ctx, "missing probe", probeNotice())
-	elapsed := time.Since(start)
-	if err == nil {
-		t.Fatal("post() against a permanent 429 = nil, want error")
+			rec := newWebhookRecorder(code, http.StatusNoContent)
+			srv := httptest.NewServer(rec.handler(t))
+			defer srv.Close()
+			d := newTestNotifier(t, srv.URL, "node-1")
+			defer d.Close()
+
+			if err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour)); err == nil {
+				t.Errorf("BeatMissing on %d = nil, want an error", code)
+			}
+			if got := rec.hits.Load(); got != 1 {
+				t.Errorf("attempts = %d, want 1", got)
+			}
+		})
 	}
-	if got := attempts.Load(); got != int64(maxAttempts) {
-		t.Errorf("delivery attempts = %d, want %d: every rate-limited attempt must be spent within the caller's budget, which only knell's own ceiling on the wait guarantees", got, maxAttempts)
-	}
-	// The ceiling was the wait, and it was actually waited: a ceiling silently
-	// reduced to zero would spend the attempts with no back-pressure at all.
-	if elapsed < 2*ceiling {
-		t.Errorf("delivery took %s, want at least %s (one ceiling-long wait before each of the %d retries)", elapsed, 2*ceiling, maxAttempts-1)
-	}
-	// The budget, not the sum of the waits, is what the sender pays. The same
-	// permanent 429 under a budget shorter than two waits, on a ctx carrying no
-	// deadline of its own -- watch's shape, and the only one the door bounds:
-	// the loop is cut mid-park, so the last attempt never runs. For a missing or
-	// history notice the sweep re-posts it; for the fire-once recovered notice
-	// that cut attempt is a permanently dropped message.
-	d.sendBudget = ceiling + ceiling/2
-	attempts.Store(0)
-	err = d.post(t.Context(), "missing probe", probeNotice())
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("post() against a permanent 429 under a %s budget = %v, want the budget's own expiry", d.sendBudget, err)
-	}
-	if got := attempts.Load(); got >= int64(maxAttempts) {
-		t.Errorf("delivery attempts = %d, want fewer than %d: the budget bounds the whole delivery, so it cuts the retry loop instead of waiting out every ceiling", got, maxAttempts)
+}
+
+// TestARateLimitCarriesItsWait pins the way the wait Discord asks for reaches the
+// watcher, which holds it to its own limit.
+func TestARateLimitCarriesItsWait(t *testing.T) {
+	t.Parallel()
+
+	for asked, want := range map[string]time.Duration{"7": 7 * time.Second, "3600": time.Hour, "": 0} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if asked != "" {
+				w.Header().Set("Retry-After", asked)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+		d := newTestNotifier(t, srv.URL, "node-1")
+		defer d.Close()
+
+		err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
+		hint, ok := errors.AsType[interface {
+			error
+			RetryAfter() time.Duration
+		}](err)
+		if !ok {
+			t.Fatalf("Retry-After %q: the error %v carries no wait", asked, err)
+		}
+		if got := hint.RetryAfter(); got != want {
+			t.Errorf("Retry-After %q: wait = %s, want %s", asked, got, want)
+		}
 	}
 }
 
@@ -1282,19 +1013,19 @@ func TestNoticesEscapeDiscordMarkdownInConfiguredValues(t *testing.T) {
 		wantID   = `db\_backup\_nightly`
 		wantNode = `obs\*1\[x\](https://example)`
 	)
-	outage := watch.Outage{
-		Started:     time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC),
-		Recovered:   time.Date(2026, 7, 23, 12, 30, 0, 0, time.UTC),
-		Undelivered: true,
+	outage := state.Outage{
+		Started:  time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC),
+		Observed: time.Date(2026, 7, 23, 12, 30, 0, 0, time.UTC),
+		Told:     state.ToldPerhaps, Silence: 12 * time.Minute,
 	}
 	sends := map[string]func(*Discord) error{
 		"missing":   func(d *Discord) error { return d.BeatMissing(t.Context(), id, liveSilence(time.Hour)) },
 		"recovered": func(d *Discord) error { return d.BeatRecovered(t.Context(), id, liveSilence(time.Hour)) },
 		"history one": func(d *Discord) error {
-			return d.BeatOutageHistory(t.Context(), id, []watch.Outage{outage})
+			return d.BeatOutageHistory(t.Context(), id, []state.Outage{outage})
 		},
 		"history several": func(d *Discord) error {
-			return d.BeatOutageHistory(t.Context(), id, []watch.Outage{outage, outage})
+			return d.BeatOutageHistory(t.Context(), id, []state.Outage{outage, outage})
 		},
 	}
 	for name, send := range sends {
@@ -1476,61 +1207,6 @@ func TestCanceledDeliveryErrorIsCanceled(t *testing.T) {
 	}
 }
 
-func TestPlainServerErrorIsTerminalPerAttempt(t *testing.T) {
-	t.Parallel()
-
-	// A 500, a 507 or an unregistered 5xx can come after Discord posted the
-	// message, and the webhook takes no idempotency key, so repeating the
-	// POST in the call can post the notice twice. Only the gateway answers
-	// (502, 503, 504) retry within the call; for the rest the call fails at
-	// once and the watch sweep owns the retry. If one of them joined the
-	// in-call retry set, the second scripted status (204) would make this
-	// call succeed.
-	for _, code := range []int{http.StatusInternalServerError, http.StatusInsufficientStorage, 520} {
-		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			t.Parallel()
-
-			rec := newWebhookRecorder(code, http.StatusNoContent)
-			srv := httptest.NewServer(rec.handler(t))
-			defer srv.Close()
-
-			d := newTestNotifier(t, srv.URL, "node-1")
-			defer d.Close()
-
-			err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
-			if err == nil {
-				t.Fatalf("BeatMissing on %d = nil, want error (sweep-level retry owns this failure)", code)
-			}
-			if got := rec.hits.Load(); got != 1 {
-				t.Errorf("attempts = %d, want 1 (%d is not retried within the call)", got, code)
-			}
-		})
-	}
-}
-
-func TestSettledServerErrorIsTerminalPerAttempt(t *testing.T) {
-	t.Parallel()
-
-	// A 501 repeats on every attempt, so httpclient.IsRetryableStatus rejects it:
-	// the call fails at once and the watch sweep owns the retry. If 501 ever
-	// joined the in-call retry set, the second scripted status (204) would
-	// make this call succeed.
-	rec := newWebhookRecorder(http.StatusNotImplemented, http.StatusNoContent)
-	srv := httptest.NewServer(rec.handler(t))
-	defer srv.Close()
-
-	d := newTestNotifier(t, srv.URL, "node-1")
-	defer d.Close()
-
-	err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour))
-	if err == nil {
-		t.Fatal("BeatMissing on 501 = nil, want error (sweep-level retry owns this failure)")
-	}
-	if got := rec.hits.Load(); got != 1 {
-		t.Errorf("attempts = %d, want 1 (501 is not in the retry set)", got)
-	}
-}
-
 func TestMethodChangingRedirectIsNotDelivery(t *testing.T) {
 	t.Parallel()
 
@@ -1672,7 +1348,7 @@ func redirectOnce(t *testing.T, from, to string) (sent int, err error) {
 		header.Set("Location", to)
 		return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: header, Body: http.NoBody, Request: r}, nil
 	})
-	_, err = d.postAttempt(t.Context(), []byte(`{"content":"hop"}`))
+	err = d.attempt(t.Context(), []byte(`{"content":"hop"}`))
 	return sent, err
 }
 
@@ -1693,7 +1369,7 @@ func TestSameOriginSpellingIsFollowed(t *testing.T) {
 			t.Parallel()
 			sent, err := redirectOnce(t, tc.from, tc.to)
 			if err != nil {
-				t.Errorf("postAttempt through a 307 from %s to %s = %v, want delivery", tc.from, tc.to, err)
+				t.Errorf("attempt through a 307 from %s to %s = %v, want delivery", tc.from, tc.to, err)
 			}
 			if sent != 2 {
 				t.Errorf("requests sent = %d, want 2 (the same-origin hop must be followed)", sent)
@@ -1723,10 +1399,10 @@ func TestOtherOriginRedirectIsNotSent(t *testing.T) {
 				t.Errorf("requests sent = %d, want 1 (the hop to another origin must not be sent)", sent)
 			}
 			if _, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok {
-				t.Errorf("postAttempt through a 307 from %s to %s = %v, want httpclient's redirect refusal in its chain", tc.from, tc.to, err)
+				t.Errorf("attempt through a 307 from %s to %s = %v, want httpclient's redirect refusal in its chain", tc.from, tc.to, err)
 			}
 			if err == nil || !strings.Contains(err.Error(), "redirected to another origin") {
-				t.Errorf("postAttempt through a 307 from %s to %s = %v, want it to name the refused redirect", tc.from, tc.to, err)
+				t.Errorf("attempt through a 307 from %s to %s = %v, want it to name the refused redirect", tc.from, tc.to, err)
 			}
 		})
 	}
@@ -1741,7 +1417,7 @@ func TestZoneChangingRedirectIsNotDelivery(t *testing.T) {
 		"https://[fe80::1%25eth0]/api/webhooks/1234567890/verysecrettoken",
 		"https://[fe80::1%25ETH0]/api/webhooks/1234567890/verysecrettoken")
 	if refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err); !ok || refused.Reason != httpclient.RedirectOtherOrigin {
-		t.Errorf("postAttempt through a zone-changing 307 = %v, want httpclient's RedirectOtherOrigin refusal in its chain", err)
+		t.Errorf("attempt through a zone-changing 307 = %v, want httpclient's RedirectOtherOrigin refusal in its chain", err)
 	}
 	if sent != 1 {
 		t.Errorf("requests sent = %d, want 1 (the hop to another zone must not be sent)", sent)
@@ -1895,67 +1571,6 @@ func TestStatusBodyAtTheReadCapKeepsItsDiscordErrorCode(t *testing.T) {
 	}
 }
 
-func TestExhaustedDeliveryIsLoggedBelowAlarmLevel(t *testing.T) {
-	// Not t.Parallel: slog.Default() is process-global.
-	//
-	// watch already logs a failed delivery's verdict at Error, so httpclient's
-	// exhaustion line is a second record of the same event. WithExhaustedLevel
-	// demotes it to Debug; without it every failed notification raises two
-	// alarm-level lines for an operator to reconcile during a Discord outage.
-	rec := captureDeliveryLogs(t)
-
-	// Connection refused is transient, so all maxAttempts run and the
-	// exhausted line is emitted.
-	d := newTestNotifier(t, "http://127.0.0.1:9/api/webhooks/1234567890/plainsegment", "node-1")
-	t.Cleanup(d.Close)
-
-	if err := d.BeatMissing(t.Context(), "api", liveSilence(time.Hour)); err == nil {
-		t.Fatal("BeatMissing against a refused connection = nil, want error")
-	}
-	requireLogged(t, rec)
-	// Both lines must still say WHICH notice failed: httpclient writes post's
-	// WithLabel to each as its "operation" attribute, and requireLogged matches
-	// httpclient's words only. Each record is checked on its own, so a missing
-	// retry line, or two labels on one and none on the next, is caught.
-	const label = "discord webhook missing api"
-	for _, tc := range []struct {
-		msg  string
-		want int
-	}{
-		{"httpclient: request failed, retrying", maxAttempts - 1},
-		{"httpclient: retries exhausted", 1},
-	} {
-		got := 0
-		for _, r := range rec.Records() {
-			if r.Message != tc.msg {
-				continue
-			}
-			got++
-			var ops []string
-			r.Attrs(func(a slog.Attr) bool {
-				if a.Key == "operation" {
-					ops = append(ops, a.Value.String())
-				}
-				return true
-			})
-			if len(ops) != 1 || ops[0] != label {
-				t.Errorf("%q record carries operation attributes %q, want exactly [%q]", tc.msg, ops, label)
-			}
-		}
-		if got != tc.want {
-			t.Errorf("%d %q records, want %d; records = %v", got, tc.msg, tc.want, rec.Records())
-		}
-	}
-	// The level asserted as a level, not as TextHandler's `level=WARN`
-	// rendering: CountLevel reads the record's own Level, so the assertion
-	// survives a handler change and cannot be retired by a rendering one.
-	for _, alarm := range []slog.Level{slog.LevelWarn, slog.LevelError} {
-		if n := rec.CountLevel(alarm, ""); n > 0 {
-			t.Errorf("delivery logs contain %d %s records: %v (watch owns the alarm-level verdict for a failed delivery)", n, alarm, rec.Records())
-		}
-	}
-}
-
 // TestHistoryTimestampRendersUTCWhateverZoneTheProducerUsed pins both surfaces
 // a history notice reports the recovery point on: the human-readable
 // "Recovered at" field, and the embed's own ISO8601 timestamp slot, which
@@ -1971,11 +1586,11 @@ func TestHistoryTimestampRendersUTCWhateverZoneTheProducerUsed(t *testing.T) {
 	defer d.Close()
 
 	// The producer's instant carries a NON-UTC zone: main.go passes time.Now,
-	// so every Outage.Recovered is a time.Local value, and a UTC-built fixture
+	// so every Outage.Observed is a time.Local value, and a UTC-built fixture
 	// cannot tell a rendered .UTC() apart from a UTC-zoned input.
 	offset := time.FixedZone("+0430", 4*3600+30*60)
 	recovered := time.Date(2026, 7, 23, 18, 37, 0, 0, offset)
-	outages := []watch.Outage{{Started: recovered.Add(-12 * time.Minute), Recovered: recovered}}
+	outages := []state.Outage{{Started: recovered.Add(-12 * time.Minute), Observed: recovered, Silence: 12 * time.Minute}}
 	if err := d.BeatOutageHistory(t.Context(), "api", outages); err != nil {
 		t.Fatalf("BeatOutageHistory: %v", err)
 	}
@@ -2009,14 +1624,15 @@ func TestNoticesReportWholeSecondDurations(t *testing.T) {
 
 	const ragged = 21*time.Minute + 30*time.Second + 123456789*time.Nanosecond
 	started := time.Date(2026, 7, 23, 12, 0, 0, 0, time.UTC)
-	short := watch.Outage{Started: started, Recovered: started.Add(ragged), Undelivered: true}
+	short := state.Outage{Started: started, Observed: started.Add(ragged), Silence: ragged, Told: state.ToldPerhaps}
 	// A ragged span that is also the batch's longest: the summary truncates
-	// watch.LongestOutage's result, a fourth call site no singular notice
+	// state.Longest's result, a fourth call site no singular notice
 	// reaches.
-	long := watch.Outage{
-		Started:     started,
-		Recovered:   started.Add(47*time.Minute + 987654321*time.Nanosecond),
-		Undelivered: true,
+	long := state.Outage{
+		Started:  started,
+		Observed: started.Add(time.Hour),
+		Silence:  47*time.Minute + 987654321*time.Nanosecond,
+		Told:     state.ToldPerhaps,
 	}
 	cases := map[string]struct {
 		send  func(*Discord) error
@@ -2035,14 +1651,14 @@ func TestNoticesReportWholeSecondDurations(t *testing.T) {
 		},
 		"history one": {
 			send: func(d *Discord) error {
-				return d.BeatOutageHistory(t.Context(), "api", []watch.Outage{short})
+				return d.BeatOutageHistory(t.Context(), "api", []state.Outage{short})
 			},
 			field: "Was missing for",
 			want:  "21m30s",
 		},
 		"history several": {
 			send: func(d *Discord) error {
-				return d.BeatOutageHistory(t.Context(), "api", []watch.Outage{short, long})
+				return d.BeatOutageHistory(t.Context(), "api", []state.Outage{short, long})
 			},
 			field: "Longest outage",
 			want:  "47m0s",

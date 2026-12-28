@@ -56,12 +56,12 @@ knell sends its notices to `DISCORD_WEBHOOK_URL` through a proxy when `HTTPS_PRO
 - When the outbound proxy fails a delivery, the failure line says `webhook transport failed at the outbound proxy` and names the reason. A SOCKS5 proxy's failures read the same reasons as an `http://` or `https://` proxy's:
   - `proxy_auth_required`: the proxy answered 407, or a SOCKS5 proxy refused the login or accepted none of the methods knell offered. Check the login in `HTTPS_PROXY` and the methods the proxy accepts.
   - `proxy_refused`: the proxy would not open the tunnel. An `http://` or `https://` proxy answered with anything but 200, a 407 or a server error, or with a server error that a retry cannot change: 501, 505, 506, 508, 510 or 511. A SOCKS5 proxy refused the connection by its rules, does not support the request, or answered in a way knell does not recognise. A SOCKS4 proxy behind a `socks5://` address answers that way.
-  - `proxy_unavailable`: the proxy answered with any other server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side. knell retries this one within the send.
-  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up. knell retries this one within the send, as it does a failed direct connection.
+  - `proxy_unavailable`: the proxy answered with any other server error, or a SOCKS5 proxy could not reach the webhook host or failed on its side.
+  - `proxy_dial_failed`: the connection to the proxy failed or closed before the tunnel was up.
   - `proxy_lookup_failed`: the proxy's host name did not resolve.
   - `proxy_tls_failed`: the TLS handshake with an `https://` proxy failed. Check its certificate, or whether the proxy speaks plain HTTP and needs `http://` instead.
 
-  A proxy that stalls without answering reaches knell's 10-second per-attempt deadline first, so that line reads `attempt timeout: webhook transport failed`, with no proxy reason, and knell retries it. The line never shows the proxy's address or login.
+  knell tries again after each of these. A proxy that stalls without answering reaches knell's 10-second limit for one attempt first, so that line names no proxy reason. The line never shows the proxy's address or login.
 
 ## Beat tokens
 
@@ -106,12 +106,20 @@ The 512-character limit keeps a token inside knell's 8704-byte request-header li
 
 knell v3's `BEAT_TOKEN` and `BEAT_TOKEN_FILE` are no longer read. With `BEAT_TOKENS_FILE` unset, `BEAT_TOKENS` unset or blank, and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` set, the refusal says so. When `BEAT_TOKENS` or `BEAT_TOKENS_FILE` supplies the tokens and `BEAT_TOKEN` or `BEAT_TOKEN_FILE` is still set, knell starts and warns you to unset it.
 
+## Pinging from a job
+
+- Give each job its own header file, as the [quick start](../README.md#quick-start) shows, readable only by the account that runs the job. `curl -H @file` needs curl 7.55 or later.
+- A job that runs directly on knell's host, outside a container, can use `127.0.0.1:9190`.
+- In a bash script, `set -o pipefail` beside `set -e` stops the script when a command inside a pipe fails. A job that fails sends no ping, and knell never learns why.
+- Let the ping be tried again for some minutes, with `--retry` in curl. A job that pings once a day, just while knell restarts, is reported missing otherwise, and knell cannot tell that from a job that failed. With curl 7.71 or later, `--retry-all-errors` in place of `--retry-connrefused` also covers a host that is still starting. It retries a wrong token too, so the first check takes four minutes to fail.
+
 ## Secret files
 
 `DISCORD_WEBHOOK_URL_FILE` and `BEAT_TOKENS_FILE` read the same values from a file, such as [a Docker secret](https://github.com/cplieger/docs/blob/main/docs/hardening.md#secrets-in-files) under `/run/secrets/`.
 
 - A value is blank when it is empty or when every character in it has the Unicode `White_Space` or `Default_Ignorable_Code_Point` property, such as a space, a tab, a line ending, a zero-width space or U+3164 HANGUL FILLER. A blank value stops startup on either channel.
 - A `_FILE` variable that is set but empty or only white space, names a missing or unreadable file, or names a blank file stops startup. Only an unset `_FILE` falls back to the plain variable.
+- The user the container runs as must be able to read the file. That is the one `user:` names, or 65534 without it.
 - The path must be clean, with no `..` segment, no doubled `/` and no trailing `/`.
 - The file holds at most 1 MiB. At most one trailing line ending, LF or CRLF, is removed.
 - When both the `_FILE` variable and the plain variable are set, even to an empty value, the file wins, and knell logs `envx.secret.key_ignored` at `warn` naming the plain variable to unset, even when the file then stops startup.
@@ -151,6 +159,23 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.
 - List exactly those hops, each by its own address.
 - A malformed entry, or one naming a subnet such as `192.0.2.0/24`, is logged and dropped, and startup goes on.
+
+## The state folder
+
+knell keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65534 without it. `mkdir -p -m 700 data && sudo chown 1000:1000 data` prepares it for the shipped compose file, also when Docker has created it already. `state.restored` in the log says that knell uses it. Use a folder on a local disk: knell reads it before it opens its ports, so a network share that hangs would keep it from starting. One folder serves one knell.
+
+| At the start knell finds | It does |
+| --- | --- |
+| No `/data` | Runs without a memory and logs `state.folder.absent` once |
+| An empty folder | Begins a new memory |
+| A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
+| A folder or file of another user, a link in place of the file, a file from a newer knell or over 1 MiB, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+
+knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
+
+`state.json` holds the ids of your beats, dates and lengths, and no token and no webhook URL. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` is forgotten at the next start.
+
+A deadline you change counts for the silence so far. When the new deadline is longer, an outage nobody was told of ends without a notice, and one you were told of is told again once the new deadline passes.
 
 ## Log level
 

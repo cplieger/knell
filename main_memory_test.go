@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/knell/internal/obs"
+	"github.com/cplieger/knell/internal/state"
+)
+
+// captureText sends the default logger to a buffer until the test ends and
+// returns what it holds.
+func captureText(t *testing.T) func() string {
+	t.Helper()
+	logs, old := &runLog{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return logs.String
+}
+
+// useStateDir points knell at dir for one test.
+func useStateDir(t *testing.T, dir string) {
+	t.Helper()
+	old := stateDir
+	stateDir = dir
+	t.Cleanup(func() { stateDir = old })
+}
+
+// TestOpenMemoryNeverStopsTheStart gives each folder an operator can mount, and
+// pins what knell remembers with it and which line says so.
+func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
+	// Not parallel: stateDir and the default logger are global.
+	good := t.TempDir()
+	f, _, err := state.Open(t.Context(), good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(map[string]state.Beat{"job": {LastSeen: time.Now(), Silence: time.Hour}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	newer := t.TempDir()
+	if err := os.WriteFile(filepath.Join(newer, "state.json"), []byte(`{"version": 9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		dir      string
+		log      string
+		restored int
+		saves    bool
+	}{
+		"none":     {dir: filepath.Join(t.TempDir(), "absent"), log: "level=INFO msg=state.folder.absent"},
+		"good":     {dir: good, log: "level=INFO msg=state.restored", restored: 1, saves: true},
+		"unusable": {dir: newer, log: "level=ERROR msg=state.folder.unusable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useStateDir(t, tc.dir)
+			logs := captureText(t)
+			memory, closeMemory := openMemory(context.Background())
+			defer closeMemory()
+			if len(memory.Restored) != tc.restored || (memory.Save != nil) != tc.saves {
+				t.Errorf("restored %d, saves %t, want %d and %t", len(memory.Restored), memory.Save != nil, tc.restored, tc.saves)
+			}
+			if got := logs(); !strings.Contains(got, tc.log) {
+				t.Errorf("log = %q, want %q", got, tc.log)
+			}
+		})
+	}
+}
+
+// TestKnellGoesOnFromTheStoredSilence starts knell on a file that says a beat was
+// silent past its deadline. Not t.Parallel: the seams and the settings are global.
+func TestKnellGoesOnFromTheStoredSilence(t *testing.T) {
+	dir := t.TempDir()
+	f, _, err := state.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(map[string]state.Beat{"api": {LastSeen: time.Now(), Silence: time.Hour}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	useStateDir(t, dir)
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec, realBeforeServe := httptest.NewRecorder(), beforeServe
+	beforeServe = func(_ context.Context, ln net.Listener) net.Listener {
+		obs.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
+		cancel()
+		return ln
+	}
+	t.Cleanup(func() { beforeServe = realBeforeServe })
+	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rec.Body.String(), `knell_beat_fresh{beat="api"} 0`) {
+		t.Error("a beat silent for an hour before the restart is fresh after it, with a deadline of 20 minutes")
+	}
+}

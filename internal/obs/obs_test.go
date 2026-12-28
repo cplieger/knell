@@ -12,7 +12,7 @@ import (
 )
 
 // TestNotificationCountersSeedEveryKind pins the whole cold-start matrix:
-// three notification counters times three kinds, each born at zero. Without a
+// two notification counters times three kinds, each born at zero. Without a
 // zero sample an increase() alert misses the very first failure, drop or
 // delivery, so a counter that loses its kind declaration is an alert that
 // stays silent through the first event it exists for.
@@ -24,14 +24,11 @@ func TestNotificationCountersSeedEveryKind(t *testing.T) {
 		`knell_notifications_failed_total{kind="missing"} 0`,
 		`knell_notifications_failed_total{kind="recovered"} 0`,
 		`knell_notifications_failed_total{kind="history"} 0`,
-		`knell_notifications_dropped_total{kind="missing"} 0`,
-		`knell_notifications_dropped_total{kind="recovered"} 0`,
-		`knell_notifications_dropped_total{kind="history"} 0`,
 	}
 	// Keyed off notificationKinds so a new kind fails here until its want
 	// lines are added, rather than silently dropping out of this test.
-	if len(want) != 3*len(notificationKinds) {
-		t.Fatalf("want has %d lines for %d kinds x 3 counters: add the new kind's cold-start lines", len(want), len(notificationKinds))
+	if len(want) != 2*len(notificationKinds) {
+		t.Fatalf("want has %d lines for %d kinds x 2 counters: add the new kind's cold-start lines", len(want), len(notificationKinds))
 	}
 	assertExpositionLines(t, want, "at cold start")
 }
@@ -253,7 +250,6 @@ func TestNotificationCountersAdvertiseTheKindListInTheirHelpText(t *testing.T) {
 	want := []string{
 		"knell_notifications_sent_total",
 		"knell_notifications_failed_total",
-		"knell_notifications_dropped_total",
 	}
 
 	for _, name := range want {

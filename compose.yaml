@@ -4,6 +4,9 @@ services:
     image: ghcr.io/cplieger/knell:latest
     container_name: knell
     restart: unless-stopped
+    # Create ./data and run "sudo chown 1000:1000 data" before the first start, or knell forgets
+    # everything at a restart. If .env sets PUID and PGID, use those numbers.
+    user: "${PUID:-1000}:${PGID:-1000}"
 
     environment:
       BEATS: "cron-backup:26h,pipeline-watchdog:20m"  # one id:deadline pair per job you watch
@@ -17,3 +20,6 @@ services:
       # Pings. Publish this port only to a network you trust, see README "Security".
       # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
       - "9190:9190"
+
+    volumes:
+      - "./data:/data"  # what knell remembers over a restart

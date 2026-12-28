@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/watch"
+	"github.com/cplieger/knell/internal/state"
 )
 
 // TestEveryNoticeStaysInsideDiscordsPayloadLimits renders every notice shape at
@@ -29,32 +29,27 @@ func TestEveryNoticeStaysInsideDiscordsPayloadLimits(t *testing.T) {
 	id := "b" + strings.Repeat("_", config.MaxBeatIDLen-1)
 	started := time.Date(1970, time.January, 1, 0, 0, 0, 0, time.UTC)
 	observed := started.Add(200 * 365 * 24 * time.Hour)
-	live := watch.Transition{Started: started, Observed: observed}
+	live := state.Outage{Started: started, Observed: observed, Silence: observed.Sub(started), Restarted: true}
 
-	// Both fixtures use the unattempted branch: it is the longer wording in
-	// both lateClause and batchLateClause (measured).
-	single := []watch.Outage{{Started: started, Recovered: observed}}
-	unattempted := make([]watch.Outage, 0, watch.MaxHistoryBatch)
-	for range watch.MaxHistoryBatch {
-		unattempted = append(unattempted, watch.Outage{Started: started, Recovered: observed})
-	}
-	// One refused among the rest unattempted: the only shape that renders
-	// both counts, so both hit their max digit width for this bound.
-	mixed := make([]watch.Outage, 0, watch.MaxHistoryBatch)
-	for i := range watch.MaxHistoryBatch {
-		mixed = append(mixed, watch.Outage{
-			Started:     started,
-			Recovered:   observed,
-			Undelivered: i == 0,
-		})
+	outages := func(told ...state.Told) []state.Outage {
+		full := make([]state.Outage, 0, state.MaxEnded)
+		for i := range state.MaxEnded {
+			o := live
+			o.Told = told[i%len(told)]
+			full = append(full, o)
+		}
+		return full
 	}
 
 	cases := map[string]func() error{
 		"missing":               func() error { return d.BeatMissing(t.Context(), id, live) },
 		"recovered":             func() error { return d.BeatRecovered(t.Context(), id, live) },
-		"history one":           func() error { return d.BeatOutageHistory(t.Context(), id, single) },
-		"history several":       func() error { return d.BeatOutageHistory(t.Context(), id, unattempted) },
-		"history several mixed": func() error { return d.BeatOutageHistory(t.Context(), id, mixed) },
+		"history not attempted": func() error { return d.BeatOutageHistory(t.Context(), id, outages(state.ToldNo)[:1]) },
+		"history perhaps":       func() error { return d.BeatOutageHistory(t.Context(), id, outages(state.ToldPerhaps)[:1]) },
+		"history several":       func() error { return d.BeatOutageHistory(t.Context(), id, outages(state.ToldNo)) },
+		"history several mixed": func() error {
+			return d.BeatOutageHistory(t.Context(), id, outages(state.ToldNo, state.ToldPerhaps, state.ToldYes))
+		},
 	}
 	for name, send := range cases {
 		t.Run(name, func(t *testing.T) {

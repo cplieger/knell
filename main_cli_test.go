@@ -28,6 +28,9 @@ const reexecMain = "knell-test-reexec-main"
 // ambient value cannot change which gate a fixture reaches, and runs the
 // package's tests. The child keeps the environment its parent composed.
 func TestMain(m *testing.M) {
+	// Never the machine's own /data: no test may leave a memory there. A child
+	// process takes its folder from the environment.
+	stateDir = os.Getenv("KNELL_TEST_STATE_DIR")
 	if len(os.Args) > 1 && os.Args[1] == reexecMain {
 		os.Args = append(os.Args[:1], os.Args[2:]...)
 		main()
