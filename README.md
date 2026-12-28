@@ -14,15 +14,14 @@ knell tells you when a scheduled job stops running:
 - Tells you when a job misses its deadline, and again when it checks in, on your phone or in your chat.
 - Can repeat that notice while the job stays silent.
 - Reports a job that never checks in at all.
-- Keeps each notice until the service has taken it, also over a restart.
-- Sends to one service or to several at once, and one that is down holds up no other.
+- Keeps each notice until every service you use has taken it, also over a restart.
 - Publishes each job's state as Prometheus metrics.
 
 Each watched job is a beat. Its deadline is the longest silence allowed between two pings.
 
 ## Who it is for
 
-knell is built for a home lab that wants a small watchdog with no database or web page. It sends to Discord, Notifiarr, ntfy, Gotify, Telegram, Pushover, Slack, Mattermost, Rocket.Chat, Apprise, Home Assistant, or a program of your own that takes a web request. It remembers everything in one small file.
+knell is built for a home lab that wants a small watchdog with no database or web page. It sends to Discord, Notifiarr, ntfy, Gotify, Telegram, Pushover, Slack, Mattermost, Rocket.Chat, Apprise, Home Assistant or a program of your own. It remembers everything in one small file.
 
 You need one of these services, a Docker host and jobs that can send an HTTP POST. Keep its ports on a network you trust.
 
@@ -65,19 +64,19 @@ services:
       - "./data:/data"  # what knell remembers over a restart
 ```
 
-1. In Discord, open Server Settings, then Integrations, and create a webhook for the channel that should get the notices. For another service, take its variables from [Where the notices go](docs/configuration.md#where-the-notices-go) in place of `DISCORD_WEBHOOK_URL`.
+1. In Discord, open Server Settings, then Integrations, and create a webhook for the channel that should get the notices. [Where the notices go](docs/configuration.md#where-the-notices-go) lists the variables of every other service.
 2. Copy the webhook URL.
 3. Run `openssl rand -hex 16` once per job.
 4. Save the file above as `compose.yaml`. Write the line `DISCORD_WEBHOOK_URL=` with the webhook URL behind it into a file named `.env` beside it. Put one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`.
 5. Create the folder for knell's memory with `mkdir -p -m 700 data && sudo chown 1000:1000 data`, then run `docker compose up -d`.
-6. As the account that runs the job, create a private file with `install -m 600 /dev/null /path/to/cron-backup.header`. With an editor, write the line `Authorization: Bearer <token>` in it, with that job's own token. curl reads the header from the file, so the token stays out of the process list.
+6. As the account that runs the job, create a private file with `install -m 600 /dev/null /path/to/cron-backup.header`. Write the line `Authorization: Bearer <token>` in it, with that job's own token. curl reads the header from the file, so the token stays out of the process list.
 7. End each job with the ping, and run it only when the job succeeded. On a one-line cron job, join it with `&&`. In a script, stop at any earlier failure, for example with `set -e`:
 
 ```sh
 backup-command && curl -fsS --retry 8 --retry-connrefused -X POST -H @/path/to/cron-backup.header http://192.0.2.10:9190/api/beats/cron-backup/ping
 ```
 
-Replace `192.0.2.10` with the address of the host that runs knell. Then run the `curl` part once from the job's account to check it. It prints nothing and exits `0`.
+Replace `192.0.2.10` with the address of the host that runs knell. Run the `curl` part once from the job's account: it prints nothing and exits `0`.
 
 `--retry 8 --retry-connrefused` makes curl try for about four minutes. Without it, a job that pings while knell restarts is reported missing although it ran.
 
@@ -131,9 +130,7 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 - A ping gets `429`. knell throttles the sender's address after wrong tokens, and still records a valid ping. [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
 - A down beat that never alerts can mean that knell keeps restarting without a state folder, since each start then gives every beat a full deadline.
 - `state.folder.unusable` in the log means that knell cannot use `/data` and forgets everything at a restart. [The state folder](docs/configuration.md#the-state-folder) lists the causes.
-- While a service is down, knell tries again about every 15 seconds until it has taken each notice. [When a notice fails](docs/how-it-works.md#when-a-notice-fails) lists what the log line can say.
-- `notify.variable.unknown` in the log names a variable that no service has, usually a typing mistake.
-- `knell exited with error` naming a proxy variable means a malformed address, as [Outbound proxy](docs/configuration.md#outbound-proxy) explains.
+- `notice failed, it will be tried again` in the log says why. [When a notice fails](docs/how-it-works.md#when-a-notice-fails) lists the reasons.
 
 ## Monitoring
 
