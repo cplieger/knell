@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"slices"
@@ -181,7 +180,7 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 		ListenAddr: ":9190",
 		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
-	tokens, refused := httpserver.NewTokenSet([]string{testBeatToken})
+	tokens, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(testBeatToken)})
 	if len(refused.Positions) > 0 {
 		t.Fatalf("NewTokenSet dropped positions %v; the fixture tokens must be usable", refused.Positions)
 	}
@@ -322,32 +321,6 @@ func TestClassifyServeErrorNamesADrainThatOutlivedTheGrace(t *testing.T) {
 				t.Errorf("classifyServeError(%v) = %q, want the grace budget %s named so the ERROR line points at the constant to raise", tt.in, got, shutdownGrace)
 			}
 		})
-	}
-}
-
-// TestLogConfigWarnsWhileNoHostIsListed pins the startup WARN an empty
-// ALLOWED_HOSTS owes: the ping port then answers only IP-address and localhost
-// Hosts and knell's own requests, and the ops port only knell's own, so the
-// summary says so at WARN, and a list naming a host draws no warning.
-func TestLogConfigWarnsWhileNoHostIsListed(t *testing.T) {
-	// Serial (no t.Parallel): swaps the process-global slog default.
-	const warning = "ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use"
-	blank, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", nil)
-	for name, policy := range map[string]*httpserver.HostPolicy{"nil": nil, "empty": blank} {
-		rec := capture.Default(t)
-		logConfig(&config.Config{OpsAllowedHosts: policy})
-		if got := rec.CountLevel(slog.LevelWarn, warning); got != 1 {
-			t.Errorf("warnings with a %s policy = %d, want 1", name, got)
-		}
-	}
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"knell.example"})
-	if len(refused.Setting) > 0 {
-		t.Fatal(refused.Setting)
-	}
-	rec := capture.Default(t)
-	logConfig(&config.Config{OpsAllowedHosts: policy})
-	if got := rec.CountExact(warning); got != 0 {
-		t.Errorf("warnings with ALLOWED_HOSTS set = %d, want 0", got)
 	}
 }
 

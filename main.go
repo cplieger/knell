@@ -202,13 +202,14 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		return err
 	}
 	ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
-		Metrics:    webapi.MetricsHandler(),
-		Healthz:    healthzHandler(st, loops.Lease(), watcher.Pulses()),
-		Readyz:     readyzHandler(st, loops.Lease()),
-		Errors:     webapi.OpsErrors(),
-		Setting:    "OPS_LISTEN_ADDR",
-		Addr:       cfg.OpsListenAddr,
-		HostPolicy: func() *httpserver.HostPolicy { return cfg.OpsAllowedHosts },
+		Metrics:      webapi.MetricsHandler(),
+		Healthz:      healthzHandler(st, loops.Lease(), watcher.Pulses()),
+		Readyz:       readyzHandler(st, loops.Lease()),
+		Errors:       webapi.OpsErrors(),
+		Setting:      "OPS_LISTEN_ADDR",
+		Addr:         cfg.OpsListenAddr,
+		HostsSetting: "ALLOWED_HOSTS",
+		Hosts:        cfg.AllowedHosts,
 	})
 	if err != nil {
 		_ = ln.Close()
@@ -431,9 +432,6 @@ func logConfig(cfg *config.Config) {
 		slog.Info("watching beat", "beat", b.ID, "deadline", b.Deadline.String())
 	}
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
-	if cfg.OpsAllowedHosts.Size() == 0 {
-		slog.Warn("ALLOWED_HOSTS lists no host, so the ping port answers only requests sent to an IP address or localhost and knell's own, and the ops port only knell's own. Set it to the names your jobs, probes and scraper use")
-	}
 }
 
 // trustWindow is how long a sender stays exempt from the global failure

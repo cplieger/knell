@@ -16,7 +16,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -89,20 +88,15 @@ type Beat struct {
 
 // Config is the fully parsed runtime configuration.
 type Config struct {
-	// AllowedHosts are the ALLOWED_HOSTS entries, split on commas and
-	// edge-trimmed by httpserver.SplitHostSetting. The ping listener builds its
-	// own policy from them (webapi.New), once its API exists, so a refused
-	// Host answers through that API.
+	// AllowedHosts are the ALLOWED_HOSTS entries as written, blank ones
+	// included, so each listener's log counts a dropped one as the operator does.
 	AllowedHosts []string
-	// OpsAllowedHosts is the ops listener's policy over the same entries, built
-	// with no option: ListenOps admits loopback beside it, and a scraper is
-	// admitted only by a name the list holds. It is always active: unset lists
-	// no host.
-	OpsAllowedHosts *httpserver.HostPolicy
-	// TrustedProxies holds the reverse-proxy addresses X-Forwarded-For is
-	// honored for. Empty (the default) keeps httpserver's spoof-proof behaviour: the
-	// access line's client_ip is the socket peer.
-	TrustedProxies []netip.Prefix
+	// TrustedProxies answers the reverse proxies trusted now, whose
+	// X-Forwarded-For names the client. Nil trusts none.
+	TrustedProxies func() []netip.Prefix
+	// trustedEntries counts the entries TrustedProxies kept: it answers a network
+	// in pieces.
+	trustedEntries int
 	// Services are where the notices go, sorted by name.
 	Services []Service
 	// LeftOut are the services that are set and cannot work.
@@ -134,17 +128,16 @@ type Config struct {
 // would leave the bare Config Load returns outside slog.LogValuer.
 func (c Config) LogValue() slog.Value {
 	// An empty list is the state that needs publishing: a misspelled variable
-	// name is indistinguishable from unset. Size is nil-safe, so a zero Config
-	// renders allowlist(0).
-	allowedHosts := fmt.Sprintf("allowlist(%d)", c.OpsAllowedHosts.Size())
+	// name is indistinguishable from unset.
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", c.AllowedHosts)
 	return slog.GroupValue(
 		slog.Int("beats", len(c.Beats)),
 		slog.String("node", c.Node),
 		slog.String("services", strings.Join(serviceNames(c.Services), ",")),
 		slog.String("beat_tokens", string(c.BeatTokensSource)),
 		slog.Int("beat_token_entries", c.BeatTokens.Set.Len()),
-		slog.String("allowed_hosts", allowedHosts),
-		slog.Int("trusted_proxies", len(c.TrustedProxies)),
+		slog.String("allowed_hosts", fmt.Sprintf("allowlist(%d)", hosts.Size())),
+		slog.Int("trusted_proxies", c.trustedEntries),
 		slog.String("missing_repeat", c.MissingRepeat.String()),
 		slog.String("log_level", c.LogLevel.String()),
 	)
@@ -203,8 +196,8 @@ func Load(ctx context.Context, templates string) (Config, error) {
 		return cfg, err
 	}
 
-	cfg.AllowedHosts, cfg.OpsAllowedHosts = allowedHosts()
-	cfg.TrustedProxies = trustedProxies()
+	cfg.AllowedHosts = httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
+	cfg.TrustedProxies, cfg.trustedEntries = trustedProxies(ctx)
 
 	beatTokens, beatTokensSource, err := loadBeatTokens(cfg.Beats)
 	if err != nil {
@@ -278,53 +271,30 @@ func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
 }
 
-// allowedHosts splits ALLOWED_HOSTS, an exact-match Host list, into the
-// entries the ping listener builds its policy from, and parses them into the
-// ops listener's policy, with no option. The Host check is what breaks DNS
-// rebinding on /metrics, which BEAT_TOKENS does not cover. An entry no Host
-// can match is dropped from both policies and logged here once by position,
-// while the others still apply.
-func allowedHosts() (entries []string, ops *httpserver.HostPolicy) {
-	entries = httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
-	ops, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", entries)
-	if len(refused.Setting) > 0 {
-		// By position, never by text: a miswired entry can hold a credential.
-		slog.Warn("ALLOWED_HOSTS entries ignored, no Host can match them. Use bare host names or IPs, with no scheme, path or CIDR, and put a lone port like :9190 in LISTEN_ADDR",
-			"ignored", entryPositions(refused.Setting),
-			"ignored_count", len(refused.Setting), "allowed", ops.Size())
+// trustedProxies reads TRUSTED_PROXIES, the address or the network of each
+// reverse proxy, into a set kept current until ctx ends, and counts the entries
+// it kept. A refused entry is logged by its one-based position, never its text,
+// which can hold a credential: trusting fewer proxies is safe.
+func trustedProxies(ctx context.Context) (trusted func() []netip.Prefix, kept int) {
+	entries := strings.Split(os.Getenv("TRUSTED_PROXIES"), ",")
+	for _, entry := range entries {
+		if strings.TrimSpace(entry) != "" {
+			kept++
+		}
 	}
-	return entries, ops
-}
-
-// trustedProxies parses TRUSTED_PROXIES into the proxy addresses the access
-// line resolves client_ip against, one address per entry. A malformed entry,
-// a subnet included, is warned about and dropped (narrowing trust is safe;
-// widening it is not).
-// Unset or blank returns nil, meaning client_ip is the socket peer.
-func trustedProxies() []netip.Prefix {
-	raw := os.Getenv("TRUSTED_PROXIES")
-	nets, invalid := httpserver.ParseCIDRs(strings.Split(raw, ","))
-	if len(invalid) > 0 {
-		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them. List each proxy by its own IP address, with no subnet",
-			"ignored", entryPositions(invalid),
-			"ignored_count", len(invalid), "trusted", len(nets))
+	if kept == 0 {
+		return nil, 0
 	}
-	return nets
-}
-
-// entryPositions renders the first four of a setting parser's refused
-// zero-based indexes as the one-based positions an operator counts in the
-// comma-separated value, such as "positions 2, 5", or "position 2" alone.
-func entryPositions(indexes []int) string {
-	shown := indexes[:min(len(indexes), 4)]
-	positions := make([]string, len(shown))
-	for i, index := range shown {
-		positions[i] = strconv.Itoa(index + 1)
+	set, refused := httpserver.NewTrustedProxies(ctx, entries, nil)
+	if len(refused) > 0 {
+		positions := make([]int, len(refused))
+		for i, index := range refused {
+			positions[i] = index + 1
+		}
+		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them. List each proxy by its IP address or its network, such as 172.18.0.0/16",
+			"positions", positions)
 	}
-	if len(positions) == 1 {
-		return "position " + positions[0]
-	}
-	return "positions " + strings.Join(positions, ", ")
+	return set.Live, kept - len(refused)
 }
 
 // logLevel resolves the log level: LOG_LEVEL when it parses, else info.

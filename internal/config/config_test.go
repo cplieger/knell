@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/go/textsafe"
@@ -652,107 +651,13 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 	}
 }
 
-// TestAllowedHostsGate pins the env-to-policy mapping of ALLOWED_HOSTS for the
-// ops listener; webapi's tests cover the ping listener's policy, which it
-// builds from the same entries, and request time. The policy is active, unset
-// included: an empty list admits no Host. Blank entries are skipped, and an
-// entry knell cannot use is dropped with one warning naming its position while
-// the other entries still apply.
-func TestAllowedHostsGate(t *testing.T) {
-	tests := map[string]struct {
-		raw         string
-		set         bool
-		wantSize    int
-		wantDropped string
-	}{
-		"unset lists no host":             {},
-		"one hostname is listed":          {set: true, raw: "knell.internal", wantSize: 1},
-		"blank entries are skipped":       {set: true, raw: "knell.internal, ,10.0.0.5", wantSize: 2},
-		"present but blank lists none":    {set: true, raw: ""},
-		"one unusable entry is dropped":   {set: true, raw: "knell.internal,http://x/y", wantSize: 1, wantDropped: "position 2"},
-		"all entries unusable lists none": {set: true, raw: ":9190", wantDropped: "position 1"},
-		// Blank entries keep their positions, so the count matches the value
-		// the operator reads.
-		"positions count blank entries": {set: true, raw: "knell.internal,,http://x/y,:9190", wantSize: 1, wantDropped: "positions 3, 4"},
-		// A PADDED blank is the compose accident ALLOWED_HOSTS="${HOSTS} " with
-		// HOSTS undefined: it must read as no entry, not as an unusable one
-		// that draws a warning.
-		"padded blank lists none": {set: true, raw: "   "},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			// Serial (no t.Parallel): capture.Default swaps the process-global
-			// slog default, and t.Setenv forbids parallel tests anyway.
-			if tt.set {
-				t.Setenv("ALLOWED_HOSTS", tt.raw)
-			} else {
-				unsetEnv(t, "ALLOWED_HOSTS")
-			}
-			rec := capture.Default(t)
-
-			_, ops := allowedHosts()
-			if !ops.Active() {
-				t.Error("the ops policy is inactive: an inactive policy accepts every Host, which opens /metrics to DNS rebinding")
-			}
-			if ops.Size() != tt.wantSize {
-				t.Errorf("ops Size() = %d, want %d: an entry lost here is a hostname scrapers can no longer reach knell by", ops.Size(), tt.wantSize)
-			}
-			if tt.wantDropped == "" {
-				if rec.Contains("ALLOWED_HOSTS") {
-					t.Errorf("log output %v warns about ALLOWED_HOSTS for a usable configuration; a warning on a working list trains operators to ignore the ones that matter", rec.Messages())
-				}
-				return
-			}
-			if got := rec.CountLevel(slog.LevelWarn, "ALLOWED_HOSTS entries ignored"); got != 1 {
-				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); it is the only sign that pings sent under that name will be refused", got, rec.Records())
-			}
-			if !rec.AttrContains("ALLOWED_HOSTS", "ignored", tt.wantDropped) {
-				t.Errorf("warning %v never names the dropped entry's %q: it is the only part of the value the operator can act on", rec.Records(), tt.wantDropped)
-			}
-			if rec.Contains("x/y") || rec.AttrContains("", "", "x/y") || rec.AttrContains("", "", ":9190") {
-				t.Errorf("records %v quote a dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
-			}
-		})
-	}
-}
-
-// TestAllowedHostsGivesTheOpsListenerNoPingOption pins that Load hands the
-// ping listener the entries as written and builds the ops policy with no
-// option: a remote peer sending an IP-address Host, which the ping listener
-// admits, is refused by the ops policy, which admits a scraper only by a
-// listed name.
-func TestAllowedHostsGivesTheOpsListenerNoPingOption(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv.
-	setValidLoadEnv(t)
-	t.Setenv("ALLOWED_HOSTS", "knell.internal, ,10.0.0.5")
-	cfg, err := Load(t.Context(), "")
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if want := []string{"knell.internal", "", "10.0.0.5"}; !slices.Equal(cfg.AllowedHosts, want) {
-		t.Errorf("cfg.AllowedHosts = %q, want %q: the ping listener builds its policy from these entries, so one lost here is a name pings are refused by", cfg.AllowedHosts, want)
-	}
-	asHost := func(host string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/metrics", nil)
-		r.RemoteAddr = "192.0.2.7:5000"
-		return r
-	}
-	if cfg.OpsAllowedHosts.Allows(asHost("192.0.2.10:9191")) {
-		t.Error("the ops policy admits an unlisted IP-address Host from a remote peer: it was built with the ping listener's options")
-	}
-	if !cfg.OpsAllowedHosts.Allows(asHost("knell.internal")) {
-		t.Error("the ops policy refuses the listed knell.internal")
-	}
-}
-
 // TestLoadTrustedProxiesDegradesRestrictively pins the TRUSTED_PROXIES contract
 // through Load, so a Load that stops assigning the field fails too. Unset, blank
 // and all-entries-invalid each yield an EMPTY set, so httpserver.WithClientIP gets
 // no proxies and client_ip stays on the socket peer. A malformed entry is warned
 // about and DROPPED rather than failing startup, legal only because dropping one
 // NARROWS whose X-Forwarded-For is believed; a fallback that trusted everything
-// would make client_ip spoofable. Each entry names one proxy's address: a
-// subnet is dropped.
+// would make client_ip spoofable.
 func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 	tests := map[string]struct {
 		raw         string
@@ -765,10 +670,10 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 		"padded blank honors none":            {set: true, raw: "   "},
 		"a /32 and a bare IP both parse":      {set: true, raw: "10.0.0.5/32,192.168.1.5", wantCount: 2},
 		"spaces around entries are tolerated": {set: true, raw: " 10.0.0.5 , 192.168.1.5 ", wantCount: 2},
-		"a subnet is dropped":                 {set: true, raw: "10.0.0.0/24,192.168.1.5", wantCount: 1, wantDropped: "position 1"},
-		"one malformed entry is dropped":      {set: true, raw: "10.0.0.5,not-an-ip", wantCount: 1, wantDropped: "position 2"},
-		"all malformed leaves the set empty":  {set: true, raw: "not-an-ip", wantDropped: "position 1"},
-		"a blank entry keeps its position":    {set: true, raw: "10.0.0.5,,not-an-ip,also-bad", wantCount: 1, wantDropped: "positions 3, 4"},
+		"a network is one entry":              {set: true, raw: "10.0.0.0/24,192.168.1.5", wantCount: 2},
+		"one malformed entry is dropped":      {set: true, raw: "10.0.0.5,not-an-ip", wantCount: 1, wantDropped: "[2]"},
+		"all malformed leaves the set empty":  {set: true, raw: "not-an-ip", wantDropped: "[1]"},
+		"a blank entry keeps its position":    {set: true, raw: "10.0.0.5,,not-an-ip,also-bad", wantCount: 1, wantDropped: "[3 4]"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -787,8 +692,11 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load() with TRUSTED_PROXIES=%q error = %v, want nil: a malformed restriction list degrades, it does not refuse startup", tt.raw, err)
 			}
-			if len(cfg.TrustedProxies) != tt.wantCount {
-				t.Errorf("cfg.TrustedProxies holds %d ranges %v, want %d: webapi spreads this field into httpserver.WithClientIP, so a range lost here is a proxy whose X-Forwarded-For stops being believed, and one gained is a caller that can choose the client_ip knell attributes its 401s to", len(cfg.TrustedProxies), cfg.TrustedProxies, tt.wantCount)
+			if cfg.trustedEntries != tt.wantCount {
+				t.Errorf("%d entries trusted, want %d", cfg.trustedEntries, tt.wantCount)
+			}
+			if tt.wantCount == 0 && cfg.TrustedProxies != nil && len(cfg.TrustedProxies()) > 0 {
+				t.Errorf("trusts %v, want nobody: such a caller chooses the client_ip its 401s are logged under", cfg.TrustedProxies())
 			}
 			if tt.wantDropped == "" {
 				if rec.Contains("TRUSTED_PROXIES") {
@@ -799,51 +707,13 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 			if got := rec.CountLevel(slog.LevelWarn, "TRUSTED_PROXIES entries ignored"); got != 1 {
 				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at knell's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
 			}
-			if got := rec.CountLevel(slog.LevelWarn, "List each proxy by its own IP address, with no subnet"); got != 1 {
-				t.Errorf("the dropped-entry warning names no remedy (records %v): a subnet entry valid before the single-address rule reaches here, and the start log is where its operator looks", rec.Records())
-			}
-			if !rec.AttrContains("TRUSTED_PROXIES", "ignored", tt.wantDropped) {
+			if !rec.AttrContains("TRUSTED_PROXIES", "positions", tt.wantDropped) {
 				t.Errorf("warning %v never names the dropped entry's %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
 			}
 			if rec.Contains("not-an-ip") || rec.Contains("also-bad") {
 				t.Errorf("records %v quote a dropped entry: a miswired TRUSTED_PROXIES entry can hold a credential, so the warning names its position only", rec.Records())
 			}
 		})
-	}
-}
-
-// TestLoadDropsAnUnusableAllowedHostsEntry pins that Load starts past an
-// ALLOWED_HOSTS entry no Host can match, keeps the ops gate engaged on the
-// other entries, and logs the dropped one's position. TestAllowedHostsGate
-// calls allowedHosts directly, so only this test sees the policy Load hands
-// the ops listener: losing it leaves it nil. webapi's tests pin the ping
-// listener's policy over the same entries.
-func TestLoadDropsAnUnusableAllowedHostsEntry(t *testing.T) {
-	// Serial (no t.Parallel): t.Setenv and capture.Default.
-	setValidLoadEnv(t)
-	t.Setenv("ALLOWED_HOSTS", "knell.internal,http://x/y")
-	rec := capture.Default(t)
-
-	cfg, err := Load(t.Context(), "")
-	if err != nil {
-		t.Fatalf("Load() with an unusable ALLOWED_HOSTS entry = %v, want nil: a broken entry is dropped, it does not stop the start", err)
-	}
-	asHost := func(host string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "http://"+host+"/metrics", nil)
-		r.RemoteAddr = "192.0.2.7:54321"
-		return r
-	}
-	if !cfg.OpsAllowedHosts.Allows(asHost("knell.internal")) {
-		t.Error("the ops listener refuses the listed knell.internal beside a dropped entry: one broken entry must not cost the operator the names that parsed")
-	}
-	if cfg.OpsAllowedHosts.Allows(asHost("attacker.example")) {
-		t.Error("the ops listener admits an unlisted Host: the DNS-rebinding guard is gone while the operator believes it is armed")
-	}
-	if !rec.AttrContains("ALLOWED_HOSTS entries ignored", "ignored", "position 2") {
-		t.Errorf("records %v never name ALLOWED_HOSTS and the dropped entry's position 2, the part of the value the operator can act on", rec.Records())
-	}
-	if rec.Contains("x/y") || rec.AttrContains("", "", "x/y") {
-		t.Errorf("records %v quote the dropped entry: a miswired ALLOWED_HOSTS entry can hold a credential, so the warning names its position only", rec.Records())
 	}
 }
 
@@ -1496,24 +1366,12 @@ func TestConfigLogValueReportsEachCredentialSource(t *testing.T) {
 func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	t.Parallel()
 
-	// Two entries, so allowed_hosts pins the SIZE rather than merely "active":
-	// an allowlist state rendered from the wrong side of the policy (a hardcoded
-	// 1, or Active() read as the count) still reads plausible in a log line.
-	policy, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{"knell.internal", "10.0.0.5"})
-	if len(refused.Setting) > 0 {
-		t.Fatalf("ParseHostSetting refused the entries at indexes %v; the fixture must be a valid allowlist", refused.Setting)
-	}
-	proxies, invalidCIDRs := httpserver.ParseCIDRs([]string{"10.0.0.5", "192.168.1.5"})
-	if len(invalidCIDRs) > 0 {
-		t.Fatalf("ParseCIDRs rejected the entries at indexes %v; the fixture must be a valid trusted-proxy set", invalidCIDRs)
-	}
-
 	cfg := Config{
-		OpsAllowedHosts: policy,
-		// Two ranges rather than zero or one: the attr publishes a COUNT, so a
-		// zero fixture renders the same "0" an unset TRUSTED_PROXIES does and
-		// would assert nothing, and 1 cannot be told apart from a boolean.
-		TrustedProxies:   proxies,
+		// A dropped entry beside two good ones, so allowed_hosts counts what the
+		// listeners keep.
+		AllowedHosts: []string{"knell.internal", "10.0.0.5", "http://x/y"},
+		// Two, since one cannot be told apart from a boolean.
+		trustedEntries:   2,
 		Services:         []Service{{Template: webhook.Template{ID: "discord"}}, {Template: webhook.Template{ID: "ntfy"}}},
 		Node:             "observer-1",
 		ListenAddr:       "127.0.0.1:19190",
@@ -1555,40 +1413,6 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 		if got[key] != wantValue {
 			t.Errorf("LogValue attr %s = %q, want %q", key, got[key], wantValue)
 		}
-	}
-}
-
-// TestConfigLogValueReportsTheHostAllowlistState pins the two empty
-// allowed_hosts states. A nil policy covers a zero Config built without Load; a
-// blank policy is the runtime shape of an unset or blank ALLOWED_HOSTS. Both
-// must render as allowlist(0) rather than panic, since an empty list is the
-// state the startup line has to show.
-func TestConfigLogValueReportsTheHostAllowlistState(t *testing.T) {
-	t.Parallel()
-
-	blank, refused := httpserver.ParseHostSetting("ALLOWED_HOSTS", []string{""})
-	if len(refused.Setting) > 0 {
-		t.Fatalf("ParseHostSetting refused blank input at indexes %v", refused.Setting)
-	}
-
-	for name, policy := range map[string]*httpserver.HostPolicy{
-		"a zero Config": nil,
-		"a blank value": blank,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			cfg := Config{OpsAllowedHosts: policy, LogLevel: slog.LevelInfo}
-			got := ""
-			for _, attr := range cfg.LogValue().Group() {
-				if attr.Key == "allowed_hosts" {
-					got = attr.Value.String()
-				}
-			}
-			if got != "allowlist(0)" {
-				t.Errorf("allowed_hosts = %q, want allowlist(0)", got)
-			}
-		})
 	}
 }
 

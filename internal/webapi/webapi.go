@@ -62,9 +62,17 @@ type Deps struct {
 	// Beats are the configured beat ids, so a covered verdict always names
 	// one.
 	Beats []string
-	// TrustedProxies holds the reverse-proxy addresses client_ip is resolved
-	// against. Empty honors no X-Forwarded-For, the spoof-proof default.
-	TrustedProxies []netip.Prefix
+	// TrustedProxies answers the reverse proxies trusted now, whose
+	// X-Forwarded-For names the client. Nil trusts none.
+	TrustedProxies func() []netip.Prefix
+}
+
+// client says who sent r, through the proxies trusted now.
+func (d *Deps) client(r *http.Request) httpserver.ClientResolution {
+	if d.TrustedProxies == nil {
+		return httpserver.ResolveClient(r)
+	}
+	return httpserver.ResolveClient(r, d.TrustedProxies()...)
 }
 
 // NewKeyRate returns the per-token rate limiter the ping listener uses.
@@ -85,7 +93,7 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 		return nil, err
 	}
 	errs := errorsThrough(api.Responder())
-	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", deps.Hosts, httpserver.WithDirectHosts(true), httpserver.WithHostResponder(errs))
+	hosts, _ := httpserver.ParseHostSetting("ALLOWED_HOSTS", deps.Hosts, httpserver.WithDirectHosts(true))
 	return httpserver.Chain(api,
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
@@ -98,13 +106,13 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 			httpserver.WithLogLevel(throttledAtDebug),
 			// Empty unless TRUSTED_PROXIES is set: trusting a forwarded header
 			// with no proxy in front is how the field becomes spoofable.
-			httpserver.WithClientIP(deps.TrustedProxies...),
+			httpserver.WithClientIPFunc(func(r *http.Request) string { return deps.client(r).IP.String() }),
 			httpserver.WithRecordRouteMetric(func(m httpserver.RequestMetric) {
 				obs.RecordHTTP(m.Method, m.Path, m.Status, m.Latency)
 			}),
 		),
 		httpserver.Recoverer(httpserver.WithRecoverResponder(errs)),
-		hosts.Middleware(),
+		hosts.Middleware(errs),
 		// Inside the Host policy, so a refused Host is refused as a Host (403)
 		// and not as a non-canonical path.
 		httpserver.CanonicalPaths(errs),
@@ -118,7 +126,7 @@ func newAPI(b Beater, deps *Deps) (*httpwire.API, error) {
 	}
 	g := &beatGuard{
 		beater: b, tokens: deps.Tokens, covers: deps.Covers, beats: beats,
-		limiter: deps.Limiter, keyRate: deps.KeyRate, trusted: deps.TrustedProxies,
+		limiter: deps.Limiter, keyRate: deps.KeyRate, client: deps.client,
 	}
 	return httpwire.New(Table(), []httpwire.Binding{httpwire.Bind("beats.ping", g.ping)},
 		httpwire.WithSchema(docs.OpenAPI),

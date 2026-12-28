@@ -439,11 +439,8 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	if status := pingAsHost(t, addr, "knell.internal"); status != http.StatusNoContent {
 		t.Errorf("ping with the configured Host = %d, want 204: run() must hand cfg.AllowedHosts to the ping listener, or every sender using that name is locked out", status)
 	}
-	// An unlisted address that names no local host: the ping policy admits it
-	// (IP literals), the ops policy must not, so run() wires the ops listener
-	// to cfg.OpsAllowedHosts.
-	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:9191"); status != http.StatusForbidden {
-		t.Errorf("ops request with an unlisted address Host = %d, want 403: the ops listener got the ping listener's policy (body %s)", status, body)
+	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:9191"); status != http.StatusOK {
+		t.Errorf("ops request with an address as Host = %d, want 200: it needs no entry (body %s)", status, body)
 	}
 
 	// ALLOWED_HOSTS covers the ping listener too.
@@ -471,17 +468,15 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 // TestRunStartsPastAnUnusableAllowedHostsEntry pins what run() does with an
 // ALLOWED_HOSTS entry no Host can match: it starts, logs the entry's position
 // and never its text, and both listeners keep the gate engaged on what is left.
-// A list of only such entries lists no Host, so the ops port answers only
-// knell's own requests, and the ping port those and pings sent to an IP
-// address or localhost.
+// A list of only such entries lists no name.
 func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 	for name, tt := range map[string]struct {
 		raw          string
 		wantPosition string
 		listed       string
 	}{
-		"the other entries still apply":   {raw: "knell.internal,http://x/y", wantPosition: `ignored="position 2"`, listed: "knell.internal"},
-		"an all-unusable list lists none": {raw: "http://x/y", wantPosition: `ignored="position 1"`},
+		"the other entries still apply":   {raw: "knell.internal,http://x/y", wantPosition: "positions=[2]", listed: "knell.internal"},
+		"an all-unusable list lists none": {raw: "http://x/y", wantPosition: "positions=[1]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Serial (no t.Parallel): t.Setenv, a process-global slog default,
@@ -523,7 +518,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 				t.Errorf("ping with an unlisted Host = %d, want 403: the ping listener applies the same policy", resp.StatusCode)
 			}
 
-			waitForLogWithin(t, logs, "ALLOWED_HOSTS entries ignored", 3*time.Second)
+			waitForLogWithin(t, logs, "dropped the ops host entries no Host can match", 3*time.Second)
 			if got := logs.String(); !strings.Contains(got, tt.wantPosition) || strings.Contains(got, "x/y") {
 				t.Errorf("run log = %q, want the dropped entry named by %s and never by its text, which can hold a credential", got, tt.wantPosition)
 			}
