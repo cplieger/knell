@@ -579,12 +579,18 @@ func TestTheOldestWaitIsThatOfTheNoticeThatNeverArrives(t *testing.T) {
 	clock.Advance(deadline + time.Minute)
 	round()
 	for i := range 4 {
-		clock.Advance(time.Minute)
-		w.Beat("taken") // comes back, and is late again
-		round()
 		if got, want := series(t, wait), float64(60*(i+1)); got != want {
-			t.Errorf("wait = %v after %d minutes, want %v", got, i+1, want)
+			t.Errorf("wait = %v, want the %v seconds since the deadline", got, want)
 		}
+		clock.Advance(time.Minute)
+		w.Beat("taken") // its notice arrives, and hides no other
+		round()
+	}
+	w.Beat("refused")
+	clock.Advance(3 * time.Minute)
+	round()
+	if got := series(t, wait); got != 180 {
+		t.Errorf("wait = %v, want the 180 seconds since the outage ended", got)
 	}
 	n.setAnswer(nil)
 	round()

@@ -53,6 +53,24 @@ func (r *record) due(now time.Time) *notice {
 	return nil
 }
 
+// wait is how long the oldest thing the service has yet to hear of this beat has
+// waited at now, counted from when it was due, also over a restart.
+func (r *record) wait(now time.Time) time.Duration {
+	var long time.Duration
+	if r.running != nil && r.overdue(now.Sub(r.since)) {
+		switch {
+		case r.running.Told != state.ToldYes:
+			long = now.Sub(r.since) - r.deadline
+		case r.repeat > 0:
+			long = max(0, now.Sub(r.remindAt))
+		}
+	}
+	if len(r.ended) > 0 {
+		long = max(long, now.Sub(r.ended[0].Observed))
+	}
+	return long
+}
+
 // before orders two beats' notices: the beat that has waited longest since its
 // last attempt goes first, then the older outage.
 func (n *notice) before(other *notice) bool {
@@ -72,16 +90,8 @@ func (s *sender) next() *notice {
 	var first *notice
 	var longest time.Duration
 	for _, r := range s.records {
-		n := r.due(now)
-		if n == nil {
-			r.waits = time.Time{}
-			continue
-		}
-		if r.waits.IsZero() {
-			r.waits = now
-		}
-		longest = max(longest, now.Sub(r.waits))
-		if first == nil || n.before(first) {
+		longest = max(longest, r.wait(now))
+		if n := r.due(now); n != nil && (first == nil || n.before(first)) {
 			first = n
 		}
 	}
@@ -214,9 +224,6 @@ func (w *Watcher) settle(n *notice, delivered bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	st := n.st
-	if delivered {
-		st.waits = time.Time{}
-	}
 	switch {
 	case n.kind != obs.KindMissing && delivered:
 		// A ping can only have added at the end.

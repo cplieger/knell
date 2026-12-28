@@ -103,9 +103,6 @@ type record struct {
 	// again means that the running outage was told under a shorter deadline, and
 	// is told once more when the one of today passes.
 	again bool
-	// waits is since when this beat has had something to tell that has not arrived,
-	// zero for nothing.
-	waits time.Time
 	// reminded means that the last attempt was a reminder, so an ended outage
 	// that waits goes next.
 	reminded bool

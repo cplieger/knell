@@ -103,7 +103,7 @@ groups:
         expr: >
           changes(knell_state_saved_timestamp_seconds[10m]) == 0
           or (
-            last_over_time(knell_state_saved_timestamp_seconds[1d])
+            present_over_time(knell_state_saved_timestamp_seconds[1d])
             unless knell_state_saved_timestamp_seconds
           ) and on (job, instance) knell_build_info
         for: 5m
