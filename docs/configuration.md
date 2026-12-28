@@ -175,7 +175,7 @@ Both ports answer a request that calls them by an IP address or `localhost`, suc
 
 ## Trusted proxies
 
-`TRUSTED_PROXIES` lists the reverse proxies in front of knell, separated by commas. An entry is the address of a proxy, such as `192.0.2.7`, or its network, such as `172.18.0.0/16`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender.
+`TRUSTED_PROXIES` lists the reverse proxies in front of knell, separated by commas. An entry is the address of a proxy, such as `192.0.2.7`, or its network, such as `172.18.0.0/16`. For those addresses knell believes the `X-Forwarded-For` header, so the `client_ip` on each access log line names the real sender, provided each proxy writes the address it saw into that header.
 
 - Unset, knell honors no forwarded header and `client_ip` is the connecting address.
 - Set it when a TLS proxy sits in front. Otherwise every access line names the proxy instead of an address you can block, and every client behind the proxy shares one failure limit. The first time a ping with a configured token comes through a proxy it does not trust, and the forwarded header names a public address, knell logs a warning. Check that the `peer` it names is your proxy before you trust it.

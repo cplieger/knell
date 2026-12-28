@@ -475,7 +475,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 		wantPosition string
 		listed       string
 	}{
-		"the other entries still apply":   {raw: "knell.internal,http://x/y", wantPosition: "positions=[2]", listed: "knell.internal"},
+		"the other entries still apply":   {raw: "knell.internal,,http://x/y", wantPosition: "positions=[3]", listed: "knell.internal"},
 		"an all-unusable list lists none": {raw: "http://x/y", wantPosition: "positions=[1]"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -92,7 +92,7 @@ Thresholds and windows are starting points. Set the churn window to your longest
 
 | Route | Method | Port | Login | Answers |
 | --- | --- | --- | --- | --- |
-| `/healthz` | `GET`, `HEAD` | `OPS_LISTEN_ADDR`, `9191` by default | none. A name in the URL has to be in `ALLOWED_HOSTS` | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}`. `HEAD` gets the status only |
+| `/healthz` | `GET`, `HEAD` | `OPS_LISTEN_ADDR`, `9191` by default | none. A name in the URL other than `localhost` has to be in `ALLOWED_HOSTS` | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}`. `HEAD` gets the status only |
 | `/readyz` | `GET`, `HEAD` | the same port | as for `/healthz` | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":[...]}`. `HEAD` gets the status only |
 | `/metrics` | `GET` | the same port | none. Keep the port on your monitoring network | Prometheus text format |
 

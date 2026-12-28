@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -694,6 +695,9 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 			}
 			if cfg.trustedEntries != tt.wantCount {
 				t.Errorf("%d entries trusted, want %d", cfg.trustedEntries, tt.wantCount)
+			}
+			if tt.wantCount > 0 && !slices.ContainsFunc(cfg.TrustedProxies(), func(p netip.Prefix) bool { return p.Contains(netip.MustParseAddr("10.0.0.5")) }) {
+				t.Errorf("trusts %v, want 10.0.0.5 among them", cfg.TrustedProxies())
 			}
 			if tt.wantCount == 0 && cfg.TrustedProxies != nil && len(cfg.TrustedProxies()) > 0 {
 				t.Errorf("trusts %v, want nobody: such a caller chooses the client_ip its 401s are logged under", cfg.TrustedProxies())
