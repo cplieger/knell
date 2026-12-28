@@ -16,7 +16,7 @@ knell tells you when a scheduled job stops running:
 - Tells you when a job misses its deadline, and again when it checks in, on your phone or in your chat.
 - Can repeat that notice while the job stays silent.
 - Reports a job that never checks in at all.
-- Keeps up to 8 outages of each job until every service you use has taken them, also over a restart.
+- Keeps up to 8 outages of each job until every service has them, also over a restart.
 - Publishes each job's state as Prometheus metrics.
 
 Each watched job is a beat. Its deadline is the longest silence allowed between two pings.
@@ -69,10 +69,10 @@ services:
 1. In Discord, open Server Settings, then Integrations, and create a webhook for the channel that should get the notices. [Where the notices go](docs/configuration.md#where-the-notices-go) lists the variables of every other service.
 2. Copy the webhook URL.
 3. Run `openssl rand -hex 16` once per job.
-4. Save the file above as `compose.yaml`. Write the line `DISCORD_WEBHOOK_URL=` with the webhook URL behind it into a file named `.env` beside it. Put one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`.
+4. Save the file above as `compose.yaml`. Put one `id:deadline` pair per job in `BEATS`, and one `id:token` line per job in `BEAT_TOKENS`. Beside it, write `DISCORD_WEBHOOK_URL=` and the webhook URL into a file named `.env`.
 5. Create the folder for knell's memory with `mkdir -p -m 700 data && sudo chown 1000:1000 data`, then run `docker compose up -d`.
-6. As the account that runs the job, create a private file with `install -m 600 /dev/null /path/to/cron-backup.header`. Write the line `Authorization: Bearer <token>` in it, with that job's own token. curl reads the header from the file, so the token stays out of the process list.
-7. End each job with the ping, and run it only when the job succeeded. On a one-line cron job, join it with `&&`. In a script, stop at any earlier failure, for example with `set -e`:
+6. As the account that runs the job, create a private file with `install -m 600 /dev/null /path/to/cron-backup.header`. Write the line `Authorization: Bearer <token>` in it, with that job's token, which so stays out of the process list.
+7. End each job with the ping, and run it only when the job succeeded. Join it to a one-line job with `&&`, and stop a script at any earlier failure, for example with `set -e`:
 
 ```sh
 backup-command && curl -fsS --retry 8 --retry-connrefused -X POST -H @/path/to/cron-backup.header http://192.0.2.10:9190/api/beats/cron-backup/ping
@@ -82,9 +82,9 @@ Replace `192.0.2.10` with the address of the host that runs knell. Run the `curl
 
 `--retry 8 --retry-connrefused` makes curl try for about four minutes. Without it, a job that pings while knell restarts is reported missing although it ran.
 
-Run `docker logs knell`. You should see a `configuration loaded` line and then `listening`. If it shows `knell exited with error` instead, its `error` field or a warning above it names the setting to fix.
+Run `docker logs knell`. You should see `configuration loaded` and then `listening`. If it shows `knell exited with error` instead, its `error` field or a warning above it names the setting to fix.
 
-When a beat goes quiet past its deadline, you get a message naming the beat, how long it has been silent, when the silence began and which knell instance saw it. When the beat pings again, a recovered message follows.
+When a beat goes quiet past its deadline, you get a message that names the beat and how long it has been silent, and another one when it pings again.
 
 ## Configuration reference
 
@@ -118,9 +118,9 @@ knell reads its settings from environment variables when it starts. An invalid v
 
 ## Security
 
-knell serves plain HTTP, so a beat's token crosses the network in cleartext on every ping, and anything that reads one ping can replay it. Put a [TLS reverse proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md) in front, or keep pings on a network you trust to the same standard. To reach knell from the internet, follow [Reaching knell from the internet](docs/hardening.md#reaching-knell-from-the-internet).
+knell serves plain HTTP, so a beat's token crosses the network in cleartext on every ping, and anything that reads one ping can replay it. Put a [TLS reverse proxy](https://github.com/cplieger/docs/blob/main/docs/reverse-proxy.md) in front, or keep pings on a network you trust. To reach knell from the internet, follow [Reaching knell from the internet](docs/hardening.md#reaching-knell-from-the-internet).
 
-A token pings only the beats its `BEAT_TOKENS` line names, so a leaked one keeps only those beats looking alive. `/healthz`, `/readyz` and `/metrics` answer on port `9191` with no token. `/metrics` lists every beat with its last ping, so publish `9191` to your monitoring network only. Set `ALLOWED_HOSTS` to the names you use to reach knell.
+A leaked token keeps only the beats of its `BEAT_TOKENS` line looking alive. `/healthz`, `/readyz` and `/metrics` answer on port `9191` with no token. `/metrics` lists every beat with its last ping, so publish `9191` to your monitoring network only. Set `ALLOWED_HOSTS` to the names you use to reach knell.
 
 The image runs as the non-root user 65534 on `scratch`, unless `user:` names another one, and no key of yours appears in a log line or an error. Of an address they show the server alone. [Security](docs/hardening.md) covers reverse proxies, `ALLOWED_HOSTS` and the hardened compose profile.
 
@@ -128,9 +128,9 @@ The image runs as the non-root user 65534 on `scratch`, unless `user:` names ano
 
 Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
 
-- A ping gets an error answer. [Answers a ping can get](docs/how-it-works.md#answers-a-ping-can-get) lists each code. The commonest are `401`, a token that is in no usable `BEAT_TOKENS` line, `403`, a token whose line does not name the beat or a `Host` missing from `ALLOWED_HOSTS`, and `404`, an id that is not in `BEATS`.
+- A ping gets an error answer. [Answers a ping can get](docs/how-it-works.md#answers-a-ping-can-get) lists each code. `401` is a token in no usable `BEAT_TOKENS` line, and `404` an id that is not in `BEATS`. `403` is a token whose line does not name the beat, or a `Host` missing from `ALLOWED_HOSTS`.
 - A ping gets `429`. knell throttles the sender's address after wrong tokens, and still records a valid ping. [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
-- A down beat that never alerts can mean that knell keeps restarting without a state folder, since each start then gives every beat a full deadline.
+- A down beat never alerts. knell may keep restarting without a state folder, and each start then gives every beat a full deadline.
 - `state.folder.unusable` in the log means that knell cannot use `/data` and forgets everything at a restart. [The state folder](docs/configuration.md#the-state-folder) lists the causes.
 - `notice failed, it will be tried again` in the log says why. [When a notice fails](docs/how-it-works.md#when-a-notice-fails) lists the reasons.
 
@@ -140,10 +140,10 @@ knell publishes Prometheus metrics on `/metrics`, on port `9191`, and writes log
 
 ## Documentation
 
-- [Configuration](docs/configuration.md) lists every setting, its limits, secret files and what stops startup.
-- [How knell works](docs/how-it-works.md) explains deadlines, notices, retries and every answer a ping can get.
-- [API reference](docs/api-reference.md) describes every API endpoint, generated from the OpenAPI document knell serves.
-- [Monitoring and alerts](docs/monitoring.md) lists the log lines, the metrics and the alert rules.
+- [Configuration](docs/configuration.md) lists every setting and its limits.
+- [How knell works](docs/how-it-works.md) explains deadlines, notices and every answer a ping can get.
+- [API reference](docs/api-reference.md) describes every API endpoint.
+- [Monitoring and alerts](docs/monitoring.md) lists log lines, metrics and alert rules.
 - [What the alerts mean](docs/alerts.md) explains eight alerts.
 - [The Grafana dashboard](docs/dashboard.md) describes each tab and how to update it.
 - [Watching your alert pipeline](docs/alert-pipeline.md) makes knell tell you when Alertmanager goes quiet.
