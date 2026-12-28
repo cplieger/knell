@@ -42,7 +42,7 @@ The image is on GitHub Container Registry and on Docker Hub as `cplieger/knell`,
 ```yaml
 services:
   knell:
-    image: ghcr.io/cplieger/knell:latest
+    image: ghcr.io/cplieger/knell:v5
     container_name: knell
     restart: unless-stopped
     # Create ./data and run "sudo chown 1000:1000 data" before the first start, or knell forgets
