@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/core/textsafe"
 )
 
 // FuzzKeptBeatTokenReachesTheVerifier pins the invariant the BEAT_TOKENS gate

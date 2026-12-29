@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/apptest/alertrules"
-	"github.com/cplieger/go/slogx"
+	"github.com/cplieger/go/core/slogx"
 )
 
 // exitCases are the ways knell exits with an error, each a child's

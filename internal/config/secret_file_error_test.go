@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/slogx/capture"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/slogx/capture"
 )
 
 // plainWebhookKey matches DISCORD_WEBHOOK_URL as a word of its own, never as

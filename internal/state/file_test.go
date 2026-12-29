@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/core/filesafe"
 )
 
 var saved = time.Date(2026, 12, 27, 20, 0, 0, 0, time.UTC)

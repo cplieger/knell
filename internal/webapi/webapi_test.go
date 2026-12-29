@@ -17,10 +17,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"

@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/slogx/capture"
 	"github.com/cplieger/knell/internal/watch"
 )
 
