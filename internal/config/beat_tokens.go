@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 )
 
 // MaxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the

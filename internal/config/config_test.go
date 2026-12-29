@@ -18,7 +18,7 @@ import (
 	"github.com/cplieger/go/envx/v3"
 	"github.com/cplieger/go/masked"
 	"github.com/cplieger/go/slogx/capture"
-	"github.com/cplieger/go/textsafe"
+	"github.com/cplieger/go/textsafe/v2"
 	"github.com/cplieger/go/webhook"
 )
 
