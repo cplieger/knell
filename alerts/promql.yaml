@@ -98,7 +98,10 @@ groups:
       # The series exists only when a state folder is mounted. knell writes at
       # least once a minute. Counting changes needs no clock on knell's side. The
       # second arm: the folder was mounted within the last day and is no longer,
-      # which also fires for a day after you take it away on purpose.
+      # which also fires for a day after you take it away on purpose. When several
+      # instances have the same `job` and `instance`, add the label that tells
+      # them apart to both `on (...)`. Without it, an instance that lost its
+      # folder stays hidden while another one still has its own.
       - alert: KnellStateNotSaved
         expr: >
           changes(knell_state_saved_timestamp_seconds[10m]) == 0

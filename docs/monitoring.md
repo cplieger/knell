@@ -87,6 +87,8 @@ Without a state folder, every restart gives each beat its full deadline again, s
 
 With several instances, point each sender at all of them, then uncomment `KnellBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `KnellBeatOverdue`. It alerts when `sum by (beat) (knell_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
 
+Instances on several hosts can have the same `instance` label, for example when each host's collector scrapes `knell:9191`. Then add the label that tells the hosts apart to both `on (job, instance)` of `KnellStateNotSaved`. Without it, an instance that lost its state folder stays hidden while another one still has its own.
+
 Thresholds and windows are starting points. Set the churn window to your longest beat deadline, match the `job` selector to your scrape config, and change the `container` selector to the label your log collector sets. Grafana Alloy's Docker log discovery sets `container` with no configuration. Promtail and other collectors may use `job` or `service`.
 
 ## Knowing the app is alive
