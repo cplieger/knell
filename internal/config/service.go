@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/ssrf/v2"
 	"github.com/cplieger/go/webhook"
 )
 
@@ -173,12 +175,19 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		if f.Kind != webhook.KindAddress {
 			continue
 		}
-		u, err := url.Parse(values[f.ID].Reveal())
+		address := values[f.ID].Reveal()
+		u, err := url.Parse(address)
 		if err != nil || u.Host == "" {
 			continue // Check says it
 		}
-		if t.ID == discord && strings.Trim(u.Path, "/") == "" {
-			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(discordKey))
+		key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
+		switch {
+		case strings.ContainsFunc(address, unseen):
+			return Service{}, fmt.Errorf("%s holds a space or a sign that does not show. Copy the address again, or type it", setBy(key))
+		case u.Scheme == "http" && onInternet(u.Hostname()):
+			return Service{}, fmt.Errorf("%s begins with http://. A server on the internet is reached with https:// alone", setBy(key))
+		case t.ID == discord && strings.Trim(u.Path, "/") == "":
+			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(key))
 		}
 		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
 	}
@@ -191,6 +200,20 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		parts[i] = refusedValue(t.ID, strings.TrimPrefix(f.Path, "values."), f.Code)
 	}
 	return Service{}, errors.New(strings.Join(parts, ". "))
+}
+
+// publicServices are never at home, whatever a name server says.
+var publicServices = []string{"discord.com", "discordapp.com", "hooks.slack.com", "ntfy.sh"}
+
+// onInternet reports whether host is surely a public server. go/webhook sends there
+// by https alone, and Reach.Home keeps its Check from saying so. Any other name may
+// lead home, which only the look-up at the send shows.
+func onInternet(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return ssrf.IsPublicAddr(addr.Unmap())
+	}
+	return slices.ContainsFunc(publicServices, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
 }
 
 // refusedValue names the variable and what is wrong with it, never its value.
