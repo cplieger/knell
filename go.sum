@@ -20,8 +20,8 @@ github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsv
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52 h1:BfVcUo2Ih1uaQ3OMtLr2OIpjK/NT1MR1U6m416CzsY4=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52/go.mod h1:N633lTbttI4MfrmKc5k866abLOAvtGAGaYQK9iBt/pc=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28 h1:VCVpfLC/QNQ2Bm8e/32l1U21+ifAflnbRAZF991zAr4=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28/go.mod h1:T2Sf1vrn1ttglJlZRi2WBLJ2gEYXGFAg55kZeEmo2Rw=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 h1:qI0JAh6eKlng4jWzTy+D7Ruxnb9n5HemgpcchdTEDjA=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29/go.mod h1:T2Sf1vrn1ttglJlZRi2WBLJ2gEYXGFAg55kZeEmo2Rw=
 github.com/cplieger/go/webhook v1.0.0-dev.13 h1:RfOa4t5E3ZVyUYMV+gWW3FSDyeS4DCfUoXlwE98hVX0=
 github.com/cplieger/go/webhook v1.0.0-dev.13/go.mod h1:J46gJgUmcXlDiQXvv6OHRfMvps9QLImwlvcXAkj0cVY=
 github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6 h1:iSKQUxVCAaSCSE9EV4ONp0Ook8E//TRSnmU72OiaxNQ=

@@ -10,7 +10,7 @@ require (
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.92
 	github.com/cplieger/go/httpwire v1.0.0-dev.119.0.20261230000413-4739d149b2c6
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.28
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29
 	github.com/cplieger/go/webhook v1.0.0-dev.13
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6
 )
