@@ -10,6 +10,7 @@ require (
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.89
 	github.com/cplieger/go/httpwire v1.0.0-dev.119.0.20261230000413-4739d149b2c6
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.7
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.27
 	github.com/cplieger/go/webhook v1.0.0-dev.8.0.20261230000413-4739d149b2c6
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6
 )
@@ -19,7 +20,6 @@ require (
 	github.com/VictoriaMetrics/metricsql v0.87.6 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.52 // indirect
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.27 // indirect
 	github.com/valyala/fastrand v1.1.0 // indirect
 	github.com/valyala/histogram v1.2.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect

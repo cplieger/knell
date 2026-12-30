@@ -106,9 +106,35 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 		"secret file missing": {
 			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY_FILE": "/" + secret}, "NOTIFY_NTFY_KEY_FILE could not be read", nil,
 		},
-		"no address":              {map[string]string{"DISCORD_WEBHOOK_URL": secret}, "DISCORD_WEBHOOK_URL is malformed", nil},
-		"no path":                 {map[string]string{"DISCORD_WEBHOOK_URL": "https://" + secret + ".example/"}, "DISCORD_WEBHOOK_URL has no path", nil},
-		"login in the address":    {map[string]string{"DISCORD_WEBHOOK_URL": "https://bob:" + secret + "@d.example/a"}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"no address":           {map[string]string{"DISCORD_WEBHOOK_URL": secret}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"no path":              {map[string]string{"DISCORD_WEBHOOK_URL": "https://" + secret + ".example/"}, "DISCORD_WEBHOOK_URL has no path", nil},
+		"login in the address": {map[string]string{"DISCORD_WEBHOOK_URL": "https://bob:" + secret + "@d.example/a"}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"http to Discord": {
+			map[string]string{"DISCORD_WEBHOOK_URL": "http://discord.com/api/webhooks/1/" + secret}, "DISCORD_WEBHOOK_URL begins with http://", nil,
+		},
+		"http to Discord's test version, beside a service that works": {
+			map[string]string{"DISCORD_WEBHOOK_URL": "http://Canary.Discord.com./api/webhooks/1/" + secret, "NOTIFY_NTFY_TOPIC": secret},
+			"DISCORD_WEBHOOK_URL begins with http://",
+			[]string{"ntfy"},
+		},
+		"http to Slack": {
+			map[string]string{"NOTIFY_SLACK_ADDRESS": "http://hooks.slack.com/services/" + secret}, "NOTIFY_SLACK_ADDRESS begins with http://", nil,
+		},
+		"http to a public address": {
+			map[string]string{"NOTIFY_GENERIC_ADDRESS": "http://1.1.1.1/" + secret}, "NOTIFY_GENERIC_ADDRESS begins with http://", nil,
+		},
+		"http to a public IPv6 address": {
+			map[string]string{"NOTIFY_GENERIC_ADDRESS": "http://[2606:4700:4700::1111]:8080/" + secret}, "NOTIFY_GENERIC_ADDRESS begins with http://", nil,
+		},
+		"sign that shows as nothing in the address": {
+			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\ufe0f/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+		},
+		"sign that does not show before the address": {
+			map[string]string{"DISCORD_WEBHOOK_URL": "\u3164" + hook + "/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+		},
+		"sign that does not show in the address": {
+			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\u200b/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+		},
 		"number that is none":     {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_THREAD": secret}, "NOTIFY_DISCORD_THREAD is refused (pattern)", nil},
 		"unknown name in a title": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_TITLE": "{{" + secret + "}}"}, "NOTIFY_DISCORD_TITLE holds a name in braces", nil},
 	} {
@@ -142,6 +168,23 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 	}
 }
 
+// A name may lead to a server at home whatever it looks like, and through a proxy a
+// public one can be reached, so only the send can judge it.
+func TestLoad_takes_http_where_a_notice_may_arrive(t *testing.T) {
+	for _, address := range []string{
+		"http://192.168.1.5:8080/hook", "http://100.64.0.7/hook", "http://[fd12::5]/hook", "http://127.0.0.1/hook",
+		"http://push/hook", "http://push.lan/hook", "http://push.example.com/hook", "http://relay.discord.com/hook", "http://ntfy.sh/hook", "http://discord.com.example.com/hook",
+	} {
+		t.Run(strings.ReplaceAll(address, "/", " "), func(t *testing.T) {
+			setService(t, map[string]string{"NOTIFY_GENERIC_ADDRESS": address})
+			cfg, err := Load(t.Context(), "")
+			if err != nil || len(cfg.LeftOut) != 0 {
+				t.Errorf("Load() = %v, left out %q, want the service on", err, cfg.LeftOut)
+			}
+		})
+	}
+}
+
 // knell watches whatever state its folder is in.
 func TestLoad_goes_on_without_a_folder_it_cannot_read(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "webhooks")
@@ -169,7 +212,7 @@ func TestLoad_keeps_a_key_as_it_is_and_names_its_file(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "url")
-	if err := os.WriteFile(file, []byte("no address"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("none"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	unsetEnv(t, "NOTIFY_GOTIFY_ADDRESS")
