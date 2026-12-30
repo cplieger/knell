@@ -172,8 +172,8 @@ func countTold(outages []state.Outage, told state.Told) int {
 	return n
 }
 
-// send makes one attempt. go/webhook's error holds the reason, the status and
-// the server, and nothing of a value, so it is safe to log.
+// send makes one attempt. go/webhook's error holds the reason, the status, the
+// server and the cause in codes, and nothing of a value, so it is safe to log.
 func (n *Notifier) send(ctx context.Context, m webhook.Message) error {
 	m.App = "knell"
 	m.Details = append(m.Details, webhook.Detail{Name: "Observer", Value: n.node})

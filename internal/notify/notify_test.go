@@ -233,6 +233,15 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 		t.Errorf("error = %q, want the reason and the status, and nothing of the path", err)
 	}
 
+	n = service(t, "discord", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"code": 50035, "message": "sentinel", "errors": {"embeds": {"0": {"description": {"_errors": [{"code": "BASE_TYPE_MAX_LENGTH", "message": "sentinel"}]}}}}}`)
+	}, nil)
+	if err := n.BeatMissing(t.Context(), "api", o); err == nil || strings.Contains(err.Error(), "sentinel") ||
+		!strings.Contains(err.Error(), "(status 400)") || !strings.HasSuffix(err.Error(), ": 50035, embeds.0.description BASE_TYPE_MAX_LENGTH") {
+		t.Errorf("error = %v, want Discord's own number and the field it blames, and none of its sentences", err)
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	n = service(t, "generic", func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // else the server does not see the client go
