@@ -19,7 +19,8 @@ import (
 )
 
 var (
-	began = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	// In another zone than UTC, which is what every notice says.
+	began = time.Date(2026, 1, 2, 5, 4, 5, 0, time.FixedZone("EET", 2*60*60))
 	seen  = began.Add(26*time.Minute + 1500*time.Millisecond)
 )
 
@@ -60,18 +61,20 @@ func TestNotifier_words_each_notice(t *testing.T) {
 	restarted.Restarted = true
 	const since = "Silence began: 2026-01-02 03:04 UTC\n"
 	for name, tc := range map[string]struct {
-		send                              func(context.Context, *Notifier) error
-		title, text, details, kind, state string
-		level                             string
+		send                       func(context.Context, *Notifier) error
+		title, text, ends, details string
+		kind, state, level         string
 	}{
 		"missing": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.BeatMissing(ctx, "db_dump", told(state.ToldNo)) },
 			title: "🚨 knell node_a: beat db_dump MISSING", text: "Nothing has pinged it in time",
+			ends:    "that anything is pinging this beat id at all.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "missing", state: "new", level: "critical",
 		},
 		"missing, after a restart of knell": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.BeatMissing(ctx, "db_dump", restarted) },
 			title: "🚨 knell node_a: beat db_dump MISSING", text: "knell was restarted during this silence",
+			ends:    "that anything is pinging this beat id at all.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "missing", state: "new", level: "critical",
 		},
 		"recovered": {
@@ -79,6 +82,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 				return n.BeatRecovered(ctx, "db_dump", told(state.ToldYes))
 			},
 			title: "✅ knell node_a: beat db_dump recovered", text: "Pings are arriving again.",
+			ends:    "The outage is over.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "recovered", state: "over", level: "info",
 		},
 		"one outage told late": {
@@ -86,7 +90,35 @@ func TestNotifier_words_each_notice(t *testing.T) {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldPerhaps)})
 			},
 			title: "🕓 knell node_a: beat db_dump outage history", text: "An earlier notice of it failed or may not have arrived",
+			ends:    "so check the service the notices go to.",
 			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: perhaps\nObserver: node_a",
+			kind:    "history", state: "new", level: "important",
+		},
+		"one outage nobody was told of": {
+			send: func(ctx context.Context, n *Notifier) error {
+				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldNo)})
+			},
+			title: "🕓 knell node_a: beat db_dump outage history", text: "No notice of it was attempted before this one",
+			ends:    "so the service is not the place to look.",
+			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: not attempted\nObserver: node_a",
+			kind:    "history", state: "new", level: "important",
+		},
+		"one outage whose start was told": {
+			send: func(ctx context.Context, n *Notifier) error {
+				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldYes)})
+			},
+			title: "🕓 knell node_a: beat db_dump outage history", text: "You were told when it began.",
+			ends:    "You were told when it began.",
+			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: yes\nObserver: node_a",
+			kind:    "history", state: "new", level: "important",
+		},
+		"several outages after a failed notice": {
+			send: func(ctx context.Context, n *Notifier) error {
+				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldPerhaps), told(state.ToldNo)})
+			},
+			title: "🕓 knell node_a: beat db_dump outage history", text: "Earlier notices failed or may not have arrived",
+			ends:    "so check the service the notices go to.",
+			details: "Outages: 2\nLongest outage: 26m1s\nLast recovered at: 2026-01-02 03:30 UTC\nTold before: 1 perhaps, 1 not attempted\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
 		},
 		"several outages told late": {
@@ -94,6 +126,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldYes), told(state.ToldNo), told(state.ToldNo)})
 			},
 			title: "🕓 knell node_a: beat db_dump outage history", text: "Their missing notices did not fail",
+			ends:    "so the service is not the place to look.",
 			details: "Outages: 3\nLongest outage: 26m1s\nLast recovered at: 2026-01-02 03:30 UTC\nTold before: 1 yes, 2 not attempted\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
 		},
@@ -111,8 +144,8 @@ func TestNotifier_words_each_notice(t *testing.T) {
 					t.Errorf("%s = %q, want %q", field, got[field], want)
 				}
 			}
-			if !strings.HasPrefix(got["text"], tc.text) {
-				t.Errorf("text = %q, want it to begin with %q", got["text"], tc.text)
+			if !strings.HasPrefix(got["text"], tc.text) || !strings.HasSuffix(got["text"], tc.ends) {
+				t.Errorf("text = %q, want it to begin with %q and to end with %q", got["text"], tc.text, tc.ends)
 			}
 		})
 	}

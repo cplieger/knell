@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
+	"github.com/cplieger/knell/internal/state"
 	"github.com/cplieger/knell/internal/watch"
 )
 
@@ -118,6 +122,45 @@ func TestWatchBeatsCarriesEveryFieldIntoTheStateMachine(t *testing.T) {
 	}
 	if beats := watchBeats(nil, 0); len(beats) != 0 {
 		t.Errorf("watchBeats(nil) = %v, want no beats", beats)
+	}
+}
+
+// TestWatchServicesSendThroughTheProxyInKnellsName gives a service whose name
+// only the proxy knows, as in a network with no other way out.
+func TestWatchServicesSendThroughTheProxyInKnellsName(t *testing.T) {
+	t.Parallel()
+
+	asked := make(chan *http.Request, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(proxy.Close)
+	at, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates, _ := webhook.Load(t.Context(), "")
+	generic, ok := templates.Get("generic")
+	if !ok {
+		t.Fatal("no template generic")
+	}
+	services := watchServices(&config.Config{
+		Node: "node_a", Proxy: http.ProxyURL(at),
+		Services: []config.Service{{
+			Template: generic, Reach: webhook.Reach{Home: true},
+			Values: webhook.Values{"address": masked.NewSecret("http://chat.invalid/hook")},
+		}},
+	})
+	if err := services[0].Notifier.BeatMissing(t.Context(), "api", state.Outage{}); err != nil {
+		t.Fatalf("the notice did not arrive through the proxy: %v", err)
+	}
+	r := <-asked
+	if r.Host != "chat.invalid" {
+		t.Errorf("the proxy was asked for %q, want chat.invalid", r.Host)
+	}
+	if got := r.UserAgent(); !strings.HasPrefix(got, "knell ") {
+		t.Errorf("User-Agent = %q, want knell's own", got)
 	}
 }
 

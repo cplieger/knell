@@ -296,6 +296,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 // The stop comes while "it is back" is on its way and the disk is slow.
 func TestAStopDuringABackNoticeKeepsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		logs := captureText(t)
 		d, n := &disk{}, &fakeNotifier{}
 		job := Beat{ID: "job", Deadline: time.Minute}
 		w := mustNew(t, []Beat{job}, n, DefaultTick, time.Now, d.memory())
@@ -309,6 +310,9 @@ func TestAStopDuringABackNoticeKeepsIt(t *testing.T) {
 		synctest.Wait()
 		cancel()
 		<-done
+		if got := logs.Text(); !strings.Contains(got, `msg="notice abandoned, shutting down" beat=job service=chat kind=recovered reminder=false outages=1 silence=2m0s retryable=true`) {
+			t.Errorf("log = %s\nwant the notice abandoned and retryable: the next knell sends it", got)
+		}
 		n.setAnswer(nil)
 		n.told()
 
