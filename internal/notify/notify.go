@@ -51,8 +51,8 @@ func New(service config.Service, node string, proxy func(*http.Request) (*url.UR
 func (n *Notifier) WarnRefused(ctx context.Context) {
 	if n.sender.Check(ctx, &n.service.Template, n.service.Values, n.service.Reach) != nil {
 		slog.Warn("notify.service.refused", "service", n.service.Template.ID,
-			"reason", "its address leads to a server on the internet by http://, or to one knell never sends to",
-			"effect", "each notice to it is refused as long as that is so. For a server on the internet, use https://")
+			"reason", "its address leads by http:// to a public IP address, which a server at home can have too, or to one knell never sends to",
+			"effect", "each notice to it is refused as long as that is so. Use https://")
 	}
 }
 
