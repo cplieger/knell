@@ -31,7 +31,7 @@ import (
 // token leaves a secret-leak guard that still passes and can never fail again.
 const (
 	testWebhookSecret = "verysecrettoken"
-	testWebhookURL    = "https://discord.example/api/webhooks/1234567890/" + testWebhookSecret
+	testWebhookURL    = "https://127.0.0.1:9/api/webhooks/1234567890/" + testWebhookSecret
 	// testBrokenWebhookURL is one the config gate refuses, with the same secret.
 	testBrokenWebhookURL = "https://knell:" + testWebhookSecret + "@discord.example/api/webhooks/1234567890"
 	// testBeatToken is the required beat credential every boot test configures.

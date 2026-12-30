@@ -221,6 +221,8 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	// The verdict's owner starts only now, so knell reads unhealthy until both
 	// listeners are bound, and each loop's lease counts from here.
 	go func() { _ = loops.Run(ctx) }()
+	// No start waits for a name server.
+	go warnRefused(ctx, &cfg)
 
 	watchResult := make(chan error, 1)
 	watcherDone := make(chan struct{})
@@ -377,6 +379,13 @@ func watchServices(cfg *config.Config) []watch.Service {
 		services = append(services, watch.Service{Name: name})
 	}
 	return services
+}
+
+// warnRefused warns of each service whose address refuses every notice as it stands.
+func warnRefused(ctx context.Context, cfg *config.Config) {
+	for _, s := range cfg.Services {
+		notify.New(s, cfg.Node, cfg.Proxy).WarnRefused(ctx)
+	}
 }
 
 // classifyServeError turns httpserver.Run's outcome into run's own contract, so

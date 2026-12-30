@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/state"
@@ -146,6 +149,31 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			}
 			if !strings.HasPrefix(got["text"], tc.text) || !strings.HasSuffix(got["text"], tc.ends) {
 				t.Errorf("text = %q, want it to begin with %q and to end with %q", got["text"], tc.text, tc.ends)
+			}
+		})
+	}
+}
+
+// The address is one no message is ever sent to, given as a number, so no name is
+// looked up.
+func TestNotifier_warns_of_an_address_that_refuses_every_notice(t *testing.T) {
+	never := webhook.Values{"address": masked.NewSecret("http://169.254.1.1/sentinel")}
+	for name, tc := range map[string]struct {
+		values webhook.Values
+		want   int
+	}{
+		"a server at home":  {values: nil, want: 0},
+		"one never sent to": {values: never, want: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := service(t, "generic", func(http.ResponseWriter, *http.Request) { t.Error("the look-up reached the server") }, tc.values)
+			logs := capture.Default(t)
+			n.WarnRefused(t.Context())
+			if got := logs.CountLevel(slog.LevelWarn, "notify.service.refused"); got != tc.want {
+				t.Errorf("%d warnings, want %d", got, tc.want)
+			}
+			if got := fmt.Sprint(logs.Records()); strings.Contains(got, "sentinel") {
+				t.Errorf("the log shows the address: %s", got)
 			}
 		})
 	}
