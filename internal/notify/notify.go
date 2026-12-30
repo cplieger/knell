@@ -46,13 +46,13 @@ func New(service config.Service, node string, proxy func(*http.Request) (*url.UR
 }
 
 // WarnRefused looks up where the service's address leads, which may take SendBudget,
-// and logs one warning when every notice to it would be refused. The service stays
+// and logs one warning when each notice to it would be refused now. The service stays
 // on: a name may lead elsewhere later, as after a power cut.
 func (n *Notifier) WarnRefused(ctx context.Context) {
 	if n.sender.Check(ctx, &n.service.Template, n.service.Values, n.service.Reach) != nil {
 		slog.Warn("notify.service.refused", "service", n.service.Template.ID,
-			"reason", "its address leads to a server on the internet, which knell reaches by https:// alone, or to one it never sends to",
-			"effect", "every notice to it fails until the address, or where it leads, is another")
+			"reason", "its address leads to a server on the internet by http://, or to one knell never sends to",
+			"effect", "each notice to it is refused as long as that is so. For a server on the internet, use https://")
 	}
 }
 
