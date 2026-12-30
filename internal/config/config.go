@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/slogx"
 )
 
 // maxBeats caps how many beats one instance will watch, keeping the metric

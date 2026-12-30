@@ -13,9 +13,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cplieger/go/envx/v3"
-	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/webhook"
 )
 

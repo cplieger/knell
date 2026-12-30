@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/masked"
+	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/state"

@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/core/errcode"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/textsafe"
 	"github.com/cplieger/knell/internal/obs"
 	"github.com/cplieger/knell/internal/watch"
 )
@@ -151,8 +151,8 @@ func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 		// 429 must not wait on it.
 		go g.warnUntrustedProxy(res, v)
 		g.throttled(r.PathValue("id"), v, entry)
-		// httpwire rounds the header up to whole seconds already; the floor
-		// gives retry_after_ms the same one-second minimum, as rate_limited has.
+		// httpwire rounds the header up to whole seconds; the floor gives
+		// retry_after_ms the same one-second minimum.
 		return refuse(&httpwire.Error{Code: codeFailureThrottle, Message: "too many failed beat token attempts", RetryAfter: max(wait, time.Second)}, "")
 	}
 	g.warnUntrustedProxy(res, v)

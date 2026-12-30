@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/envx/v3"
+	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/go/masked"
-	"github.com/cplieger/go/textsafe"
 )
 
 // MaxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
