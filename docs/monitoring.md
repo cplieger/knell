@@ -51,6 +51,8 @@ One refusal is missing from it by design. A request whose headers exceed the 870
 
 knell writes logfmt to standard error, so `docker logs knell` and any Docker log collector read it with no configuration. Go renders the level in capitals, `level=ERROR`. At startup it logs one `watching beat` line per beat, one `configuration loaded` line with the settings it runs with and then `listening`.
 
+A notice that does not arrive logs `notice failed, it will be tried again`. Its `error` field names the reason, the status and the server. Behind them it has what the service or the proxy gives as the cause, such as `webhook: rejected (status 400) at discord.com: 50035, embeds.0.description BASE_TYPE_MAX_LENGTH`. The number and the field are Discord's own, and its [list of error codes](https://discord.com/developers/docs/topics/opcodes-and-status-codes#json) explains them.
+
 Every line about a notice that failed or was lost carries a `retryable` field. `retryable=true` means that knell tries it again, also after a restart when it has a state folder. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
 
 The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
