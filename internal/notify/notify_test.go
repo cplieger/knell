@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/state"
@@ -240,6 +242,16 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 	if err := n.BeatMissing(t.Context(), "api", o); err == nil || strings.Contains(err.Error(), "sentinel") ||
 		!strings.Contains(err.Error(), "(status 400)") || !strings.HasSuffix(err.Error(), ": 50035, embeds.0.description BASE_TYPE_MAX_LENGTH") {
 		t.Errorf("error = %v, want Discord's own number and the field it blames, and none of its sentences", err)
+	}
+
+	n = service(t, "generic", func(w http.ResponseWriter, _ *http.Request) {
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.(*net.TCPConn).SetLinger(0) // the close is a reset then
+			_ = c.Close()
+		}
+	}, nil)
+	if err := n.BeatMissing(t.Context(), "api", o); httpclient.CauseWord(err) != "reset" {
+		t.Errorf("error = %v with the word %q, want one that says the connection was cut", err, httpclient.CauseWord(err))
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
