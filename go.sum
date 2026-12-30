@@ -14,8 +14,8 @@ github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93 h1:ThvfmpJv0b1S27Tw/XFOdzoegO
 github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93/go.mod h1:PmJP7u4xHbdfAPmr7fTjMAUcy5nd6fppRKMbd2ETX8k=
 github.com/cplieger/go/httpwire v1.0.0-dev.119.0.20261230000413-4739d149b2c6 h1:M/2yxs7ZHSWyIpqBAPvnSUtvlfc6gIwmu4CvVC8IKwY=
 github.com/cplieger/go/httpwire v1.0.0-dev.119.0.20261230000413-4739d149b2c6/go.mod h1:SM6ks5b+jW9f4VnsRub3uY56KL3aflAuGFSd0tbKXWE=
-github.com/cplieger/go/measure/v3 v3.0.0-dev.7 h1:RfMixd4yWEJDNUijVtHdhZvq2yB7PexVWJ21cq3mDiA=
-github.com/cplieger/go/measure/v3 v3.0.0-dev.7/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
+github.com/cplieger/go/measure/v3 v3.0.0-dev.8 h1:gnP0LcuozggCzcMtRmR9nJjCB8sqJOwCmUiJpkG7xw8=
+github.com/cplieger/go/measure/v3 v3.0.0-dev.8/go.mod h1:eaRTrJbcxUd/CtwKxNTVoJ4c3O30mNc/wJmQsSNGUmA=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4 h1:mhhQ31OTDZ/XhY/z+pepKWC8QNLAUsvLiO3VBbFcNPw=
 github.com/cplieger/go/proxyrule v1.0.0-dev.4/go.mod h1:6kvFtOfgxOIicJN5KVXHPhiNZkIGzOVCkYhJaFJkPAc=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52 h1:BfVcUo2Ih1uaQ3OMtLr2OIpjK/NT1MR1U6m416CzsY4=
