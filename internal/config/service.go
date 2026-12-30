@@ -184,7 +184,7 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		switch {
 		case strings.ContainsFunc(address, unseen):
 			return Service{}, fmt.Errorf("%s holds a space or a sign that does not show. Copy the address again, or type it", setBy(key))
-		case u.Scheme == "http" && onInternet(u.Hostname()):
+		case u.Scheme == "http" && neverByHTTP(u.Hostname()):
 			return Service{}, fmt.Errorf("%s begins with http://. A server on the internet is reached with https:// alone", setBy(key))
 		case t.ID == discord && strings.Trim(u.Path, "/") == "":
 			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(key))
@@ -202,18 +202,18 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 	return Service{}, errors.New(strings.Join(parts, ". "))
 }
 
-// publicServices are never at home, whatever a name server says.
-var publicServices = []string{"discord.com", "discordapp.com", "hooks.slack.com", "ntfy.sh"}
+// httpsOnly are services that answer http with a redirect, which go/webhook never follows.
+var httpsOnly = []string{"discord.com", "discordapp.com", "hooks.slack.com"}
 
-// onInternet reports whether host is surely a public server. go/webhook sends there
-// by https alone, and Reach.Home keeps its Check from saying so. Any other name may
-// lead home, which only the look-up at the send shows.
-func onInternet(host string) bool {
+// neverByHTTP reports whether no notice can reach host by http: go/webhook refuses a
+// public address, and Reach.Home keeps its Check from saying so. Any other name may
+// lead home, or go through a proxy, which only the send shows.
+func neverByHTTP(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return ssrf.IsPublicAddr(addr.Unmap())
 	}
-	return slices.ContainsFunc(publicServices, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
+	return slices.ContainsFunc(httpsOnly, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
 }
 
 // refusedValue names the variable and what is wrong with it, never its value.

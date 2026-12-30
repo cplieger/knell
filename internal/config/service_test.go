@@ -120,9 +120,6 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 		"http to Slack": {
 			map[string]string{"NOTIFY_SLACK_ADDRESS": "http://hooks.slack.com/services/" + secret}, "NOTIFY_SLACK_ADDRESS begins with http://", nil,
 		},
-		"http to ntfy.sh": {
-			map[string]string{"NOTIFY_NTFY_ADDRESS": "http://ntfy.sh", "NOTIFY_NTFY_TOPIC": secret}, "NOTIFY_NTFY_ADDRESS begins with http://", nil,
-		},
 		"http to a public address": {
 			map[string]string{"NOTIFY_GENERIC_ADDRESS": "http://1.1.1.1/" + secret}, "NOTIFY_GENERIC_ADDRESS begins with http://", nil,
 		},
@@ -165,12 +162,12 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 	}
 }
 
-// A name may lead to a server at home whatever it looks like, so only the send can
-// judge it.
-func TestLoad_takes_http_where_the_server_may_be_at_home(t *testing.T) {
+// A name may lead to a server at home whatever it looks like, and through a proxy a
+// public one can be reached, so only the send can judge it.
+func TestLoad_takes_http_where_a_notice_may_arrive(t *testing.T) {
 	for _, address := range []string{
 		"http://192.168.1.5:8080/hook", "http://100.64.0.7/hook", "http://[fd12::5]/hook", "http://127.0.0.1/hook",
-		"http://push/hook", "http://push.lan/hook", "http://push.example.com/hook", "http://notdiscord.com/hook", "http://ntfy.sh.example.com/hook",
+		"http://push/hook", "http://push.lan/hook", "http://push.example.com/hook", "http://notdiscord.com/hook", "http://ntfy.sh/hook", "http://discord.com.example.com/hook",
 	} {
 		t.Run(strings.ReplaceAll(address, "/", " "), func(t *testing.T) {
 			setService(t, map[string]string{"NOTIFY_GENERIC_ADDRESS": address})
