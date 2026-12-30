@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -262,5 +263,15 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 	}, nil)
 	if err := n.BeatMissing(ctx, "api", o); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want one that is context.Canceled: knell is stopping", err)
+	}
+}
+
+func TestRefused_is_no_stop_of_knell(t *testing.T) {
+	inner := &refused{error: fmt.Errorf("webhook: unreachable: %w", context.Canceled)}
+	if errors.Is(inner, context.Canceled) {
+		t.Error("a send that the transport gave up reads as a stop of knell")
+	}
+	if err := (&refused{error: fmt.Errorf("webhook: unreachable: %w", syscall.ECONNREFUSED)}); httpclient.CauseWord(err) != "refused" {
+		t.Errorf("the word of %v = %q, want refused", err, httpclient.CauseWord(err))
 	}
 }
