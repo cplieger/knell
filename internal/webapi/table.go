@@ -45,6 +45,7 @@ func Table() *httpwire.Table {
 			Name: "beats.ping", Method: http.MethodPost, Path: "/beats/{id}/ping",
 			Summary: "Record a ping",
 			Description: "Records that the beat's job ran, which re-arms its deadline. " +
+				"A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. " +
 				"Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. " +
 				"The body is ignored and never read. " +
 				"A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. " +

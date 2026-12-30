@@ -155,7 +155,7 @@ A beat is one watched job; a ping records that the job ran.
 
 Record a ping
 
-Records that the beat's job ran, which re-arms its deadline. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.
+Records that the beat's job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to\: a repeat only re-arms the deadline once more. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.
 
 Access\: an API key
 
