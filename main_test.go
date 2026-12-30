@@ -155,12 +155,16 @@ func TestWatchServicesSendThroughTheProxyInKnellsName(t *testing.T) {
 	if err := services[0].Notifier.BeatMissing(t.Context(), "api", state.Outage{}); err != nil {
 		t.Fatalf("the notice did not arrive through the proxy: %v", err)
 	}
-	r := <-asked
-	if r.Host != "chat.invalid" {
-		t.Errorf("the proxy was asked for %q, want chat.invalid", r.Host)
-	}
-	if got := r.UserAgent(); !strings.HasPrefix(got, "knell ") {
-		t.Errorf("User-Agent = %q, want knell's own", got)
+	select {
+	case r := <-asked:
+		if r.Host != "chat.invalid" {
+			t.Errorf("the proxy was asked for %q, want chat.invalid", r.Host)
+		}
+		if got := r.UserAgent(); !strings.HasPrefix(got, "knell ") {
+			t.Errorf("User-Agent = %q, want knell's own", got)
+		}
+	default:
+		t.Error("the notice arrived, and not through the proxy")
 	}
 }
 

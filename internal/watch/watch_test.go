@@ -250,7 +250,7 @@ func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 }
 
 // pingingLog pings a beat before it writes a line, as a job does while a log
-// driver is stalled.
+// driver is stalled. A line written under the watcher's lock would never end here.
 type pingingLog struct {
 	slog.Handler
 	ping func()
@@ -279,15 +279,7 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	if got := logs.Text(); strings.Contains(got, "dropped") {
 		t.Errorf("the ping itself logged the loss, so a stalled log driver would hold it up: %s", got)
 	}
-	slog.SetDefault(slog.New(pingingLog{Handler: slog.Default().Handler(), ping: func() {
-		pinged := make(chan struct{})
-		go func() { w.Beat("full-list"); close(pinged) }()
-		select {
-		case <-pinged:
-		case <-time.After(5 * time.Second):
-			t.Error("a ping waits for a log line to be written")
-		}
-	}}))
+	slog.SetDefault(slog.New(pingingLog{Handler: slog.Default().Handler(), ping: func() { w.Beat("full-list") }}))
 	w.observeBeats()
 	if got := logs.Text(); !strings.Contains(got, "the newest is dropped") ||
 		!strings.Contains(got, "silence=19m0s since=2026-07-23T13:56:00.000Z recovered=2026-07-23T14:15:00.000Z retryable=false") {
