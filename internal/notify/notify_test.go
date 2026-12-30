@@ -8,14 +8,17 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/webhook"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/state"
@@ -242,6 +245,16 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 		t.Errorf("error = %v, want Discord's own number and the field it blames, and none of its sentences", err)
 	}
 
+	n = service(t, "generic", func(w http.ResponseWriter, _ *http.Request) {
+		if c, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = c.(*net.TCPConn).SetLinger(0) // the close is a reset then
+			_ = c.Close()
+		}
+	}, nil)
+	if err := n.BeatMissing(t.Context(), "api", o); httpclient.CauseWord(err) != "reset" {
+		t.Errorf("error = %v with the word %q, want one that says the connection was cut", err, httpclient.CauseWord(err))
+	}
+
 	ctx, cancel := context.WithCancel(t.Context())
 	n = service(t, "generic", func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // else the server does not see the client go
@@ -250,5 +263,15 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 	}, nil)
 	if err := n.BeatMissing(ctx, "api", o); !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want one that is context.Canceled: knell is stopping", err)
+	}
+}
+
+func TestRefused_is_no_stop_of_knell(t *testing.T) {
+	inner := &refused{error: fmt.Errorf("webhook: unreachable: %w", context.Canceled)}
+	if errors.Is(inner, context.Canceled) {
+		t.Error("a send that the transport gave up reads as a stop of knell")
+	}
+	if err := (&refused{error: fmt.Errorf("webhook: unreachable: %w", syscall.ECONNREFUSED)}); httpclient.CauseWord(err) != "refused" {
+		t.Errorf("the word of %v = %q, want refused", err, httpclient.CauseWord(err))
 	}
 }

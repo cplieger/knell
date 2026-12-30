@@ -22,6 +22,7 @@ import (
 
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/knell/internal/config"
 	"github.com/cplieger/knell/internal/notify"
@@ -126,7 +127,7 @@ func run(args []string, stderr io.Writer) error {
 
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
-	levelVar := slogx.Setup(slogx.Options{Output: stderr})
+	levelVar := slogx.Setup(slogx.Options{Output: stderr, Cause: httpclient.CauseWord})
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.

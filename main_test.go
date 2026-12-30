@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +243,21 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 	}
 	if _, reported := rec.AttrValue("configuration loaded", "beat_auth"); reported {
 		t.Errorf("startup summary carries a beat_auth attr: %v; the token is required, so the attr reports no state and only gives a future edit a place to render the value", rec.Records())
+	}
+}
+
+// A refused setting ends run after it has installed the log handler.
+func TestRunLogsTheCauseOfAFailedCall(t *testing.T) {
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	t.Setenv("https_proxy", "socks4://proxy.internal:1080")
+	capture.Default(t)
+	var out bytes.Buffer
+	if err := run(nil, &out); err == nil {
+		t.Fatal("Setup: run() = nil with a proxy setting it cannot use")
+	}
+	slog.Warn("notice failed", "error", &url.Error{Op: "Post", URL: "http://127.0.0.1:1/", Err: syscall.ECONNREFUSED})
+	if !strings.Contains(out.String(), " cause=refused") {
+		t.Errorf("the log does not name the cause:\n%s", out.String())
 	}
 }
 

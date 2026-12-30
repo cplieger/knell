@@ -5,6 +5,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -193,5 +194,13 @@ type refused struct {
 	after time.Duration
 }
 
-func (r *refused) Unwrap() error             { return r.error }
 func (r *refused) RetryAfter() time.Duration { return r.after }
+
+// Unwrap hides a context.Canceled from inside the transport: to the caller that is
+// knell's own stop, which send reports by itself.
+func (r *refused) Unwrap() error {
+	if errors.Is(r.error, context.Canceled) {
+		return nil
+	}
+	return r.error
+}
