@@ -138,6 +138,12 @@ func notifyValues(fields map[string]notifyField) (values map[string]webhook.Valu
 // page: spaces and signs that do not print. A key keeps them, they may be its own.
 func unseen(c rune) bool { return c == ' ' || !unicode.IsPrint(c) }
 
+// unseenInside is unseen with the signs that count as printing and still show as
+// nothing, such as a variation selector.
+func unseenInside(c rune) bool {
+	return unseen(c) || unicode.In(c, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
 // unknownVariables names each variable that looks like a field's and is none, and
 // returns the services among them whose own template is broken.
 func unknownVariables(fields map[string]notifyField, broken []string) (leftOut []string) {
@@ -176,14 +182,15 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 			continue
 		}
 		address := values[f.ID].Reveal()
+		key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
+		if strings.ContainsFunc(address, unseenInside) {
+			return Service{}, fmt.Errorf("%s holds a space or a sign that does not show. Copy the address again. If the sign belongs to it, write it percent-encoded", setBy(key))
+		}
 		u, err := url.Parse(address)
 		if err != nil || u.Host == "" {
 			continue // Check says it
 		}
-		key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
 		switch {
-		case strings.ContainsFunc(address, unseen):
-			return Service{}, fmt.Errorf("%s holds a space or a sign that does not show. Copy the address again, or type it", setBy(key))
 		case u.Scheme == "http" && neverByHTTP(u.Hostname()):
 			return Service{}, fmt.Errorf("%s begins with http://. A server on the internet is reached with https:// alone", setBy(key))
 		case t.ID == discord && strings.Trim(u.Path, "/") == "":
@@ -202,8 +209,8 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 	return Service{}, errors.New(strings.Join(parts, ". "))
 }
 
-// httpsOnly are services that answer http with a redirect, which go/webhook never follows.
-var httpsOnly = []string{"discord.com", "discordapp.com", "hooks.slack.com"}
+// httpsOnly answer http with a redirect, which go/webhook never follows.
+var httpsOnly = []string{"discord.com", "canary.discord.com", "ptb.discord.com", "discordapp.com", "hooks.slack.com"}
 
 // neverByHTTP reports whether no notice can reach host by http: go/webhook refuses a
 // public address, and Reach.Home keeps its Check from saying so. Any other name may
@@ -213,7 +220,7 @@ func neverByHTTP(host string) bool {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return ssrf.IsPublicAddr(addr.Unmap())
 	}
-	return slices.ContainsFunc(httpsOnly, func(s string) bool { return host == s || strings.HasSuffix(host, "."+s) })
+	return slices.Contains(httpsOnly, host)
 }
 
 // refusedValue names the variable and what is wrong with it, never its value.

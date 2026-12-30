@@ -126,6 +126,12 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 		"http to a public IPv6 address": {
 			map[string]string{"NOTIFY_GENERIC_ADDRESS": "http://[2606:4700:4700::1111]:8080/" + secret}, "NOTIFY_GENERIC_ADDRESS begins with http://", nil,
 		},
+		"sign that shows as nothing in the address": {
+			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\ufe0f/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+		},
+		"sign that does not show before the address": {
+			map[string]string{"DISCORD_WEBHOOK_URL": "\u3164" + hook + "/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+		},
 		"sign that does not show in the address": {
 			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\u200b/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
 		},
@@ -167,7 +173,7 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 func TestLoad_takes_http_where_a_notice_may_arrive(t *testing.T) {
 	for _, address := range []string{
 		"http://192.168.1.5:8080/hook", "http://100.64.0.7/hook", "http://[fd12::5]/hook", "http://127.0.0.1/hook",
-		"http://push/hook", "http://push.lan/hook", "http://push.example.com/hook", "http://notdiscord.com/hook", "http://ntfy.sh/hook", "http://discord.com.example.com/hook",
+		"http://push/hook", "http://push.lan/hook", "http://push.example.com/hook", "http://relay.discord.com/hook", "http://ntfy.sh/hook", "http://discord.com.example.com/hook",
 	} {
 		t.Run(strings.ReplaceAll(address, "/", " "), func(t *testing.T) {
 			setService(t, map[string]string{"NOTIFY_GENERIC_ADDRESS": address})
@@ -206,7 +212,7 @@ func TestLoad_keeps_a_key_as_it_is_and_names_its_file(t *testing.T) {
 	}
 
 	file := filepath.Join(t.TempDir(), "url")
-	if err := os.WriteFile(file, []byte("no address"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte("none"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	unsetEnv(t, "NOTIFY_GOTIFY_ADDRESS")
