@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -221,6 +222,7 @@ func TestTheBeatThatHasWaitedLongestGoesFirst(t *testing.T) {
 }
 
 func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
+	logs := captureText(t)
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline, Repeat: time.Hour})
 	clock.Advance(11 * time.Minute)
 	_ = w.senders[0].sendDue(t.Context())
@@ -230,16 +232,33 @@ func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 	clock.Advance(time.Second)
 	n.setAnswer(refuse())
 	_ = w.senders[0].sendDue(t.Context())
+	n.setAnswer(func(sent) error { return context.Canceled })
+	_ = w.senders[0].sendDue(t.Context())
+	if got := logs.Text(); !strings.Contains(got, `msg="notice abandoned, shutting down" beat=a service=chat kind=missing reminder=true outages=1 silence=1h11m0s retryable=true`) {
+		t.Errorf("log = %s\nwant an abandoned reminder that is no lost notice", got)
+	}
 	n.setAnswer(nil)
 	clock.Advance(time.Minute)
 	_ = w.senders[0].sendDue(t.Context())
-	n.expect(t, "missing a 1h11m0s", "missing a 1h12m0s")
+	n.expect(t, "missing a 1h11m0s", "missing a 1h11m0s", "missing a 1h12m0s")
 	clock.Advance(time.Hour - time.Second)
 	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t)
 	w.Beat("a")
 	_ = w.senders[0].sendDue(t.Context())
 	n.expect(t, "recovered a 2h11m59s")
+}
+
+// pingingLog pings a beat before it writes a line, as a job does while a log
+// driver is stalled. A line written under the watcher's lock would never end here.
+type pingingLog struct {
+	slog.Handler
+	ping func()
+}
+
+func (l pingingLog) Handle(ctx context.Context, r slog.Record) error {
+	l.ping()
+	return l.Handler.Handle(ctx, r)
 }
 
 func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
@@ -260,9 +279,21 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	if got := logs.Text(); strings.Contains(got, "dropped") {
 		t.Errorf("the ping itself logged the loss, so a stalled log driver would hold it up: %s", got)
 	}
+	slog.SetDefault(slog.New(pingingLog{Handler: slog.Default().Handler(), ping: func() { w.Beat("full-list") }}))
 	w.observeBeats()
-	if got := logs.Text(); !strings.Contains(got, "the newest is dropped") || !strings.Contains(got, "silence=19m0s") || !strings.Contains(got, "retryable=false") {
-		t.Errorf("log of a lost outage = %q, want the newest outage's silence and retryable=false", got)
+	if got := logs.Text(); !strings.Contains(got, "the newest is dropped") ||
+		!strings.Contains(got, "silence=19m0s since=2026-07-23T13:56:00.000Z recovered=2026-07-23T14:15:00.000Z retryable=false") {
+		t.Errorf("log of a lost outage = %q, want the newest outage's silence, its two times and retryable=false", got)
+	}
+	clock.Advance(deadline + time.Minute)
+	w.Beat("full-list")
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := w.Run(stopped); err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+	if got := strings.Count(logs.Text(), "the newest is dropped"); got != 2 {
+		t.Errorf("%d lines of lost outages after a stop, want 2: the last one was lost right before it", got)
 	}
 	n.setAnswer(nil)
 	n.told()
