@@ -6,6 +6,7 @@ package notify
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,7 +20,7 @@ import (
 )
 
 // SendBudget is the time limit of one delivery, which is go/webhook's own.
-const SendBudget = 10 * time.Second
+const SendBudget = webhook.SendTimeout
 
 // userAgent names knell to the service: some refuse a request without one.
 const userAgent = "knell (https://github.com/cplieger/knell)"
@@ -41,6 +42,17 @@ func New(service config.Service, node string, proxy func(*http.Request) (*url.UR
 		sender:  webhook.NewSender(webhook.Config{Proxy: proxy, UserAgent: userAgent}),
 		service: service,
 		node:    node,
+	}
+}
+
+// WarnRefused looks up where the service's address leads, which may take SendBudget,
+// and logs one warning when every notice to it would be refused. The service stays
+// on: a name may lead elsewhere later, as after a power cut.
+func (n *Notifier) WarnRefused(ctx context.Context) {
+	if n.sender.Check(ctx, &n.service.Template, n.service.Values, n.service.Reach) != nil {
+		slog.Warn("notify.service.refused", "service", n.service.Template.ID,
+			"reason", "its address leads to a server on the internet, which knell reaches by https:// alone, or to one it never sends to",
+			"effect", "every notice to it fails until the address, or where it leads, is another")
 	}
 }
 

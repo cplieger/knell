@@ -465,6 +465,26 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
+// TestRunWarnsOfAServiceThatRefusesEveryNotice gives knell an address it never
+// sends to: it starts, stays healthy and says so.
+func TestRunWarnsOfAServiceThatRefusesEveryNotice(t *testing.T) {
+	// Serial (no t.Parallel): t.Setenv, a process-global slog default, a
+	// process-wide signal.
+	_, opsAddr := prepareLifecycleRun(t, "refused-service")
+	t.Setenv("NOTIFY_GENERIC_ADDRESS", "http://169.254.1.1/sentinel")
+	logs := &runLog{}
+	r := startLifecycleRun(t, logs)
+	waitForHealthyWithin(t, opsAddr, 10*time.Second)
+	waitForLogWithin(t, logs, "msg=notify.service.refused service=generic", 10*time.Second)
+	if strings.Contains(logs.String(), "sentinel") {
+		t.Errorf("the log shows the address: %s", logs)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("signalling self: %v", err)
+	}
+	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
+}
+
 // TestRunStartsPastAnUnusableAllowedHostsEntry pins what run() does with an
 // ALLOWED_HOSTS entry no Host can match: it starts, logs the entry's position
 // and never its text, and both listeners keep the gate engaged on what is left.
