@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	fileName   = "state.json"
-	brokenName = fileName + ".broken"
-	lockName   = "state.lock"
+	fileName = "state.json"
+	lockName = "state.lock"
 	// maxFileBytes is far above the largest file 64 beats and a hundred services
 	// can make.
 	maxFileBytes = 16 << 20
@@ -91,10 +90,11 @@ func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 	if err == nil || errors.Is(err, errNewer) {
 		return beats, err
 	}
-	if renameErr := f.root.Rename(fileName, brokenName); renameErr != nil {
-		return nil, fmt.Errorf("setting a broken file aside: %w", filesafe.ReduceOSError(renameErr))
+	aside, moveErr := filesafe.MoveAsideInRoot(f.root, fileName)
+	if moveErr != nil {
+		return nil, fmt.Errorf("setting a broken file aside: %w", moveErr)
 	}
-	slog.Error("state.file.broken", "reason", err.Error(), "set_aside_as", brokenName)
+	slog.Error("state.file.broken", "reason", err.Error(), "file", fileName, "set_aside_as", aside)
 	return nil, nil
 }
 
