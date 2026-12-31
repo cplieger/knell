@@ -57,7 +57,7 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 		restored int
 		saves    bool
 	}{
-		"none":     {dir: filepath.Join(t.TempDir(), "absent"), log: "level=INFO msg=state.folder.absent"},
+		"none":     {dir: filepath.Join(t.TempDir(), "absent"), log: "level=WARN msg=state.folder.absent"},
 		"good":     {dir: good, log: "level=INFO msg=state.restored", restored: 1, saves: true},
 		"unusable": {dir: newer, log: "level=ERROR msg=state.folder.unusable"},
 	} {
