@@ -7,7 +7,7 @@ require (
 	github.com/cplieger/go/core v1.0.0-dev.17
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.54
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.95
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.96
 	github.com/cplieger/go/httpwire v1.0.0-dev.134
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.30
