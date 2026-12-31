@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -161,8 +162,9 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	}()
 
 	cfg, err := loadConfig(ctx, filepath.Join(stateDir, templateFolder))
+	err = startFault(err)
 	if err != nil {
-		return fmt.Errorf("configuration: %w", err)
+		return err
 	}
 	levelVar.Set(cfg.LogLevel)
 	logConfig(&cfg)
@@ -282,20 +284,32 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
 }
 
-// openMemory reads what an earlier knell knew. Only another knell on the folder
-// stops the start, since both would tell of everything: a knell that cannot
-// remember still watches.
+// startFault is why knell cannot start: a wrong configuration, nothing mounted
+// at stateDir, or both. The folder comes first, because templates of the
+// operator's own lie in it, and a service whose template is missing is unknown.
+func startFault(configuration error) error {
+	if configuration != nil {
+		configuration = fmt.Errorf("configuration: %w", configuration)
+	}
+	if _, err := os.Stat(stateDir); !errors.Is(err, fs.ErrNotExist) {
+		return configuration
+	}
+	folder := fmt.Errorf("nothing is mounted at %s, so knell would forget every outage at a restart. "+
+		"Add ./data:%s to the volumes of knell in your compose file, and give that folder to the user the container runs as", stateDir, stateDir)
+	if configuration == nil {
+		return folder
+	}
+	return fmt.Errorf("%w. %w", folder, configuration)
+}
+
+// openMemory reads what an earlier knell knew. Another knell on the folder stops
+// the start, since both would tell of everything. A folder that cannot be used
+// does not: knell watches without it.
 func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), err error) {
 	file, restored, err := state.Open(ctx, stateDir)
-	if errors.Is(err, state.ErrNoFolder) {
-		slog.Warn("state.folder.absent", "folder", stateDir,
-			"effect", "knell watches but forgets everything at a restart, so it can tell you of one outage twice", "fix", "mount a folder there")
-		return watch.Memory{}, func() {}, nil
-	}
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
 		return watch.Memory{}, nil, fmt.Errorf("another knell runs on the folder %s. Give each knell a folder of its own", stateDir)
 	}
-	obs.InitState()
 	if err != nil {
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "knell watches but forgets everything at a restart", "error", err)
 		return watch.Memory{}, file.Close, nil

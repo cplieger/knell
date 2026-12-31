@@ -86,7 +86,6 @@ func fixedState() {
 	RecordNotificationSent("discord", KindMissing)
 	RecordNotificationSent("discord", KindRecovered)
 	RecordNotificationFailed("ntfy", KindHistory)
-	InitState()
 	RecordStateSaved(start)
 	RecordPreRouteRefusal(RefusalHostNotAllowed)
 	RecordAuthFailure(AuthInvalidToken)

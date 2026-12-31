@@ -68,7 +68,7 @@ knell_notifications_oldest_wait_seconds{service="ntfy"} 0
 # HELP knell_build_info Always 1; the version label is the version of the running knell build.
 # TYPE knell_build_info gauge
 knell_build_info{version="v1.2.3-dev.4"} 1
-# HELP knell_state_saved_timestamp_seconds Unix timestamp of the last successful write of the state file, 0 before the first; absent when no state folder is mounted.
+# HELP knell_state_saved_timestamp_seconds Unix timestamp of the last successful write of the state file, 0 before the first.
 # TYPE knell_state_saved_timestamp_seconds gauge
 knell_state_saved_timestamp_seconds 1700000000
 # HELP knell_http_request_duration_seconds Served HTTP request duration in seconds.

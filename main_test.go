@@ -99,6 +99,9 @@ func installRunEnvOps(t *testing.T, beats, addr, opsAddr string) {
 	t.Setenv("BEAT_TOKENS", beatTokensFor(beats, testBeatToken))
 	t.Setenv("LISTEN_ADDR", addr)
 	t.Setenv("OPS_LISTEN_ADDR", opsAddr)
+	if stateDir == "" {
+		useStateDir(t, t.TempDir())
+	}
 }
 
 // TestWatchBeatsCarriesEveryFieldIntoTheStateMachine pins the one

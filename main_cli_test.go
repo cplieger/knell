@@ -116,7 +116,7 @@ func runMain(t *testing.T, env []string, args ...string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{reexecMain}, args...)...)
-	cmd.Env = childEnv(env)
+	cmd.Env = append(childEnv(env), "KNELL_TEST_STATE_DIR="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	switch {
@@ -239,7 +239,7 @@ func startServingKnell(t *testing.T, env []string) *servingKnell {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, os.Args[0], reexecMain)
-	cmd.Env = childEnv(env)
+	cmd.Env = append(childEnv(env), "KNELL_TEST_STATE_DIR="+t.TempDir())
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatalf("stderr pipe: %v", err)

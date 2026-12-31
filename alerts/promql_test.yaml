@@ -203,49 +203,6 @@ tests:
                 the cause, and check the owner, the free space and the mount of
                 /data.
 
-  - name: a folder that is no longer mounted pages for a day, one that never was does not
-    interval: 5m
-    input_series:
-      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="lost"}'
-        values: "0+300x12 stale"
-      - series: 'knell_build_info{job="knell", instance="lost", version="v5.0.0"}'
-        values: "1x400"
-      # A knell that is gone altogether is the target rules' to tell.
-      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="off"}'
-        values: "0+300x12 stale"
-      - series: 'knell_build_info{job="knell", instance="off", version="v5.0.0"}'
-        values: "1x12 stale"
-      - series: 'knell_build_info{job="knell", instance="none", version="v5.0.0"}'
-        values: "1x400"
-      # Another label of the target changed, the folder is there.
-      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="a"}'
-        values: "0+300x12 stale"
-      - series: 'knell_state_saved_timestamp_seconds{job="knell", instance="moved", node="b"}'
-        values: "_x12 3900+300x390"
-      - series: 'knell_build_info{job="knell", instance="moved", node="b", version="v5.0.0"}'
-        values: "1x400"
-    alert_rule_test:
-      - eval_time: 1h
-        alertname: KnellStateNotSaved
-        exp_alerts: []
-      - eval_time: 90m
-        alertname: KnellStateNotSaved
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-              job: knell
-              instance: lost
-            exp_annotations:
-              summary: "knell on lost cannot write its state file"
-              description: >
-                knell still watches its beats, but a restart now would take it
-                back to the last state it saved, or to none. Read its log for
-                the cause, and check the owner, the free space and the mount of
-                /data.
-      - eval_time: 26h
-        alertname: KnellStateNotSaved
-        exp_alerts: []
-
   - name: two restarts inside the window page, one does not
     interval: 1h
     input_series:

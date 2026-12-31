@@ -54,6 +54,7 @@ func TestRunServer_aStopDuringAFailingConfigurationLoadIsAShutdown(t *testing.T)
 	t.Cleanup(func() { loadConfig = realLoad })
 	loadConfig = func(context.Context, string) (config.Config, error) { return config.Config{}, errLoad }
 
+	useStateDir(t, t.TempDir())
 	err := runServer(t.Context(), func() {}, new(slog.LevelVar), time.Now())
 	if !errors.Is(err, errLoad) || !strings.HasPrefix(err.Error(), "configuration: ") {
 		t.Fatalf("runServer with no stop = %v, want the configuration failure with its cause", err)

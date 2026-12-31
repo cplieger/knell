@@ -758,7 +758,7 @@
         "spec": {
           "id": 14,
           "title": "Restarts",
-          "description": "Shows while the KnellRestartChurn alert fires: knell started more than twice in 26 hours, and without a state folder each start begins every deadline anew. Started on knell health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the KnellRestartChurn alert fires: knell started more than twice in 26 hours, and when it cannot use its state folder each start begins every deadline anew. Started on knell health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -854,7 +854,7 @@
         "spec": {
           "id": 15,
           "title": "State file",
-          "description": "Shows while the KnellStateNotSaved alert fires: knell has a state folder and has not written its file for 10 to 15 minutes, so a restart now would make it forget. Or it had one within the last day and has none any more. Never shows for a knell that never had one. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the KnellStateNotSaved alert fires: knell has not written its state file for 10 to 15 minutes, so a restart now would make it forget. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
