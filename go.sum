@@ -22,8 +22,8 @@ github.com/cplieger/go/sse/v3 v3.0.0-dev.52 h1:BfVcUo2Ih1uaQ3OMtLr2OIpjK/NT1MR1U
 github.com/cplieger/go/sse/v3 v3.0.0-dev.52/go.mod h1:N633lTbttI4MfrmKc5k866abLOAvtGAGaYQK9iBt/pc=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29 h1:qI0JAh6eKlng4jWzTy+D7Ruxnb9n5HemgpcchdTEDjA=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29/go.mod h1:T2Sf1vrn1ttglJlZRi2WBLJ2gEYXGFAg55kZeEmo2Rw=
-github.com/cplieger/go/webhook v1.0.0-dev.13 h1:RfOa4t5E3ZVyUYMV+gWW3FSDyeS4DCfUoXlwE98hVX0=
-github.com/cplieger/go/webhook v1.0.0-dev.13/go.mod h1:J46gJgUmcXlDiQXvv6OHRfMvps9QLImwlvcXAkj0cVY=
+github.com/cplieger/go/webhook v1.0.0-dev.14 h1:9m7Di1uL1p/eghPg2/Ny7Hhkmph8XwUhZ8XSFytwHes=
+github.com/cplieger/go/webhook v1.0.0-dev.14/go.mod h1:J46gJgUmcXlDiQXvv6OHRfMvps9QLImwlvcXAkj0cVY=
 github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6 h1:iSKQUxVCAaSCSE9EV4ONp0Ook8E//TRSnmU72OiaxNQ=
 github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6/go.mod h1:Z+Qr2bE2PXSzh/A/lHifdwukS/y547YN0hCilyCi8E8=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
