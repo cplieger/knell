@@ -212,6 +212,8 @@ A deadline you change counts for the silence so far. When the new deadline is lo
 
 ## Startup summary
 
+The first line of each start, `lifecycle.app.started`, names the version. `docker exec knell /knell version` prints it too.
+
 After the settings pass, knell logs one `watching beat` line per beat and one `configuration loaded` line. That line carries `beats`, `node`, the names of the `services`, `beat_tokens` as `env` or `file`, and the `beat_token_entries` count. It also carries `allowed_hosts` as `allowlist(N)`, the `trusted_proxies` count, `log_level` and `missing_repeat` as a Go duration, `0s` when unset. `N` counts the `ALLOWED_HOSTS` entries knell kept. It never carries a credential. A misspelled `ALLOWED_HOSTS` looks the same as an unset one, `allowed_hosts=allowlist(0)`, so check that field after you set it.
 
 ## What stops startup

@@ -378,7 +378,7 @@ func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 	if strings.Contains(out, `msg="unknown command"`) {
 		t.Errorf("output = %q, want no second exit message beside the one exit line", out)
 	}
-	if !strings.Contains(out, "unknown command: the subcommands are health and test") {
+	if !strings.Contains(out, "unknown command: the subcommands are health, test and version") {
 		t.Errorf("output = %q, want the error to name the supported subcommands; there is no metric to identify the cause from", out)
 	}
 	for _, leak := range []string{"argvcanary", "relay.example"} {
