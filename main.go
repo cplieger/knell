@@ -287,7 +287,8 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), err error) {
 	file, restored, err := state.Open(ctx, stateDir)
 	if errors.Is(err, state.ErrNoFolder) {
-		slog.Info("state.folder.absent", "folder", stateDir, "effect", "knell forgets everything at a restart")
+		slog.Warn("state.folder.absent", "folder", stateDir,
+			"effect", "knell watches but forgets everything at a restart, so it can tell you of one outage twice", "fix", "mount a folder there")
 		return watch.Memory{}, func() {}, nil
 	}
 	if errors.Is(err, filesafe.ErrLeaseHeld) {

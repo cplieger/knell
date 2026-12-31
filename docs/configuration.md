@@ -194,7 +194,7 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 
 | At the start knell finds | It does |
 | --- | --- |
-| No `/data` | Runs without a memory and logs `state.folder.absent` once |
+| No `/data` | Runs without a memory and logs one `state.folder.absent` warning at the start |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
 | A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
