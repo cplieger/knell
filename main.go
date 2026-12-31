@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/lifecycle"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpclient/v2"
@@ -49,10 +50,6 @@ const (
 	requestWriteTimeout  = 3 * time.Second
 )
 
-// version is the release this binary was built as, set with
-// -ldflags "-X main.version=<tag>"; a build without it reports "dev".
-var version = "dev"
-
 // loadConfig is a seam over config.Load so a test can hold configuration
 // loading open after run has captured its boot baseline.
 var loadConfig = config.Load
@@ -69,6 +66,9 @@ const templateFolder = "webhooks"
 var beforeServe = func(_ context.Context, ln net.Listener) net.Listener { return ln }
 
 func main() {
+	if versionCommand(os.Args[1:], os.Stdout) {
+		return
+	}
 	// The Docker healthcheck: the scratch image has no shell and no curl.
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), healthProbeTimeout))
@@ -136,10 +136,11 @@ func run(args []string, stderr io.Writer) error {
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
 	levelVar := slogx.Setup(slogx.Options{Output: stderr, Cause: httpclient.CauseWord})
+	lifecycle.Begin(nil, "knell", version)
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.
-		return fmt.Errorf("%w: the subcommands are health and test", errUnknownCommand)
+		return fmt.Errorf("%w: the subcommands are health, test and version", errUnknownCommand)
 	}
 	return runServer(ctx, stop, levelVar, processStart)
 }
