@@ -197,23 +197,14 @@ func checkService(t *webhook.Template, values webhook.Values, unread []unreadFie
 		if f.Kind != webhook.KindAddress {
 			continue
 		}
-		address := values[f.ID].Reveal()
-		key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
-		if strings.ContainsFunc(address, unseenInside) {
-			tell(f.ID, setBy(key)+" holds a space or a sign that does not show. Copy the address again. If the sign belongs to it, write it percent-encoded")
-			continue
+		server, fault := judgeAddress(t.ID, values[f.ID].Reveal())
+		if fault != "" {
+			key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
+			tell(f.ID, setBy(key)+" "+fault)
 		}
-		u, err := url.Parse(address)
-		if err != nil || u.Host == "" {
-			continue // Check says it
+		if server != "" {
+			s.Reach.Servers = append(s.Reach.Servers, server)
 		}
-		switch {
-		case u.Scheme == "http" && neverByHTTP(u.Hostname()):
-			tell(f.ID, setBy(key)+" begins with http://. A server on the internet is reached with https:// alone")
-		case t.ID == discord && strings.Trim(u.Path, "/") == "":
-			tell(f.ID, setBy(key)+" has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd")
-		}
-		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
 	}
 	bad, _ := errors.AsType[errcode.FieldErrors](t.Check(values, s.Reach))
 	for _, f := range bad {
@@ -225,6 +216,26 @@ func checkService(t *webhook.Template, values webhook.Values, unread []unreadFie
 		return Service{}, errors.New(strings.Join(wrong, ". "))
 	}
 	return s, nil
+}
+
+// judgeAddress returns the server of address, and as fault what go/webhook's own
+// check does not say. Both are "" for an address that check refuses.
+func judgeAddress(template, address string) (server, fault string) {
+	if strings.ContainsFunc(address, unseenInside) {
+		return "", "holds a space or a sign that does not show. Copy the address again. If the sign belongs to it, write it percent-encoded"
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" {
+		return "", ""
+	}
+	server = u.Scheme + "://" + u.Host
+	switch {
+	case u.Scheme == "http" && neverByHTTP(u.Hostname()):
+		return server, "begins with http://. A server on the internet is reached with https:// alone"
+	case template == discord && strings.Trim(u.Path, "/") == "":
+		return server, "has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd"
+	}
+	return server, ""
 }
 
 // httpsOnly answer http with a redirect, which go/webhook never follows.
