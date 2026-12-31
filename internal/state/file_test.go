@@ -143,12 +143,12 @@ func TestAnOldFileIsNotSureWhatWasTold(t *testing.T) {
 	}
 }
 
-func TestNoFolderIsNoMemory(t *testing.T) {
+func TestAnAbsentFolderIsNoEmptyMemory(t *testing.T) {
 	t.Parallel()
-	if _, _, err := Open(t.Context(), filepath.Join(t.TempDir(), "absent")); !errors.Is(err, ErrNoFolder) {
-		t.Errorf("Open of an absent folder = %v, want ErrNoFolder", err)
+	none, _, err := Open(t.Context(), filepath.Join(t.TempDir(), "absent"))
+	if err == nil {
+		t.Error("Open of an absent folder gave a memory")
 	}
-	var none *File
 	none.Close()
 }
 
@@ -237,8 +237,8 @@ func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
 				f.Close()
 				t.Fatal("Open took it")
 			}
-			if errors.Is(err, ErrNoFolder) || strings.Contains(err.Error(), dir) {
-				t.Errorf("error = %v, want one that is not ErrNoFolder and names no path", err)
+			if strings.Contains(err.Error(), dir) {
+				t.Errorf("error = %v, want one that names no path", err)
 			}
 			if after := listing(t, dir); after != before {
 				t.Errorf("the folder changed from %q to %q", before, after)

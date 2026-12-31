@@ -64,7 +64,7 @@ For Telegram, let `@BotFather` make a bot, which gives you its token. Write to y
 - For another `http://` name, knell looks up once where it leads, right after it has started. When that is a public IP address, it logs one `notify.service.refused` warning, and it refuses each notice as long as the name leads there. The service stays on, because the name can lead elsewhere later.
 - When a notice to an `http://` address goes through your `HTTP_PROXY`, the proxy looks the name up. knell cannot tell where it leads then, and the notice travels unencrypted.
 - A variable that begins with `NOTIFY_` and belongs to no service is ignored, and knell logs one `notify.variable.unknown` warning with its name.
-- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. With a state folder it keeps what that service misses, up to [8 outages of each beat](how-it-works.md#how-many-outages-wait), and tells it once it works again. When no service is left, knell does not start.
+- A service that lacks a needed variable, or has one with a wrong value, is left out. knell logs one `notify.service.left_out` warning with the variable and what is wrong. knell keeps what that service misses, up to [8 outages of each beat](how-it-works.md#how-many-outages-wait), and tells it once it works again. When no service is left, knell does not start.
 
 The `services` field of the `configuration loaded` line names the services that are on.
 
@@ -202,7 +202,7 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 
 Beside the first and the last case knell always starts and always watches, whatever it finds.
 
-When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, tries again at least once a minute, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one.
+When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one.
 
  When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 
@@ -237,6 +237,6 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - nothing mounted at `/data`, the [state folder](#the-state-folder),
 - another knell that runs on the same state folder.
 
-knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix. Of two wrong proxy settings, it names one at a time. For a service, the warning above it does. A missing folder, a second knell on it and an address it cannot listen on show once the settings are right.
+knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix. Of two wrong proxy settings, it names one at a time. For a service, the warning above it does. It names a missing folder beside them. A second knell on the folder and an address it cannot listen on show once all that is right.
 
 A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.

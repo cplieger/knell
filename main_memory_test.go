@@ -86,9 +86,17 @@ func TestAForgottenFolderStopsTheStart(t *testing.T) {
 	installRunEnv(t, "api:20m", "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := runServer(ctx, cancel, new(slog.LevelVar), time.Now())
-	if err == nil || !strings.Contains(err.Error(), "nothing is mounted at "+dir) || !strings.Contains(err.Error(), "Add ./data:"+dir+" to the volumes") {
-		t.Errorf("the start without a folder ends with %v, want the line the compose file lacks", err)
+	want := []string{"nothing is mounted at " + dir, "Add ./data:" + dir + " to the volumes"}
+	for _, also := range []string{"", "configuration: "} {
+		err := runServer(ctx, cancel, new(slog.LevelVar), time.Now())
+		for _, word := range append(want, also) {
+			if err == nil || !strings.Contains(err.Error(), word) {
+				t.Errorf("the start without a folder ends with %v, want %q in it", err, word)
+			}
+		}
+		// A service whose template lies in the folder is unknown without it.
+		t.Setenv("DISCORD_WEBHOOK_URL", "")
+		t.Setenv("NOTIFY_MY_CHAT_ADDRESS", "https://chat.example/hook")
 	}
 }
 
