@@ -23,6 +23,7 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/lifecycle"
+	"github.com/cplieger/go/core/memlimit"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpclient/v2"
@@ -82,6 +83,7 @@ func main() {
 		os.Exit(code)
 	}
 
+	memlimit.Set(memlimit.Config{})
 	if err := run(os.Args[1:], os.Stderr); err != nil {
 		slog.Error("knell exited with error", "error", err)
 		os.Exit(exitCode(err))

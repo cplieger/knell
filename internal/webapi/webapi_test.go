@@ -718,7 +718,7 @@ func TestPanicUnderBeatHandlerAnswers500AndIsLogged(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("panicking beat handler = %d, want 500: an unrecovered panic resets the sender's connection", w.Code)
 	}
-	if got := rec.CountLevel(slog.LevelError, "httpwire: a row's handler panicked"); got != 1 {
+	if got := rec.CountLevel(slog.LevelError, "httpwire.handler.panicked"); got != 1 {
 		t.Errorf("panic log lines at Error = %d, want exactly 1: %v", got, rec.Messages())
 	}
 	if !rec.HasAttr("http", "status", "500") {
