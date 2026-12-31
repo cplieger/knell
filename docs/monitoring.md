@@ -55,7 +55,7 @@ A notice that does not arrive logs `notice failed, it will be tried again`. Its 
 
 Every line about a notice that failed or was lost carries a `retryable` field. `retryable=true` means that knell tries it again, also after a restart when it has a state folder. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
 
-The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
+The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The commands `knell health` and `knell test` never write it. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
 
 ## Alerting
 

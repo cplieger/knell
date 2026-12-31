@@ -83,13 +83,15 @@ Replace `192.0.2.10` with the address of the host that runs knell. Run the `curl
 
 `--retry 8 --retry-connrefused` makes curl try for about four minutes. Without it, a job that pings while knell restarts is reported missing although it ran.
 
-Run `docker logs knell`. You should see `configuration loaded` and then `listening`. If it shows `knell exited with error` instead, its `error` field or a warning above it names the setting to fix.
+Run `docker logs knell`. You should see `configuration loaded` and then `listening`. If it shows `knell exited with error` instead, its `error` field or a warning above it names each setting to fix.
+
+Run `docker exec knell /knell test` to get a notice that says it is a test.
 
 When a beat goes quiet past its deadline, you get a message that names the beat and how long it has been silent, and another one when it pings again.
 
 ## Configuration reference
 
-knell reads its settings from environment variables when it starts. An invalid value stops it with an error naming the setting. A service with a wrong value is left out with a warning, as long as another one is left. `LOG_LEVEL` falls back to `info` instead, and `BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS` drop a malformed line or entry and log it. [Configuration](docs/configuration.md) has the full rules for each setting.
+knell reads its settings from environment variables when it starts. An invalid value stops it with an error that names every wrong setting. A service with a wrong value is left out with a warning, as long as another one is left. `LOG_LEVEL` falls back to `info` instead, and `BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS` drop a malformed line or entry and log it. [Configuration](docs/configuration.md) has the full rules for each setting.
 
 | Variable | Description | Default |
 | --- | --- | --- |

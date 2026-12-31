@@ -1,7 +1,7 @@
 // Package main is the knell entry point: a dead-man switch that listens for
 // heartbeat pings and tells the operator when a beat falls silent.
 // main.go is the composition root plus what only the process boundary owns:
-// the two listeners, the `knell health` probe dispatch, the health verdict
+// the two listeners, the `knell health` and `knell test` dispatch, the health verdict
 // lifecycle, and shutdown/exit-code classification; everything else lives in
 // internal/*.
 package main
@@ -73,6 +73,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), healthProbeTimeout))
 	}
+	// Not through run: its exit line is what KnellExitedWithError reads.
+	if len(os.Args) == 2 && os.Args[1] == "test" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := sendTestNotices(ctx, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 
 	if err := run(os.Args[1:], os.Stderr); err != nil {
 		slog.Error("knell exited with error", "error", err)
@@ -132,7 +139,7 @@ func run(args []string, stderr io.Writer) error {
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.
-		return fmt.Errorf("%w: the only subcommand is health", errUnknownCommand)
+		return fmt.Errorf("%w: the subcommands are health and test", errUnknownCommand)
 	}
 	return runServer(ctx, stop, levelVar, processStart)
 }

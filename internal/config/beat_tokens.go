@@ -65,7 +65,9 @@ func removedBeatTokenSet() bool {
 var beatTokensKey = envx.K("BEAT_TOKENS")
 
 // loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and
-// parses it against the configured beats.
+// parses it against the configured beats. Without beats, because BEATS is wrong
+// itself, it only sees whether there is something to read: each line would name
+// an unknown beat.
 func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	raw, src, err := resolveSecret(beatTokensKey, errBeatTokensBlank, errBeatTokensRequired)
 	if err != nil {
@@ -74,6 +76,9 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 			err = fmt.Errorf("%w. BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
 		return BeatTokens{}, src, err
+	}
+	if len(beats) == 0 {
+		return BeatTokens{}, src, nil
 	}
 	tokens, drops := parseBeatTokens(raw, beats)
 	warnBeatTokenDrops(tokens, drops, src)

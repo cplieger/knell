@@ -91,6 +91,12 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			ends:    "The outage is over.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "recovered", state: "over", level: "info",
 		},
+		"test": {
+			send:  func(ctx context.Context, n *Notifier) error { return n.Test(ctx, seen) },
+			title: "🔔 knell node_a: test notice", text: "Somebody ran the command knell test.",
+			ends:    "It says nothing about your beats.",
+			details: "Observer: node_a", kind: "test", state: "new", level: "info",
+		},
 		"one outage told late": {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldPerhaps)})
