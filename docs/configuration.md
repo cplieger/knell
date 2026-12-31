@@ -68,7 +68,7 @@ For Telegram, let `@BotFather` make a bot, which gives you its token. Write to y
 
 The `services` field of the `configuration loaded` line names the services that are on.
 
-To try them, run `docker exec knell /knell test`. It sends each service one notice that says it is a test, and prints which of them took it. The exit code is 0 when all did, and 1 when one did not or was left out. The notice has the lowest level, so your phone may show it without a sound.
+To try them, run `docker exec knell /knell test`. It sends each service one notice that says it is a test, and prints which of them took it. The exit code is 0 when all did, and 1 when one did not or was left out, or when a `NOTIFY_` variable belongs to no service. The notice has the lowest level, so your phone may show it without a sound.
 
 To see a real missing notice, add a beat with a deadline of `30s` that nothing pings. The notice comes within a minute.
 

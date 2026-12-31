@@ -101,6 +101,8 @@ type Config struct {
 	Services []Service
 	// LeftOut are the services that are set and cannot work.
 	LeftOut []string
+	// Ignored names the variables that look like a service's and belong to none.
+	Ignored []string
 	// Proxy picks the proxy for each notice from http_proxy,
 	// https_proxy and no_proxy; it dials direct when none is set.
 	Proxy      func(*http.Request) (*url.URL, error)
@@ -165,7 +167,7 @@ func Load(ctx context.Context, templates string) (Config, error) {
 	bad.add(err)
 	cfg.MissingRepeat, err = missingRepeat()
 	bad.add(err)
-	cfg.Services, cfg.LeftOut, err = loadServices(ctx, templates)
+	cfg.Services, cfg.LeftOut, cfg.Ignored, err = loadServices(ctx, templates)
 	bad.add(err)
 	cfg.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
 	bad.add(err)

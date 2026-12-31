@@ -60,7 +60,7 @@ type notifyField struct {
 // work is in leftOut and logged, so one wrong letter does not take the other
 // notices along. With no service left knell could tell nobody anything, so that is
 // an error.
-func loadServices(ctx context.Context, folder string) (services []Service, leftOut []string, err error) {
+func loadServices(ctx context.Context, folder string) (services []Service, leftOut, ignored []string, err error) {
 	templates, broken := loadTemplates(ctx, folder)
 	fields := map[string]notifyField{}
 	for _, t := range templates.All() {
@@ -70,7 +70,7 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 			}
 		}
 	}
-	leftOut = unknownVariables(fields, broken)
+	leftOut, ignored = unknownVariables(fields, broken)
 	values, unusable := notifyValues(fields)
 	for _, id := range slices.Sorted(maps.Keys(values)) {
 		template, _ := templates.Get(id)
@@ -83,9 +83,9 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 		services = append(services, service)
 	}
 	if len(services) == 0 {
-		return nil, leftOut, errors.New("no service for the notices is left. Set DISCORD_WEBHOOK_URL, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
+		return nil, leftOut, ignored, errors.New("no service for the notices is left. Set DISCORD_WEBHOOK_URL, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
 	}
-	return services, leftOut, nil
+	return services, leftOut, ignored, nil
 }
 
 // loadTemplates returns the templates that come along and the operator's own. A
@@ -106,8 +106,8 @@ func loadTemplates(ctx context.Context, folder string) (templates *webhook.Templ
 }
 
 // notifyValues reads every variable of a field that is set, by template. unusable
-// has the first fault of each service with one that cannot be read: without its
-// key each notice would fail.
+// has every fault of each service with one that cannot be read: without its key
+// each notice would fail.
 func notifyValues(fields map[string]notifyField) (values map[string]webhook.Values, unusable map[string]error) {
 	values, unusable = map[string]webhook.Values{}, map[string]error{}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -123,7 +123,10 @@ func notifyValues(fields map[string]notifyField) (values map[string]webhook.Valu
 		blank := fmt.Errorf("%s is blank. Give it a value, or remove it", field.key)
 		value, _, err := resolveSecret(field.key, blank, blank)
 		if err != nil {
-			unusable[field.template] = cmp.Or(unusable[field.template], err)
+			if before := unusable[field.template]; before != nil {
+				err = fmt.Errorf("%w. %w", before, err)
+			}
+			unusable[field.template] = err
 			continue
 		}
 		if field.kind == webhook.KindAddress {
@@ -145,8 +148,9 @@ func unseenInside(c rune) bool {
 }
 
 // unknownVariables names each variable that looks like a field's and is none, and
-// returns the services among them whose own template is broken.
-func unknownVariables(fields map[string]notifyField, broken []string) (leftOut []string) {
+// returns the services among them whose own template is broken, and the names of the
+// others, which are ignored.
+func unknownVariables(fields map[string]notifyField, broken []string) (leftOut, ignored []string) {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		base := strings.TrimSuffix(name, "_FILE")
@@ -163,8 +167,9 @@ func unknownVariables(fields map[string]notifyField, broken []string) (leftOut [
 			continue
 		}
 		slog.Warn("notify.variable.unknown", "name", name, "effect", "it is ignored. The name is NOTIFY_, the service and its field, such as NOTIFY_NTFY_TOPIC")
+		ignored = append(ignored, name)
 	}
-	return leftOut
+	return leftOut, ignored
 }
 
 // names reports whether variable would set a field of template.

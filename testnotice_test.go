@@ -48,6 +48,15 @@ func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
 			env: []string{generic, "NOTIFY_NTFY_ADDRESS=" + takes.URL}, code: 1, taken: 1,
 			want: []string{"generic: sent.", "ntfy: left out", "NOTIFY_NTFY_TOPIC is needed"},
 		},
+		"a variable belongs to none": {
+			env: []string{generic, "NOTIFY_NTFI_TOPIC=sentinel"}, code: 1, taken: 1,
+			want: []string{"generic: sent.", "NOTIFY_NTFI_TOPIC: belongs to no service"},
+		},
+		"two keys of one service cannot be read": {
+			env:  []string{generic, "NOTIFY_GOTIFY_ADDRESS_FILE=/none/address", "NOTIFY_GOTIFY_KEY_FILE=/none/key"},
+			code: 1, taken: 1,
+			want: []string{"gotify: left out", "NOTIFY_GOTIFY_ADDRESS_FILE could not be read", "NOTIFY_GOTIFY_KEY_FILE could not be read"},
+		},
 		"the settings are wrong": {
 			env: []string{generic, "MISSING_REPEAT=1m"}, code: 1,
 			want: []string{"No test notice was sent", "MISSING_REPEAT is below the minimum"},
