@@ -12,7 +12,7 @@ require (
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.30
 	github.com/cplieger/go/webhook v1.0.0-dev.15
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.108
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.109
 )
 
 require (
