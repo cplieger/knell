@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpclient/v2"
@@ -164,7 +165,10 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
-	memory, closeMemory := openMemory(ctx)
+	memory, closeMemory, err := openMemory(ctx)
+	if err != nil {
+		return err
+	}
 	defer closeMemory()
 	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), watchServices(&cfg), loops,
 		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart, memory)
@@ -270,21 +274,25 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
 }
 
-// openMemory reads what an earlier knell knew. No fault here stops the start: a
-// knell that cannot remember still watches.
-func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func()) {
+// openMemory reads what an earlier knell knew. Only another knell on the folder
+// stops the start, since both would tell of everything: a knell that cannot
+// remember still watches.
+func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), err error) {
 	file, restored, err := state.Open(ctx, stateDir)
 	if errors.Is(err, state.ErrNoFolder) {
 		slog.Info("state.folder.absent", "folder", stateDir, "effect", "knell forgets everything at a restart")
-		return watch.Memory{}, func() {}
+		return watch.Memory{}, func() {}, nil
+	}
+	if errors.Is(err, filesafe.ErrLeaseHeld) {
+		return watch.Memory{}, nil, fmt.Errorf("another knell runs on the folder %s. Give each knell a folder of its own", stateDir)
 	}
 	obs.InitState()
 	if err != nil {
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "knell watches but forgets everything at a restart", "error", err)
-		return watch.Memory{}, func() {}
+		return watch.Memory{}, file.Close, nil
 	}
 	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
-	return watch.Memory{Restored: restored, Save: file.Save}, file.Close
+	return watch.Memory{Restored: restored, Save: file.Save}, file.Close, nil
 }
 
 // withWatchResult joins the watch loop's own error to err once the loop has

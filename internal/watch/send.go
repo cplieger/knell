@@ -21,6 +21,9 @@ type sender struct {
 	// wake says that a beat came back, ahead of the next tick.
 	wake chan struct{}
 	Service
+	// failures counts the failed attempts since a notice arrived or nothing was
+	// due, and refusals those at the end of them that keyRefused.
+	failures, refusals int
 }
 
 // notice is the one thing a beat has to tell next.
@@ -98,32 +101,47 @@ func (s *sender) next() *notice {
 	return first
 }
 
-// The wait after a failed attempt grows to one tick. All beats share it, because
-// they share the service. One the service asks for is held to longestWait, so its
-// answer cannot silence knell for an hour.
+// The wait after a failed attempt grows to one tick, and to refusedWait while the
+// service refuses the key or the address, which only the operator can mend. All
+// beats share it, because they share the service. One the service asks for is held
+// to longestWait, so its answer cannot silence knell for an hour.
 const (
 	firstRetry  = 2 * time.Second
 	longestWait = time.Minute
+	refusedWait = 5 * time.Minute
 )
 
-func retryDelay(err error, failures int) time.Duration {
+// retryDelay is the wait after the failures-th failed attempt in a row, of which
+// the last refusals were a no to the key or the address.
+func retryDelay(err error, failures, refusals int) time.Duration {
 	if hint, ok := errors.AsType[interface {
 		error
 		RetryAfter() time.Duration
 	}](err); ok && hint.RetryAfter() > 0 {
 		return min(hint.RetryAfter(), longestWait)
 	}
-	if failures > 2 {
+	switch {
+	case refusals > 2:
+		return min(DefaultTick<<min(refusals-3, 5), refusedWait)
+	case failures > 2:
 		return DefaultTick
 	}
 	return time.Duration(failures) * firstRetry
+}
+
+// keyRefused reports whether the service does not take the key or the address.
+func keyRefused(err error) bool {
+	refused, ok := errors.AsType[interface {
+		error
+		KeyRefused() bool
+	}](err)
+	return ok && refused.KeyRefused()
 }
 
 // send delivers what is due at each tick and whenever a beat comes back, until
 // ctx ends. After a failure it sends nothing until the wait is over.
 func (s *sender) send(ctx context.Context) {
 	var retry <-chan time.Time
-	failures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -135,10 +153,15 @@ func (s *sender) send(ctx context.Context) {
 		}
 		if retry == nil {
 			if err := s.sendDue(ctx); err != nil {
-				failures++
-				retry = time.After(retryDelay(err, failures))
+				s.failures++
+				if keyRefused(err) {
+					s.refusals++
+				} else {
+					s.refusals = 0
+				}
+				retry = time.After(retryDelay(err, s.failures, s.refusals))
 			} else {
-				failures = 0
+				s.failures, s.refusals = 0, 0
 			}
 		}
 		s.pulse.Beat()
@@ -178,6 +201,9 @@ func (s *sender) deliver(ctx context.Context, n *notice) error {
 	}
 	s.w.settle(n, err == nil)
 	s.logAttempt(n, reported, err)
+	if err == nil {
+		s.failures, s.refusals = 0, 0
+	}
 	return err
 }
 

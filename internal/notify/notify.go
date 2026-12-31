@@ -185,14 +185,18 @@ func (n *Notifier) send(ctx context.Context, m webhook.Message) error {
 	case r.Reason == webhook.ReasonCanceled:
 		return fmt.Errorf("%w: %w", r.Err, ctx.Err())
 	}
-	return &refused{error: r.Err, after: r.After}
+	return &refused{error: r.Err, after: r.After, key: r.Reason == webhook.ReasonForbidden || r.Reason == webhook.ReasonNotFound}
 }
 
 // refused is a failed attempt with the wait the service asked for.
 type refused struct {
 	error
 	after time.Duration
+	key   bool
 }
+
+// KeyRefused says that the service does not take the key or the address.
+func (r *refused) KeyRefused() bool { return r.key }
 
 func (r *refused) RetryAfter() time.Duration { return r.after }
 
