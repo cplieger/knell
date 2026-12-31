@@ -196,7 +196,7 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 | --- | --- |
 | No `/data` | Ends with an error that says which line your compose file lacks |
 | An empty folder | Begins a new memory |
-| A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
+| A file it cannot read as its own form | Renames it to `state.json.unreadable-` and the time, logs one `state.file.unreadable` error with both names, and begins a new memory. It deletes none of these files. With five of them there, it leaves the next one where it is, logs `state.folder.unusable` and runs without a memory. Move the five away and restart knell |
 | A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
 | Another knell that runs on the folder | Ends with an error that names the folder, because both would send every notice |
 

@@ -2,6 +2,7 @@ package state
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -171,19 +172,49 @@ func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			write(t, dir, fileName, content)
-			write(t, dir, brokenName, "an older one")
+			older := fileName + ".unreadable-20261227T190000Z"
+			write(t, dir, older, "an older one")
 			f, beats := mustOpen(t, dir)
 			defer f.Close()
 			if len(beats) != 0 {
 				t.Errorf("beats = %v, want none", beats)
 			}
-			if got := read(t, dir, brokenName); got != content {
-				t.Errorf("%s holds %d bytes, want the broken file's %d", brokenName, len(got), len(content))
+			aside, err := filepath.Glob(filepath.Join(dir, fileName+".unreadable-*"))
+			if err != nil || len(aside) != 2 {
+				t.Fatalf("files set aside = %v, %v, want the older one and the new one", aside, err)
+			}
+			for _, path := range aside {
+				want := content
+				if filepath.Base(path) == older {
+					want = "an older one"
+				}
+				if got := read(t, dir, filepath.Base(path)); got != want {
+					t.Errorf("%s holds %q, want %q", path, got, want)
+				}
 			}
 			if err := f.Save(sample(), saved); err != nil {
 				t.Errorf("Save after a broken file = %v", err)
 			}
 		})
+	}
+}
+
+// Each start of a knell on a failing disk would else fill it.
+func TestTheSixthBrokenFileStays(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for i := range 5 {
+		write(t, dir, fmt.Sprintf("%s.unreadable-2026122%dT190000Z", fileName, i), "an older one")
+	}
+	write(t, dir, fileName, "broken")
+	before := listing(t, dir)
+	f, beats, err := Open(t.Context(), dir)
+	if err == nil || beats != nil {
+		t.Errorf("Open = %v, %v, want an error and no memory", beats, err)
+	}
+	f.Close()
+	if after := listing(t, dir); after != before {
+		t.Errorf("the folder changed from %q to %q", before, after)
 	}
 }
 
