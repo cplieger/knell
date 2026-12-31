@@ -152,62 +152,79 @@ func serviceNames(services []Service) []string {
 }
 
 // Load reads the environment and returns the validated configuration. BEATS,
-// BEAT_TOKENS and the variables of one service at least are required. templates is the
-// folder of the operator's own go/webhook templates.
+// BEAT_TOKENS and the variables of one service at least are required. Its error
+// names every setting that is wrong. templates is the folder of the operator's own
+// go/webhook templates.
 func Load(ctx context.Context, templates string) (Config, error) {
-	var cfg Config
-
-	rawBeats, err := envx.Require(envx.K("BEATS"))
-	if err != nil {
-		return cfg, fmt.Errorf("BEATS is required, for example \"api:20m,backup:26h\". %w", err)
-	}
-	beats, err := parseBeats(rawBeats)
-	if err != nil {
-		return cfg, fmt.Errorf("parsing BEATS: %w", err)
-	}
-	cfg.Beats = beats
-
-	repeat, err := missingRepeat()
-	if err != nil {
-		return cfg, err
-	}
-	cfg.MissingRepeat = repeat
-
+	var (
+		cfg Config
+		bad faults
+		err error
+	)
+	cfg.Beats, err = loadBeats()
+	bad.add(err)
+	cfg.MissingRepeat, err = missingRepeat()
+	bad.add(err)
 	cfg.Services, cfg.LeftOut, err = loadServices(ctx, templates)
-	if err != nil {
-		return cfg, err
-	}
-
-	proxy, err := envx.Proxy(httpclient.ProxyFunc)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Proxy = proxy
-
+	bad.add(err)
+	cfg.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
+	bad.add(err)
 	cfg.Node = nodeName()
 
 	cfg.ListenAddr = ListenAddr()
 	cfg.OpsListenAddr = OpsListenAddr()
-	err = httpserver.CheckListenAddrs(
+	bad.add(httpserver.CheckListenAddrs(
 		httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr},
 		httpserver.ListenSetting{Name: "OPS_LISTEN_ADDR", Addr: cfg.OpsListenAddr},
-	)
-	if err != nil {
-		return cfg, err
-	}
+	))
 
 	cfg.AllowedHosts = httpserver.SplitHostSetting(os.Getenv("ALLOWED_HOSTS"))
 	cfg.TrustedProxies, cfg.trustedEntries = trustedProxies(ctx)
 
-	beatTokens, beatTokensSource, err := loadBeatTokens(cfg.Beats)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.BeatTokens = beatTokens
-	cfg.BeatTokensSource = beatTokensSource
-
+	cfg.BeatTokens, cfg.BeatTokensSource, err = loadBeatTokens(cfg.Beats)
+	bad.add(err)
 	cfg.LogLevel = logLevel()
+	if len(bad) > 0 {
+		return cfg, bad
+	}
 	return cfg, nil
+}
+
+// faults are the settings that stop the start, all of them, so one start is
+// enough to repair them.
+type faults []error
+
+func (f *faults) add(err error) {
+	if err != nil {
+		*f = append(*f, err)
+	}
+}
+
+func (f faults) Error() string {
+	if len(f) == 1 {
+		return f[0].Error()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d settings need a change.", len(f))
+	for i, err := range f {
+		fmt.Fprintf(&b, " (%d) %s.", i+1, strings.TrimSuffix(err.Error(), "."))
+	}
+	return b.String()
+}
+
+func (f faults) Unwrap() []error { return f }
+
+// loadBeats reads the required BEATS.
+func loadBeats() ([]Beat, error) {
+	raw, err := envx.Require(envx.K("BEATS"))
+	if err != nil {
+		return nil, fmt.Errorf("BEATS is required, for example \"api:20m,backup:26h\". %w", err)
+	}
+	beats, err := parseBeats(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parsing BEATS: %w", err)
+	}
+	return beats, nil
 }
 
 // missingRepeat parses MISSING_REPEAT. Unset, blank or a zero duration
@@ -366,7 +383,7 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 // parseBeats parses the BEATS spec list: comma-separated "id:deadline"
 // entries, e.g. "watchdog-mimir:20m,watchdog-loki:20m". IDs must match
 // [A-Za-z0-9][A-Za-z0-9_-]{0,63} and be unique; deadlines are Go durations
-// of at least minDeadline.
+// of at least minDeadline. The error names every entry that is wrong.
 func parseBeats(raw string) ([]Beat, error) {
 	// Count first, allocate second, without materializing the split: sizing
 	// from the entry count keeps BEATS' length out of the footprint.
@@ -384,6 +401,7 @@ func parseBeats(raw string) ([]Beat, error) {
 	}
 	beats := make([]Beat, 0, configured)
 	seen := make(map[string]int, configured)
+	var wrong []string
 	position := 0
 	for entry := range strings.SplitSeq(raw, ",") {
 		entry = strings.TrimSpace(entry)
@@ -393,9 +411,13 @@ func parseBeats(raw string) ([]Beat, error) {
 		position++
 		b, err := parseBeatEntry(entry, position, seen)
 		if err != nil {
-			return nil, err
+			wrong = append(wrong, err.Error())
+			continue
 		}
 		beats = append(beats, b)
+	}
+	if len(wrong) > 0 {
+		return nil, errors.New(strings.Join(wrong, "; "))
 	}
 	return beats, nil
 }

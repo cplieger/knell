@@ -384,6 +384,46 @@ func TestLoadRejectsMalformedBeats(t *testing.T) {
 	}
 }
 
+// TestLoadNamesEveryWrongSettingAtOnce pins that one start is enough: a knell in
+// a restart loop shows the whole list, and nothing that only follows from it.
+func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
+	setValidLoadEnv(t)
+	rec := capture.Default(t)
+	t.Setenv("BEATS", "api:20m,backup,api:1h,db:1s")
+	t.Setenv("MISSING_REPEAT", "1m")
+	unsetEnv(t, "DISCORD_WEBHOOK_URL")
+	t.Setenv("HTTPS_PROXY", "ftp://proxy.example:21")
+	t.Setenv("LISTEN_ADDR", ":9190")
+	t.Setenv("OPS_LISTEN_ADDR", ":9190")
+
+	_, err := Load(t.Context(), "")
+	if err == nil {
+		t.Fatal("Load() = nil, want the list")
+	}
+	got := err.Error()
+	if want := "5 settings need a change. (1) parsing BEATS: entry 2 "; !strings.HasPrefix(got, want) {
+		t.Errorf("error = %q, want it to begin with %q", got, want)
+	}
+	for _, want := range []string{
+		"entry 3 has a duplicate id", "entry 4 has a deadline below minimum",
+		"(2) MISSING_REPEAT", "(3) no service for the notices", "(4) ", "HTTPS_PROXY", "(5) ", "OPS_LISTEN_ADDR",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("error = %q, want it to hold %q", got, want)
+		}
+	}
+	for _, m := range rec.Messages() {
+		if strings.Contains(m, "BEAT_TOKENS") {
+			t.Errorf("log line %q: no token line can be judged while BEATS itself is wrong", m)
+		}
+	}
+
+	unsetEnv(t, "BEAT_TOKENS")
+	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "(6) BEAT_TOKENS is required") {
+		t.Errorf("error = %v, want the missing BEAT_TOKENS on the list too", err)
+	}
+}
+
 // TestLoadRejectsMissingOrBlankBeatTokensSetting pins the required credential:
 // a BEAT_TOKENS that is unset or that envx reports blank stops startup,
 // each with the diagnosis that names the operator's next move, since a knell

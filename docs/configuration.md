@@ -68,7 +68,9 @@ For Telegram, let `@BotFather` make a bot, which gives you its token. Write to y
 
 The `services` field of the `configuration loaded` line names the services that are on.
 
-To try one, add a beat with a deadline of `30s` that nothing pings. The missing notice comes within a minute.
+To try them, run `docker exec knell /knell test`. It sends each service one notice that says it is a test, and prints which of them took it. The exit code is 0 when all did, and 1 when one did not or was left out. The notice has the lowest level, so your phone may show it without a sound.
+
+To see a real missing notice, add a beat with a deadline of `30s` that nothing pings. The notice comes within a minute.
 
 ### A service of your own
 
@@ -228,6 +230,6 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a listen address it cannot bind,
 - another knell that runs on the same [state folder](#the-state-folder).
 
-Each one logs `knell exited with error` with an `error` field naming the setting and the fix. For a service, the warning above it does.
+knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix, so one start is enough to find them all. For a service, the warning above it does. A port it cannot bind and a second knell on the folder show once the settings are right.
 
 A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.

@@ -104,6 +104,14 @@ func (n *Notifier) BeatOutageHistory(ctx context.Context, id string, outages []s
 	return n.send(ctx, m)
 }
 
+// Test says that it is a test, so that nobody looks for a silent beat.
+func (n *Notifier) Test(ctx context.Context, at time.Time) error {
+	return n.send(ctx, webhook.Message{
+		Title: fmt.Sprintf("🔔 knell %s: test notice", n.node), Kind: "test", Time: at,
+		Text: "Somebody ran the command knell test. No beat is missing. The notice of a missing one goes to this same place.",
+	})
+}
+
 func (n *Notifier) title(emoji, id, word string) string {
 	return fmt.Sprintf("%s knell %s: beat %s %s", emoji, n.node, id, word)
 }
