@@ -18,7 +18,7 @@ In the healthy case `KnellBeatOverdue` repeats knell's own notice. It exists for
 
 `KnellStateNotSaved` means that knell has not written its [state file](configuration.md#the-state-folder) for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. When the folder is gone, it forgets everything. Read the log:
 
-- `state.folder.unusable` at the start: the folder or the file belongs to another user, or the file is from a newer knell. Fix it and restart knell.
+- `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer knell, or five damaged files are kept there already. Fix it, or move the five `state.json.unreadable-` files away, and restart knell.
 - `state.store.failed` later: the disk is full, the mount turned read-only or the folder is gone. knell writes again by itself once it can. Repair the disk before you restart knell. A folder that was deleted on the host has to be made again first, and knell takes the new one at its next start.
 
 ## `KnellAuthFailures`
