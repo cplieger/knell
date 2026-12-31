@@ -195,9 +195,10 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 | No `/data` | Runs without a memory and logs `state.folder.absent` once |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
-| A folder or file of another user, a link in place of the file, a file from a newer knell or over 16 MiB, or a second knell on the folder | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+| A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+| Another knell that runs on the folder | Ends with an error that names the folder, because both would send every notice |
 
-knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
+Beside that last case knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 
 `state.json` holds the ids of your beats, dates, lengths, the names of your services, and no token, key or address. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` and a service you turn off are forgotten at the next start. A service you add hears at once of the beats that are missing.
 

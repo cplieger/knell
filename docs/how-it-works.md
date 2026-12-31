@@ -40,7 +40,7 @@ Several ended outages of one beat become one notice with their number, the longe
 
 ### When a notice fails
 
-Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as the service asks for in `Retry-After`, up to 60 seconds. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
+Each attempt has 10 seconds. After a failure knell waits 2 seconds, then 4, then 15 between attempts, or as long as the service asks for in `Retry-After`, up to 60 seconds. When the service refuses the key or the address (`forbidden` or `not_found`), the wait grows up to 5 minutes. Before each attempt knell chooses anew what to send. So a beat that has pinged meanwhile is not reported missing, and each notice shows the silence as it is then.
 
 Each service has a sender of its own, so all of this happens for each one apart.
 

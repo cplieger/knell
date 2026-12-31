@@ -64,7 +64,10 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			useStateDir(t, tc.dir)
 			logs := captureText(t)
-			memory, closeMemory := openMemory(context.Background())
+			memory, closeMemory, err := openMemory(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
 			defer closeMemory()
 			if len(memory.Restored) != tc.restored || (memory.Save != nil) != tc.saves {
 				t.Errorf("restored %d, saves %t, want %d and %t", len(memory.Restored), memory.Save != nil, tc.restored, tc.saves)
@@ -73,6 +76,24 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 				t.Errorf("log = %q, want %q", got, tc.log)
 			}
 		})
+	}
+}
+
+// Two knells on one folder would each tell of every outage.
+func TestASecondKnellOnTheFolderDoesNotStart(t *testing.T) {
+	// Not parallel: stateDir is global.
+	dir := t.TempDir()
+	first, _, err := state.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	useStateDir(t, dir)
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err == nil || !strings.Contains(err.Error(), "another knell runs on the folder "+dir) {
+		t.Errorf("the start beside a running knell ends with %v, want a word on the other knell and the folder", err)
 	}
 }
 

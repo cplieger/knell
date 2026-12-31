@@ -98,12 +98,14 @@ func (s *sender) next() *notice {
 	return first
 }
 
-// The wait after a failed attempt grows to one tick. All beats share it, because
-// they share the service. One the service asks for is held to longestWait, so its
-// answer cannot silence knell for an hour.
+// The wait after a failed attempt grows to one tick, and to refusedWait while the
+// service refuses the key or the address, which only the operator can mend. All
+// beats share it, because they share the service. One the service asks for is held
+// to longestWait, so its answer cannot silence knell for an hour.
 const (
 	firstRetry  = 2 * time.Second
 	longestWait = time.Minute
+	refusedWait = 5 * time.Minute
 )
 
 func retryDelay(err error, failures int) time.Duration {
@@ -113,10 +115,16 @@ func retryDelay(err error, failures int) time.Duration {
 	}](err); ok && hint.RetryAfter() > 0 {
 		return min(hint.RetryAfter(), longestWait)
 	}
-	if failures > 2 {
-		return DefaultTick
+	if failures <= 2 {
+		return time.Duration(failures) * firstRetry
 	}
-	return time.Duration(failures) * firstRetry
+	if refused, ok := errors.AsType[interface {
+		error
+		KeyRefused() bool
+	}](err); ok && refused.KeyRefused() {
+		return min(DefaultTick<<min(failures-3, 5), refusedWait)
+	}
+	return DefaultTick
 }
 
 // send delivers what is due at each tick and whenever a beat comes back, until

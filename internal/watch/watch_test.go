@@ -398,12 +398,24 @@ func TestTheWaitAfterAFailureIsShortFirstAndTheChannelsOwnWhenItAsks(t *testing.
 		{asking, 100, 42 * time.Second},
 		{askingError(time.Hour), 1, time.Minute},
 		{askingError(0), 1, 2 * time.Second},
+		{errKey{}, 2, 4 * time.Second},
+		{errKey{}, 3, 15 * time.Second},
+		{errKey{}, 5, time.Minute},
+		{errKey{}, 7, 4 * time.Minute},
+		{errKey{}, 8, 5 * time.Minute},
+		{errKey{}, 10_000, 5 * time.Minute},
 	} {
 		if got := retryDelay(c.err, c.failures); got != c.want {
 			t.Errorf("retryDelay(%v, %d) = %s, want %s", c.err, c.failures, got, c.want)
 		}
 	}
 }
+
+// errKey is a service's no to the key.
+type errKey struct{}
+
+func (errKey) Error() string    { return "forbidden" }
+func (errKey) KeyRefused() bool { return true }
 
 type askingError time.Duration
 
