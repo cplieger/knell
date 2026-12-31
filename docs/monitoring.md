@@ -18,7 +18,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 | Metric | Type | Notes |
 | --- | --- | --- |
 | `knell_beat_fresh{beat}` | gauge | `1` while the beat is within its deadline, `0` when overdue. [What counts as silence](how-it-works.md#what-counts-as-silence) says how knell measures it |
-| `knell_beat_last_seen_timestamp_seconds{beat}` | gauge | Unix time of the last accepted ping, also one before a restart when knell has a state folder. Until the first ping, the time knell started |
+| `knell_beat_last_seen_timestamp_seconds{beat}` | gauge | Unix time of the last accepted ping, also one before a restart. Until the first ping, the time knell started |
 | `knell_beat_deadline_seconds{beat}` | gauge | The configured deadline. Add it to the last-seen gauge to get when a beat fires. Compare it across instances to catch a `BEATS` mismatch |
 | `knell_beats_received_total{beat}` | counter | Accepted pings. Unknown ids are refused and not counted |
 | `knell_beat_outages_total{beat}` | counter | Outages detected, counted when the deadline passes and independent of delivery. Count outages with this one |
@@ -26,7 +26,7 @@ This page lists what knell logs and the metrics it publishes, and how to load th
 | `knell_notifications_sent_total{kind,service}` | counter | Delivered notices by service, such as `discord`, and kind, `missing`, `recovered` or `history`, one per message, a repeat counting as `missing`. A history notice covering several outages counts once |
 | `knell_notifications_failed_total{kind,service}` | counter | Attempts to send a notice that failed. knell tries each notice again until it arrives |
 | `knell_notifications_oldest_wait_seconds{service}` | gauge | How long the oldest notice has waited to arrive, `0` when none waits |
-| `knell_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. Absent when no state folder is mounted |
+| `knell_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. |
 | `knell_listener_accept_errors_total` | counter | Failed accepts on the ping listener, port `9190`, usually an exhausted file-descriptor budget. The server retries each one. A shutdown is not counted |
 | `knell_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `knell_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |
@@ -53,7 +53,7 @@ knell writes logfmt to standard error, so `docker logs knell` and any Docker log
 
 A notice that does not arrive logs `notice failed, it will be tried again`. Its `error` field names the reason, the status and the server. Behind them it has the cause that the service names, or a plain sentence when no answer came. Where the cause of that is known, `cause` beside it has a short word, such as `refused`, `dns`, `timeout` or `tls`. An example is `webhook: rejected (status 400) at discord.com: 50035, embeds.0.description BASE_TYPE_MAX_LENGTH`. The number, the field and the field's code are Discord's own. Its [list of error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json) explains the number, and its section on [error messages](https://docs.discord.com/developers/reference#error-messages) explains the rest.
 
-Every line about a notice that failed or was lost carries a `retryable` field. `retryable=true` means that knell tries it again, also after a restart when it has a state folder. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
+Every line about a notice that failed or was lost carries a `retryable` field. `retryable=true` means that knell tries it again, also after a restart when it can use its state folder. `retryable=false` means nothing will retry it, so rebuild the missed window yourself.
 
 The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The commands `knell health` and `knell test` never write it. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
 
@@ -70,12 +70,12 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 | `KnellBeatOverdue` | `knell_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
 | `KnellAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`knell_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
 | `KnellNotifyFailing` | a notice has waited for about 3 minutes, or an outage was dropped before it could be told | warning |
-| `KnellStateNotSaved` | knell has a state folder and has not written its file for 10 to 15 minutes, or it had one within the last day and has none any more | warning |
+| `KnellStateNotSaved` | knell has not written its state file for 10 to 15 minutes | warning |
 | `KnellRestartChurn` | knell restarted more than once inside a beat's deadline window | warning |
 | `KnellAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
 | `KnellPingsThrottled` | knell answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |
 | `KnellExitedWithError` | knell logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
-| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards without a state folder, which move no counter | warning |
+| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards when knell cannot use its state folder, which move no counter | warning |
 
 [What the alerts mean](alerts.md) says what each rule means when it fires and what to check, except `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`, which this page explains below.
 
@@ -85,11 +85,9 @@ They are two rules because neither covers the other. `up == 0` catches a target 
 
 Use an exact `job` matcher, never a regex. A regex `absent()` asks whether any matching target is up. With several observers, one survivor would then hide every dead one, and its result carries no `job` label to route on. With several observers, alert per node on the `instance` label of the `up == 0` rule. Evaluate both rules somewhere other than the box knell runs on.
 
-Without a state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. With one, the silence goes on, but knell hears no ping while it is down. `KnellRestartChurn` covers both. The shipped window is 26h, so set it to your longest beat deadline.
+When knell cannot use its state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. Otherwise the silence goes on, but knell hears no ping while it is down. `KnellRestartChurn` covers both. The shipped window is 26h, so set it to your longest beat deadline.
 
 With several instances, point each sender at all of them, then uncomment `KnellBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `KnellBeatOverdue`. It alerts when `sum by (beat) (knell_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
-
-Instances on several hosts can have the same `job` and `instance` labels, for example when each host's collector scrapes `knell:9191`. Then add the label that tells the hosts apart to both `on (job, instance)` of `KnellStateNotSaved`. Without it, an instance that lost its state folder stays hidden while another one still has its own.
 
 Thresholds and windows are starting points. Set the churn window to your longest beat deadline, match the `job` selector to your scrape config, and change the `container` selector to the label your log collector sets. Grafana Alloy's Docker log discovery sets `container` with no configuration. Promtail and other collectors may use `job` or `service`.
 

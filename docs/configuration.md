@@ -194,13 +194,17 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 
 | At the start knell finds | It does |
 | --- | --- |
-| No `/data` | Runs without a memory and logs one `state.folder.absent` warning at the start |
+| No `/data` | Ends with an error that says which line your compose file lacks |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.broken`, logs `state.file.broken` and begins a new memory |
 | A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
 | Another knell that runs on the folder | Ends with an error that names the folder, because both would send every notice |
 
-Beside that last case knell always starts and always watches, whatever it finds. When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
+Beside the first and the last case knell always starts and always watches, whatever it finds.
+
+When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, tries again at least once a minute, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one.
+
+ When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 
 `state.json` holds the ids of your beats, dates, lengths, the names of your services, and no token, key or address. To make knell forget everything, stop it and delete the file. A beat you take out of `BEATS` and a service you turn off are forgotten at the next start. A service you add hears at once of the beats that are missing.
 
@@ -230,8 +234,9 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a `BEAT_TOKENS_FILE` that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
 - a listen address it cannot bind,
-- another knell that runs on the same [state folder](#the-state-folder).
+- nothing mounted at `/data`, the [state folder](#the-state-folder),
+- another knell that runs on the same state folder.
 
-knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix. Of two wrong proxy settings, it names one at a time. For a service, the warning above it does. An address it cannot listen on and a second knell on the folder show once the settings are right.
+knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix. Of two wrong proxy settings, it names one at a time. For a service, the warning above it does. A missing folder, a second knell on it and an address it cannot listen on show once the settings are right.
 
 A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.

@@ -117,7 +117,7 @@ knell reads its settings from environment variables when it starts. An invalid v
 
 | Mount | Description |
 | --- | --- |
-| `/data` | knell's memory, the file `state.json`, and your own [templates](docs/configuration.md#a-service-of-your-own) in the folder `webhooks`. The container's user must own the folder. Without a mount knell runs all the same and forgets everything at a restart. [The state folder](docs/configuration.md#the-state-folder) has the details |
+| `/data` | knell's memory, the file `state.json`, and your own [templates](docs/configuration.md#a-service-of-your-own) in the folder `webhooks`. The container's user must own the folder. Without a mount knell does not start. [The state folder](docs/configuration.md#the-state-folder) has the details |
 
 ## Security
 
@@ -133,8 +133,8 @@ Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the
 
 - A ping gets an error answer. [Answers a ping can get](docs/how-it-works.md#answers-a-ping-can-get) lists each code. `401` is a token in no usable `BEAT_TOKENS` line, and `404` an id that is not in `BEATS`. `403` is a token whose line does not name the beat, or a `Host` missing from `ALLOWED_HOSTS`.
 - A ping gets `429`. knell throttles the sender's address after wrong tokens, and still records a valid ping. [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.
-- A down beat never alerts. knell may keep restarting without a state folder, and each start then gives every beat a full deadline.
-- `state.folder.absent` in the log means that nothing is mounted at `/data`. knell watches, but forgets everything at a restart.
+- A down beat never alerts. knell may keep restarting without a state folder it can use, and each start then gives every beat a full deadline.
+- `nothing is mounted at /data` in the log means that knell has no folder to remember in, so it does not start. Add the line under `volumes` in the [quick start](#quick-start).
 - `state.folder.unusable` in the log means that knell cannot use `/data` and forgets everything at a restart. [The state folder](docs/configuration.md#the-state-folder) lists the causes.
 - `notice failed, it will be tried again` in the log says why. [When a notice fails](docs/how-it-works.md#when-a-notice-fails) lists the reasons.
 

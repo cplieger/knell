@@ -758,7 +758,7 @@
         "spec": {
           "id": 14,
           "title": "Restarts",
-          "description": "Shows while the KnellRestartChurn alert fires: knell started more than twice in 26 hours, and without a state folder each start begins every deadline anew. Started on knell health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the KnellRestartChurn alert fires: knell started more than twice in 26 hours, and when it cannot use its state folder each start begins every deadline anew. Started on knell health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

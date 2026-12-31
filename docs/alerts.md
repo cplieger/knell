@@ -16,11 +16,10 @@ In the healthy case `KnellBeatOverdue` repeats knell's own notice. It exists for
 
 ## `KnellStateNotSaved`
 
-`KnellStateNotSaved` means that knell has a [state folder](configuration.md#the-state-folder) and has not written its file for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. It also fires when knell had a folder and has none any more, for a day after the last save, such as after a mount was lost. Taking the folder away on purpose does the same. Read the log:
+`KnellStateNotSaved` means that knell has not written its [state file](configuration.md#the-state-folder) for 10 to 15 minutes. knell still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. Read the log:
 
-- `state.folder.absent` at the start: nothing is mounted at `/data`. Put the mount back, or let the alert end after a day.
 - `state.folder.unusable` at the start: the folder or the file belongs to another user, or the file is from a newer knell. Fix it and restart knell.
-- `state.store.failed` later: the disk is full or the mount turned read-only. knell writes again by itself once it can. Repair the disk before you restart knell.
+- `state.store.failed` later: the disk is full, the mount turned read-only or the folder is gone. knell writes again by itself once it can. Repair the disk before you restart knell. A folder that was deleted on the host has to be made again first, and knell takes the new one at its next start.
 
 ## `KnellAuthFailures`
 
@@ -37,12 +36,12 @@ In the healthy case `KnellBeatOverdue` repeats knell's own notice. It exists for
 
 ## `KnellExitedWithError`
 
-`KnellExitedWithError` fires when knell exits with an error. Most such exits happen at startup, before knell binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `BEAT_TOKENS_FILE` file, a taken port and a mistyped container command all end here.
+`KnellExitedWithError` fires when knell exits with an error. Most such exits happen at startup, before knell binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `BEAT_TOKENS_FILE` file, nothing mounted at `/data`, a taken port and a mistyped container command all end here.
 
 A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. The target rules report the silence 15 minutes later, without a cause. The log line has the cause on its `error` attribute.
 
 ## `KnellNoticeLostForGood`
 
-`KnellNoticeLostForGood` covers what the counters cannot reach. It keys on the `retryable=false` field, which every line about a notice that is lost for good carries. With a state folder that is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. Without one, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `KnellNotifyFailing` on purpose, because the log line names the beat.
+`KnellNoticeLostForGood` covers what the counters cannot reach. It keys on the `retryable=false` field, which every line about a notice that is lost for good carries. That is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. When knell cannot use its state folder, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `KnellNotifyFailing` on purpose, because the log line names the beat.
 
 Keep `LOG_LEVEL` at its `info` default for `KnellNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` a notice that a stop cut off mid-send is hidden. At `LOG_LEVEL=error` every loss is hidden. `KnellExitedWithError` keys on `ERROR` and works at every level. Go renders the level in capitals, so the matchers read `level=ERROR`, never `level=error`.

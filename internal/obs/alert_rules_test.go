@@ -13,8 +13,7 @@ import (
 // the registry /metrics serves.
 func TestPromQLRules(t *testing.T) {
 	alertrules.CheckPromQL(t, "../../alerts", alertrules.PromQL{
-		// The registry of a knell with a state folder, which serves every family.
-		Build: func(testing.TB, alertrules.ConditionRead) *measure.Registry { InitState(); return registry },
+		Build: servedRegistry,
 		Released: map[string]string{
 			"KnellTargetDown":     "",
 			"KnellTargetAbsent":   "",

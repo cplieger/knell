@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cplieger/go/measure/v3"
@@ -201,11 +200,9 @@ var oldestWait = measure.NewLabeledGauge(
 	[]string{serviceLabel},
 )
 
-// stateSaved is registered by InitState alone, so without a state folder there is
-// no series to alert on.
 var stateSaved = measure.NewGauge(
 	"state_saved_timestamp_seconds",
-	"Unix timestamp of the last successful write of the state file, 0 before the first; absent when no state folder is mounted.",
+	"Unix timestamp of the last successful write of the state file, 0 before the first.",
 	measure.UnitSeconds,
 )
 
@@ -292,6 +289,7 @@ func init() {
 		httpDuration,
 		listenerAcceptErrors,
 		buildInfo,
+		stateSaved,
 	)
 }
 
@@ -408,12 +406,6 @@ func RecordNotificationFailed(service string, kind Kind) {
 
 // RecordOldestWait publishes how long the oldest notice for service has waited.
 func RecordOldestWait(service string, long time.Duration) { oldestWait.Set(long.Seconds(), service) }
-
-var initState = sync.OnceFunc(func() { registry.MustRegister(stateSaved) })
-
-// InitState publishes the state file's gauge at zero, for a knell that has a
-// state folder.
-func InitState() { initState() }
 
 // RecordStateSaved publishes the date of a successful write of the state file.
 func RecordStateSaved(at time.Time) { stateSaved.Set(float64(at.Unix())) }

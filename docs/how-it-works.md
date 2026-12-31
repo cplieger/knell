@@ -6,9 +6,9 @@ This page explains how knell decides a beat is missing, which notices it sends a
 
 A beat is missing once knell has listened for longer than its deadline and heard nothing. Silence counts from the beat's last ping, or from knell's first start for a beat that has never pinged. A job that never checks in is therefore reported one deadline after knell starts.
 
-Time when knell itself did not run is not silence, because nobody listened. With a [state folder](configuration.md#the-state-folder), the silence goes on after a restart from where it stood. If knell is down for two hours, no beat turns late because of it, and a weekly job is still reported after a week of silence. A notice about such an outage says that knell was restarted, because its silence is then shorter than the time between its dates.
+Time when knell itself did not run is not silence, because nobody listened. knell keeps the silence in its [state folder](configuration.md#the-state-folder), so it goes on after a restart from where it stood. If knell is down for two hours, no beat turns late because of it, and a weekly job is still reported after a week of silence. A notice about such an outage says that knell was restarted, because its silence is then shorter than the time between its dates.
 
-Without a state folder, every start gives each beat its full deadline again. A knell that restarts more often than a beat's deadline then never reports that beat. The `KnellRestartChurn` alert rule in [Monitoring and alerts](monitoring.md) covers this case.
+When knell cannot use its state folder, every start gives each beat its full deadline again. A knell that restarts more often than a beat's deadline then never reports that beat. The `KnellRestartChurn` alert rule in [Monitoring and alerts](monitoring.md) covers this case.
 
 knell measures silence with a clock that a wrong or corrected date does not change. Dates appear only in the text of a notice.
 
@@ -64,11 +64,11 @@ Each beat keeps up to 8 ended outages for each service until they are told. When
 
 ## What a restart keeps
 
-With a state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what each service was told of them. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, and the file could be written, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
+In its state folder, knell keeps for each beat how long it has been silent, the outage that runs, the ended outages that wait, and what each service was told of them. It notes that a missing notice is about to go out before it sends one. If knell is killed at any point after that, and the file could be written, the outage is told again at worst, never lost. When the file is over 15 minutes old at the start, because knell was off or could not save, knell also tells you of a running outage once more.
 
 knell writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If knell is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
 
-Without a state folder, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. knell logs each such beat with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
+When knell cannot use its state folder, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. knell logs each such beat with `retryable=false`, which the `KnellNoticeLostForGood` rule reads.
 
 ### Addresses and keys stay secret
 

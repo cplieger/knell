@@ -34,9 +34,9 @@ func useStateDir(t *testing.T, dir string) {
 	t.Cleanup(func() { stateDir = old })
 }
 
-// TestOpenMemoryNeverStopsTheStart gives each folder an operator can mount, and
+// TestOpenMemory gives each folder an operator can mount, and
 // pins what knell remembers with it and which line says so.
-func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
+func TestOpenMemory(t *testing.T) {
 	// Not parallel: stateDir and the default logger are global.
 	good := t.TempDir()
 	f, _, err := state.Open(t.Context(), good)
@@ -57,7 +57,6 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 		restored int
 		saves    bool
 	}{
-		"none":     {dir: filepath.Join(t.TempDir(), "absent"), log: "level=WARN msg=state.folder.absent"},
 		"good":     {dir: good, log: "level=INFO msg=state.restored", restored: 1, saves: true},
 		"unusable": {dir: newer, log: "level=ERROR msg=state.folder.unusable"},
 	} {
@@ -76,6 +75,20 @@ func TestOpenMemoryNeverStopsTheStart(t *testing.T) {
 				t.Errorf("log = %q, want %q", got, tc.log)
 			}
 		})
+	}
+}
+
+// A knell without a folder tells of nothing it knew before a restart.
+func TestAForgottenFolderStopsTheStart(t *testing.T) {
+	// Not parallel: stateDir is global.
+	dir := filepath.Join(t.TempDir(), "absent")
+	useStateDir(t, dir)
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := runServer(ctx, cancel, new(slog.LevelVar), time.Now())
+	if err == nil || !strings.Contains(err.Error(), "nothing is mounted at "+dir) || !strings.Contains(err.Error(), "Add ./data:"+dir+" to the volumes") {
+		t.Errorf("the start without a folder ends with %v, want the line the compose file lacks", err)
 	}
 }
 
