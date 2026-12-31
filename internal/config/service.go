@@ -1,7 +1,6 @@
 package config
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -71,12 +70,12 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 		}
 	}
 	leftOut, ignored = unknownVariables(fields, broken)
-	values, unusable := notifyValues(fields)
+	values, unread := notifyValues(fields)
 	for _, id := range slices.Sorted(maps.Keys(values)) {
 		template, _ := templates.Get(id)
-		service, err := checkService(&template, values[id])
-		if reason := cmp.Or(unusable[id], err); reason != nil {
-			slog.Warn("notify.service.left_out", "service", id, "reason", reason)
+		service, err := checkService(&template, values[id], unread[id])
+		if err != nil {
+			slog.Warn("notify.service.left_out", "service", id, "reason", err)
 			leftOut = append(leftOut, id)
 			continue
 		}
@@ -105,11 +104,16 @@ func loadTemplates(ctx context.Context, folder string) (templates *webhook.Templ
 	return templates, broken
 }
 
-// notifyValues reads every variable of a field that is set, by template. unusable
-// has every fault of each service with one that cannot be read: without its key
-// each notice would fail.
-func notifyValues(fields map[string]notifyField) (values map[string]webhook.Values, unusable map[string]error) {
-	values, unusable = map[string]webhook.Values{}, map[string]error{}
+// unreadField is a field whose variable is set and cannot be read.
+type unreadField struct {
+	err error
+	id  string
+}
+
+// notifyValues reads every variable of a field that is set, by template. unread has
+// those that cannot be read: without its key each notice of a service would fail.
+func notifyValues(fields map[string]notifyField) (values map[string]webhook.Values, unread map[string][]unreadField) {
+	values, unread = map[string]webhook.Values{}, map[string][]unreadField{}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		_, plain := os.LookupEnv(name)
 		_, file := os.LookupEnv(name + "_FILE")
@@ -123,10 +127,7 @@ func notifyValues(fields map[string]notifyField) (values map[string]webhook.Valu
 		blank := fmt.Errorf("%s is blank. Give it a value, or remove it", field.key)
 		value, _, err := resolveSecret(field.key, blank, blank)
 		if err != nil {
-			if before := unusable[field.template]; before != nil {
-				err = fmt.Errorf("%w. %w", before, err)
-			}
-			unusable[field.template] = err
+			unread[field.template] = append(unread[field.template], unreadField{id: field.id, err: err})
 			continue
 		}
 		if field.kind == webhook.KindAddress {
@@ -134,7 +135,7 @@ func notifyValues(fields map[string]notifyField) (values map[string]webhook.Valu
 		}
 		values[field.template][field.id] = masked.NewSecret(value)
 	}
-	return values, unusable
+	return values, unread
 }
 
 // unseen reports what an address picks up at its ends when it is copied out of a
@@ -178,9 +179,19 @@ func names(variable, template string) bool {
 		strings.HasPrefix(variable, notifyPrefix+strings.ToUpper(strings.ReplaceAll(template, "-", "_"))+"_")
 }
 
-// checkService judges the values. The operator's own address may be a server at
-// home, or one on knell's own machine, which go/webhook wants named.
-func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
+// checkService judges the values, and names every field that is wrong once: one of
+// unread is not missing too. The operator's own address may be a server at home, or
+// one on knell's own machine, which go/webhook wants named.
+func checkService(t *webhook.Template, values webhook.Values, unread []unreadField) (Service, error) {
+	var wrong []string
+	told := map[string]bool{}
+	tell := func(field, text string) {
+		wrong = append(wrong, text)
+		told[field] = true
+	}
+	for _, f := range unread {
+		tell(f.id, f.err.Error())
+	}
 	s := Service{Template: *t, Values: values, Reach: webhook.Reach{Home: true}}
 	for _, f := range t.Fields() {
 		if f.Kind != webhook.KindAddress {
@@ -189,7 +200,8 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		address := values[f.ID].Reveal()
 		key, _ := notifyKey(t.ID, f.ID) // a field with a value has one
 		if strings.ContainsFunc(address, unseenInside) {
-			return Service{}, fmt.Errorf("%s holds a space or a sign that does not show. Copy the address again. If the sign belongs to it, write it percent-encoded", setBy(key))
+			tell(f.ID, setBy(key)+" holds a space or a sign that does not show. Copy the address again. If the sign belongs to it, write it percent-encoded")
+			continue
 		}
 		u, err := url.Parse(address)
 		if err != nil || u.Host == "" {
@@ -197,21 +209,22 @@ func checkService(t *webhook.Template, values webhook.Values) (Service, error) {
 		}
 		switch {
 		case u.Scheme == "http" && neverByHTTP(u.Hostname()):
-			return Service{}, fmt.Errorf("%s begins with http://. A server on the internet is reached with https:// alone", setBy(key))
+			tell(f.ID, setBy(key)+" begins with http://. A server on the internet is reached with https:// alone")
 		case t.ID == discord && strings.Trim(u.Path, "/") == "":
-			return Service{}, fmt.Errorf("%s has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd", setBy(key))
+			tell(f.ID, setBy(key)+" has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd")
 		}
 		s.Reach.Servers = append(s.Reach.Servers, u.Scheme+"://"+u.Host)
 	}
-	bad, ok := errors.AsType[errcode.FieldErrors](t.Check(values, s.Reach))
-	if !ok {
-		return s, nil
+	bad, _ := errors.AsType[errcode.FieldErrors](t.Check(values, s.Reach))
+	for _, f := range bad {
+		if field := strings.TrimPrefix(f.Path, "values."); !told[field] {
+			wrong = append(wrong, refusedValue(t.ID, field, f.Code))
+		}
 	}
-	parts := make([]string, len(bad))
-	for i, f := range bad {
-		parts[i] = refusedValue(t.ID, strings.TrimPrefix(f.Path, "values."), f.Code)
+	if len(wrong) > 0 {
+		return Service{}, errors.New(strings.Join(wrong, ". "))
 	}
-	return Service{}, errors.New(strings.Join(parts, ". "))
+	return s, nil
 }
 
 // httpsOnly answer http with a redirect, which go/webhook never follows.

@@ -389,7 +389,7 @@ func TestLoadRejectsMalformedBeats(t *testing.T) {
 func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	setValidLoadEnv(t)
 	rec := capture.Default(t)
-	t.Setenv("BEATS", "api:20m,backup,api:1h,db:1s")
+	t.Setenv("BEATS", "api:10s,backup,api:1h,db:1s")
 	t.Setenv("MISSING_REPEAT", "1m")
 	unsetEnv(t, "DISCORD_WEBHOOK_URL")
 	t.Setenv("HTTPS_PROXY", "ftp://proxy.example:21")
@@ -401,7 +401,7 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 		t.Fatal("Load() = nil, want the list")
 	}
 	got := err.Error()
-	if want := "5 settings need a change. (1) parsing BEATS: entry 2 "; !strings.HasPrefix(got, want) {
+	if want := "5 settings need a change. (1) parsing BEATS: entry 1 has a deadline below minimum 30s; entry 2 "; !strings.HasPrefix(got, want) {
 		t.Errorf("error = %q, want it to begin with %q", got, want)
 	}
 	for _, want := range []string{

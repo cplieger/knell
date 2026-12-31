@@ -440,6 +440,7 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	if first, dup := seen[id]; dup {
 		return Beat{}, fmt.Errorf("entry %d has a duplicate id, the id of entry %d", position, first)
 	}
+	seen[id] = position
 	deadline, err := time.ParseDuration(strings.TrimSpace(rawDeadline))
 	if err != nil {
 		return Beat{}, fmt.Errorf("entry %d has an invalid deadline. Use a Go duration "+
@@ -449,6 +450,5 @@ func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, erro
 	if deadline < minDeadline {
 		return Beat{}, fmt.Errorf("entry %d has a deadline below minimum %s", position, minDeadline)
 	}
-	seen[id] = position
 	return Beat{ID: id, Deadline: deadline}, nil
 }

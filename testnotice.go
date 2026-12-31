@@ -40,5 +40,6 @@ func sendTestNotices(ctx context.Context, out, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(out, "%s: belongs to no service, so nothing goes where it was meant to\n", name)
 		code = 1
 	}
+	_, _ = fmt.Fprintln(out, "The test read your files and templates as they are now. If you changed one since knell started, restart knell.")
 	return code
 }

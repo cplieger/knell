@@ -37,7 +37,7 @@ func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
 	}{
 		"every service takes it": {
 			env: []string{generic}, code: 0, taken: 1,
-			want: []string{"generic: sent."}, never: []string{"level=ERROR", "level=WARN"},
+			want: []string{"generic: sent.", "restart knell"}, never: []string{"level=ERROR", "level=WARN"},
 		},
 		"one refuses it": {
 			env:  []string{generic, "NOTIFY_NTFY_ADDRESS=" + refuses.URL, "NOTIFY_NTFY_TOPIC=sentinel"},
@@ -55,7 +55,16 @@ func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
 		"two keys of one service cannot be read": {
 			env:  []string{generic, "NOTIFY_GOTIFY_ADDRESS_FILE=/none/address", "NOTIFY_GOTIFY_KEY_FILE=/none/key"},
 			code: 1, taken: 1,
-			want: []string{"gotify: left out", "NOTIFY_GOTIFY_ADDRESS_FILE could not be read", "NOTIFY_GOTIFY_KEY_FILE could not be read"},
+			want:  []string{"gotify: left out", "NOTIFY_GOTIFY_ADDRESS_FILE could not be read", "NOTIFY_GOTIFY_KEY_FILE could not be read"},
+			never: []string{"is needed"},
+		},
+		"a key that cannot be read beside a missing field and a wrong address": {
+			env: []string{
+				generic, "NOTIFY_TELEGRAM_KEY_FILE=/none/key",
+				"NOTIFY_GOTIFY_ADDRESS=push.example.com", "NOTIFY_GOTIFY_KEY_FILE=/none/key",
+			},
+			code: 1, taken: 1,
+			want: []string{"NOTIFY_TELEGRAM_KEY_FILE could not be read", "NOTIFY_TELEGRAM_CHAT is needed", "NOTIFY_GOTIFY_ADDRESS is malformed"},
 		},
 		"the settings are wrong": {
 			env: []string{generic, "MISSING_REPEAT=1m"}, code: 1,

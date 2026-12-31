@@ -93,8 +93,8 @@ func TestNotifier_words_each_notice(t *testing.T) {
 		},
 		"test": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.Test(ctx, seen) },
-			title: "🔔 knell node_a: test notice", text: "Somebody ran the command knell test. It says nothing about your beats.",
-			ends:    "goes to this same place.",
+			title: "🔔 knell node_a: test notice", text: "Somebody ran the command knell test.",
+			ends:    "It says nothing about your beats.",
 			details: "Observer: node_a", kind: "test", state: "new", level: "info",
 		},
 		"one outage told late": {
