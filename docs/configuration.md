@@ -230,6 +230,6 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - a listen address it cannot bind,
 - another knell that runs on the same [state folder](#the-state-folder).
 
-knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix, so one start is enough to find them all. For a service, the warning above it does. An address it cannot listen on and a second knell on the folder show once the settings are right.
+knell logs one `knell exited with error` line, and its `error` field names every wrong setting with its fix. Of two wrong proxy settings, it names one at a time. For a service, the warning above it does. An address it cannot listen on and a second knell on the folder show once the settings are right.
 
 A stop, such as `docker stop` or Ctrl-C, that arrives before knell has bound both of its ports ends the start as a shutdown instead, even when a step fails in the same instant. knell exits 0 and logs `server.startup.stopped` at the `info` level. A setting that is still wrong stops the next start.
