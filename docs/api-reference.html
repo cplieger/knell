@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="6925b324670007cd">
+<meta name="document-digest" content="6b08043408dc96ac">
 <meta name="generator" content="wiregen">
 <title>knell 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -79,15 +79,15 @@ footer { margin-top: 3rem; color: var(--muted); }
 </li>
 <li><a href="#areaBeats">Area <code>beats</code></a>
 <ul>
-<li><a href="#opBeatsPing"><code>POST /api/beats/{id}/ping</code> beats.ping</a></li>
+<li><a href="#opBeatsPing"><code>POST /api/beats/{id}/ping</code> beats.ping</a> - Record a ping</li>
 </ul>
 </li>
 <li><a href="#areaDocument">Area <code>document</code></a>
 <ul>
-<li><a href="#opDocumentApiCatalog"><code>GET /.well-known/api-catalog</code> document.api_catalog</a></li>
-<li><a href="#opDocumentGet"><code>GET /api/openapi.json</code> document.get</a></li>
-<li><a href="#opDocumentReference"><code>GET /api/reference</code> document.reference</a></li>
-<li><a href="#opDocumentVersion"><code>GET /api/version</code> document.version</a></li>
+<li><a href="#opDocumentApiCatalog"><code>GET /.well-known/api-catalog</code> document.api_catalog</a> - Read the API catalog</li>
+<li><a href="#opDocumentGet"><code>GET /api/openapi.json</code> document.get</a> - Read the API document</li>
+<li><a href="#opDocumentReference"><code>GET /api/reference</code> document.reference</a> - Read the API reference</li>
+<li><a href="#opDocumentVersion"><code>GET /api/version</code> document.version</a> - Read the API version</li>
 </ul>
 </li>
 <li><a href="#errors">Errors</a></li>
@@ -157,7 +157,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <p>Every answer carries <code>Cache-Control: no-store</code>, refusals, replays and bodiless answers included, whatever a handler set; a stream its producer writes carries <code>Cache-Control: no-store, no-transform</code>, so no compliant proxy transforms its events; one may still buffer them.</p>
 <p>A refusal that carries a wait carries <code>Retry-After</code> in whole seconds, rounded up; the envelope&#39;s <code>retry_after_ms</code> gives the wait in milliseconds, rounded up. Every 429 has one. A <code>Retry-After</code> set in front of the server&#39;s writer, such as by a listener-wide rate limiter, can come with no <code>retry_after_ms</code>. The server&#39;s guide, <a href="https://github.com/cplieger/go/blob/dev/httpwire/docs/binder.md#answers-and-errors">Answers and errors</a>, says when a refusal carries a wait.</p>
 <p>A row may also take request headers of its own, each an <code>in: header</code> parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers <code>bad_header</code> (400) with no <code>fields</code>, since a header name is never a field path. A header the server&#39;s sign-in check reads is an <code>in: header</code> parameter too, and that check refuses it with a code of its own in the operation&#39;s <code>x-error-codes</code>. Where only some callers send it, <code>x-principal-kinds</code> names them: a sign-in session, an API key, or both. No row takes <code>Wire-Version</code>, <code>Wire-Passive</code>, <code>Account-Expect</code>, <code>X-Request-Id</code>, <code>Idempotency-Key</code>, <code>If-Match</code>, <code>If-None-Match</code>, a credential, body framing or connection header, or <code>Client-Version</code> as its own.</p>
-<p>A client sends <code>Wire-Passive: ?1</code> on a read it starts on its own, such as the change feed&#39;s re-read after a <code>changed</code> frame or its catch-up, so the server counts the read as a poll, not as the person&#39;s activity. The first read when a view opens and a read the person asks for carry none. Only <code>?1</code> marks a read passive; the app&#39;s guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.</p>
+<p>A client sends <code>Wire-Passive: ?1</code> on a read it starts on its own, such as reading a list again because it changed, so the server counts the read as a poll, not as the person&#39;s activity. The first read when a view opens and a read the person asks for carry none. Only <code>?1</code> marks a read passive; the app&#39;s guard decides what counts as activity. Every row accepts it, and it changes nothing in the answer.</p>
 <p>A <code>Raw</code> row answers over HTTP/1.1 or HTTP/2 only: an HTTP/1.0 request to one answers <code>http11_required</code> (426, <code>no_effect</code> and <code>pre_lookup</code>) with <code>Upgrade: HTTP/1.1</code> and <code>Connection: Upgrade, close</code>, since HTTP/1.0 reads a closed connection as the answer&#39;s end and a cut download would read as whole. Every other row serves HTTP/1.0.</p>
 <h3 id="conceptClientAnswers">How the TypeScript client reads an answer</h3>
 <p><code>clientRequest</code> answers by the first of these rules that applies, and a failure is returned, never thrown.</p>

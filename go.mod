@@ -3,23 +3,24 @@ module github.com/cplieger/knell
 go 1.27.5
 
 require (
-	github.com/cplieger/go/apptest v1.0.0-dev.31
-	github.com/cplieger/go/core v1.0.0-dev.12
+	github.com/cplieger/go/apptest v1.0.0-dev.32
+	github.com/cplieger/go/core v1.0.0-dev.13
 	github.com/cplieger/go/health/v2 v2.1.0-dev.21
-	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.53
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.93
-	github.com/cplieger/go/httpwire v1.0.0-dev.119.0.20261230000413-4739d149b2c6
+	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.54
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.94
+	github.com/cplieger/go/httpwire v1.0.0-dev.134
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
-	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.29
-	github.com/cplieger/go/webhook v1.0.0-dev.14
-	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.103.0.20261230000413-4739d149b2c6
+	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.30
+	github.com/cplieger/go/webhook v1.0.0-dev.15
+	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.108
 )
 
 require (
 	github.com/VictoriaMetrics/metrics v1.45.1 // indirect
 	github.com/VictoriaMetrics/metricsql v0.87.6 // indirect
-	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
-	github.com/cplieger/go/sse/v3 v3.0.0-dev.52 // indirect
+	github.com/cplieger/go/proxyrule v1.0.0-dev.5 // indirect
+	github.com/cplieger/go/sse/v3 v3.0.0-dev.54 // indirect
+	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
 	github.com/valyala/fastrand v1.1.0 // indirect
 	github.com/valyala/histogram v1.2.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
