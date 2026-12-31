@@ -266,6 +266,24 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 	}
 }
 
+// Only a no to the key or the address, which waiting does not mend.
+func TestNotifier_says_when_the_key_is_refused(t *testing.T) {
+	for status, want := range map[int]bool{
+		http.StatusUnauthorized: true, http.StatusForbidden: true, http.StatusNotFound: true,
+		http.StatusBadRequest: false, http.StatusTooManyRequests: false, http.StatusInternalServerError: false,
+	} {
+		n := service(t, "generic", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }, nil)
+		err := n.BeatMissing(t.Context(), "api", state.Outage{})
+		refused, ok := errors.AsType[interface {
+			error
+			KeyRefused() bool
+		}](err)
+		if !ok || refused.KeyRefused() != want {
+			t.Errorf("after %d the error is %v and says key refused %v, want %v", status, err, ok && refused.KeyRefused(), want)
+		}
+	}
+}
+
 func TestRefused_is_no_stop_of_knell(t *testing.T) {
 	inner := &refused{error: fmt.Errorf("webhook: unreachable: %w", context.Canceled)}
 	if errors.Is(inner, context.Canceled) {

@@ -108,30 +108,38 @@ const (
 	refusedWait = 5 * time.Minute
 )
 
-func retryDelay(err error, failures int) time.Duration {
+// retryDelay is the wait after the failures-th failed attempt in a row, of which
+// the last refusals were a no to the key or the address.
+func retryDelay(err error, failures, refusals int) time.Duration {
 	if hint, ok := errors.AsType[interface {
 		error
 		RetryAfter() time.Duration
 	}](err); ok && hint.RetryAfter() > 0 {
 		return min(hint.RetryAfter(), longestWait)
 	}
-	if failures <= 2 {
-		return time.Duration(failures) * firstRetry
+	switch {
+	case refusals > 2:
+		return min(DefaultTick<<min(refusals-3, 5), refusedWait)
+	case failures > 2:
+		return DefaultTick
 	}
-	if refused, ok := errors.AsType[interface {
+	return time.Duration(failures) * firstRetry
+}
+
+// keyRefused reports whether the service does not take the key or the address.
+func keyRefused(err error) bool {
+	refused, ok := errors.AsType[interface {
 		error
 		KeyRefused() bool
-	}](err); ok && refused.KeyRefused() {
-		return min(DefaultTick<<min(failures-3, 5), refusedWait)
-	}
-	return DefaultTick
+	}](err)
+	return ok && refused.KeyRefused()
 }
 
 // send delivers what is due at each tick and whenever a beat comes back, until
 // ctx ends. After a failure it sends nothing until the wait is over.
 func (s *sender) send(ctx context.Context) {
 	var retry <-chan time.Time
-	failures := 0
+	failures, refusals := 0, 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -144,9 +152,14 @@ func (s *sender) send(ctx context.Context) {
 		if retry == nil {
 			if err := s.sendDue(ctx); err != nil {
 				failures++
-				retry = time.After(retryDelay(err, failures))
+				if keyRefused(err) {
+					refusals++
+				} else {
+					refusals = 0
+				}
+				retry = time.After(retryDelay(err, failures, refusals))
 			} else {
-				failures = 0
+				failures, refusals = 0, 0
 			}
 		}
 		s.pulse.Beat()

@@ -225,7 +225,8 @@ knell refuses to start rather than run with a setting it cannot honor. A dead ma
 - no `BEAT_TOKENS` to read: `BEAT_TOKENS_FILE` unset and `BEAT_TOKENS` unset or blank,
 - a `BEAT_TOKENS_FILE` that is set but unusable,
 - an `OPS_LISTEN_ADDR` on `LISTEN_ADDR`'s port,
-- a listen address it cannot bind.
+- a listen address it cannot bind,
+- another knell that runs on the same [state folder](#the-state-folder).
 
 Each one logs `knell exited with error` with an `error` field naming the setting and the fix. For a service, the warning above it does.
 

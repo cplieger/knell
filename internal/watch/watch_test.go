@@ -386,27 +386,28 @@ func TestTheWaitAfterAFailureIsShortFirstAndTheChannelsOwnWhenItAsks(t *testing.
 	plain := errDown
 	asking := fmt.Errorf("delivering: %w", askingError(42*time.Second))
 	for _, c := range []struct {
-		err      error
-		failures int
-		want     time.Duration
+		err                error
+		failures, refusals int
+		want               time.Duration
 	}{
-		{plain, 1, 2 * time.Second},
-		{plain, 2, 4 * time.Second},
-		{plain, 3, DefaultTick},
-		{plain, 100, DefaultTick},
-		{asking, 1, 42 * time.Second},
-		{asking, 100, 42 * time.Second},
-		{askingError(time.Hour), 1, time.Minute},
-		{askingError(0), 1, 2 * time.Second},
-		{errKey{}, 2, 4 * time.Second},
-		{errKey{}, 3, 15 * time.Second},
-		{errKey{}, 5, time.Minute},
-		{errKey{}, 7, 4 * time.Minute},
-		{errKey{}, 8, 5 * time.Minute},
-		{errKey{}, 10_000, 5 * time.Minute},
+		{plain, 1, 0, 2 * time.Second},
+		{plain, 2, 0, 4 * time.Second},
+		{plain, 3, 0, DefaultTick},
+		{plain, 100, 0, DefaultTick},
+		{asking, 1, 0, 42 * time.Second},
+		{asking, 100, 0, 42 * time.Second},
+		{askingError(time.Hour), 1, 0, time.Minute},
+		{askingError(0), 1, 0, 2 * time.Second},
+		{errKey{}, 2, 2, 4 * time.Second},
+		{errKey{}, 3, 3, 15 * time.Second},
+		{errKey{}, 5, 5, time.Minute},
+		{errKey{}, 7, 7, 4 * time.Minute},
+		{errKey{}, 8, 8, 5 * time.Minute},
+		{errKey{}, 10_000, 10_000, 5 * time.Minute},
+		{errKey{}, 10_000, 1, DefaultTick},
 	} {
-		if got := retryDelay(c.err, c.failures); got != c.want {
-			t.Errorf("retryDelay(%v, %d) = %s, want %s", c.err, c.failures, got, c.want)
+		if got := retryDelay(c.err, c.failures, c.refusals); got != c.want {
+			t.Errorf("retryDelay(%v, %d, %d) = %s, want %s", c.err, c.failures, c.refusals, got, c.want)
 		}
 	}
 }
