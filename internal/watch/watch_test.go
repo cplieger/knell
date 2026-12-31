@@ -475,6 +475,34 @@ func TestRunWaitsAsLongAsTheChannelAsks(t *testing.T) {
 	})
 }
 
+// One notice that arrives shows that the key is good, also when the next one of
+// the same round is refused.
+func TestADeliveredNoticeEndsTheLongWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var at []time.Time
+		n := &fakeNotifier{}
+		n.setAnswer(func(sent) error {
+			at = append(at, time.Now())
+			if len(at) == 5 {
+				return nil
+			}
+			return errKey{}
+		})
+		w := mustNew(t, []Beat{{ID: "a", Deadline: time.Minute}, {ID: "b", Deadline: time.Minute}}, n, DefaultTick, time.Now, Memory{})
+		stop := run(t, w)
+		time.Sleep(5 * time.Minute)
+		stop()
+		var waits []time.Duration
+		for i := 1; i < min(len(at), 8); i++ {
+			waits = append(waits, at[i].Sub(at[i-1]))
+		}
+		want := []time.Duration{2 * time.Second, 4 * time.Second, 15 * time.Second, 30 * time.Second, 0, 2 * time.Second, 4 * time.Second}
+		if !slices.Equal(waits, want) {
+			t.Errorf("waits between the attempts = %v, want %v", waits, want)
+		}
+	})
+}
+
 // A webhook that hangs parks the sender. Deadlines are still seen.
 func TestObservationGoesOnWhileASendHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

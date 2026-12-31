@@ -187,6 +187,27 @@ func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
 	}
 }
 
+// A knell that cannot use the file still watches, so it holds the folder too.
+func TestAFileThatCannotBeUsedStillKeepsASecondKnellOut(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"version": 9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := Open(t.Context(), dir)
+	if err == nil || first == nil {
+		t.Fatalf("Open of a newer file = %v, %v, want an error and the held folder", first, err)
+	}
+	if _, _, err := Open(t.Context(), dir); !errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("a second Open = %v, want filesafe.ErrLeaseHeld", err)
+	}
+	first.Close()
+	again, _, err := Open(t.Context(), dir)
+	if err == nil || errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("Open after Close = %v, want the fault of the file alone", err)
+	}
+	again.Close()
+}
+
 // Whatever knell cannot judge stays as it is.
 func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
 	t.Parallel()

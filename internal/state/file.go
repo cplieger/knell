@@ -35,6 +35,7 @@ var ErrNoFolder = errors.New("state: no folder")
 // Open reads the state file in dir and holds it. A missing file is an empty
 // memory, and a broken one is set aside and begins anew. Every other fault leaves
 // the folder as it is and returns an error, ErrNoFolder when dir does not exist.
+// A File beside an error holds the folder against a second knell and saves nothing.
 func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -46,6 +47,9 @@ func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
 	f := &File{root: root}
 	beats, err := f.open(ctx)
 	if err != nil {
+		if f.lease != nil {
+			return f, nil, err
+		}
 		f.Close()
 		return nil, nil, err
 	}

@@ -21,6 +21,9 @@ type sender struct {
 	// wake says that a beat came back, ahead of the next tick.
 	wake chan struct{}
 	Service
+	// failures counts the failed attempts since a notice arrived or nothing was
+	// due, and refusals those at the end of them that keyRefused.
+	failures, refusals int
 }
 
 // notice is the one thing a beat has to tell next.
@@ -139,7 +142,6 @@ func keyRefused(err error) bool {
 // ctx ends. After a failure it sends nothing until the wait is over.
 func (s *sender) send(ctx context.Context) {
 	var retry <-chan time.Time
-	failures, refusals := 0, 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -151,15 +153,15 @@ func (s *sender) send(ctx context.Context) {
 		}
 		if retry == nil {
 			if err := s.sendDue(ctx); err != nil {
-				failures++
+				s.failures++
 				if keyRefused(err) {
-					refusals++
+					s.refusals++
 				} else {
-					refusals = 0
+					s.refusals = 0
 				}
-				retry = time.After(retryDelay(err, failures, refusals))
+				retry = time.After(retryDelay(err, s.failures, s.refusals))
 			} else {
-				failures, refusals = 0, 0
+				s.failures, s.refusals = 0, 0
 			}
 		}
 		s.pulse.Beat()
@@ -199,6 +201,9 @@ func (s *sender) deliver(ctx context.Context, n *notice) error {
 	}
 	s.w.settle(n, err == nil)
 	s.logAttempt(n, reported, err)
+	if err == nil {
+		s.failures, s.refusals = 0, 0
+	}
 	return err
 }
 
