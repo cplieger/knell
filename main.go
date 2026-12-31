@@ -162,7 +162,8 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	}()
 
 	cfg, err := loadConfig(ctx, filepath.Join(stateDir, templateFolder))
-	if err = startFault(err); err != nil {
+	err = startFault(err)
+	if err != nil {
 		return err
 	}
 	levelVar.Set(cfg.LogLevel)

@@ -26,8 +26,8 @@ groups:
           summary: "knell exited instead of watching its beats"
           description: >
             knell logged its own exit, so no beat is watched until it starts
-            again. An outage in progress is told later by the time knell was
-            off. Read the line's `error` attribute for the cause.
+            again. If it cannot read its state folder then, each deadline starts
+            anew. Read the line's `error` attribute for the cause.
 
       # Reads the consequence, not the level. Every notice-loss line carries
       # `retryable`, and false means nothing will retry it.

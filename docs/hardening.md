@@ -67,7 +67,7 @@ The address of a service can be a credential, because the path of a Discord webh
 
 ## What the image contains
 
-The image is built on `scratch`. It holds the static knell binary, and a CA certificate bundle for the HTTPS connections to the services. It also carries the license text of every bundled component under `/usr/share/licenses/`. It has no shell. knell runs as the numeric non-root user 65534 unless `user:` names another one. It writes one file, `state.json` in the mounted `/data`, and none without that mount.
+The image is built on `scratch`. It holds the static knell binary, and a CA certificate bundle for the HTTPS connections to the services. It also carries the license text of every bundled component under `/usr/share/licenses/`. It has no shell. knell runs as the numeric non-root user 65534 unless `user:` names another one. It writes one file, `state.json` in the mounted `/data`.
 
 ## Hardened compose profile
 

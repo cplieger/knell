@@ -202,7 +202,7 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 
 Beside the first and the last case knell always starts and always watches, whatever it finds.
 
-When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one.
+When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one. What knell knew went with the folder, so it begins a new memory then.
 
  When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 

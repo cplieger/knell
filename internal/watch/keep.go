@@ -139,7 +139,7 @@ func (k *keeper) write() {
 			slog.Info("state.store.resumed")
 		}
 	case !k.failed:
-		slog.Error("state.store.failed", "effect", "knell watches on from memory and keeps trying; a restart now would go back to the last state it saved", "error", err)
+		slog.Error("state.store.failed", "effect", "knell watches on from memory and keeps trying; a restart now would go back to the last state it saved, or forget everything when the folder is gone", "error", err)
 	}
 	k.failed = err != nil
 }

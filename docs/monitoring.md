@@ -75,7 +75,7 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 | `KnellAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
 | `KnellPingsThrottled` | knell answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |
 | `KnellExitedWithError` | knell logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
-| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards when knell cannot use its state folder, which move no counter | warning |
+| `KnellNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards when knell could not use its state folder at its start, which move no counter | warning |
 
 [What the alerts mean](alerts.md) says what each rule means when it fires and what to check, except `KnellTargetDown`, `KnellTargetAbsent` and `KnellRestartChurn`, which this page explains below.
 
