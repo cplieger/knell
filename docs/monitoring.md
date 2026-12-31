@@ -57,6 +57,8 @@ Every line about a notice that failed or was lost carries a `retryable` field. `
 
 The LogQL rules read two things in the log. One is the `knell exited with error` line, which knell writes once when it exits with an error. The commands `knell health` and `knell test` never write it. The other is the `retryable=false` field. Keep `LOG_LEVEL` at `info` for those rules.
 
+knell reads the memory limit of its container when it starts, and keeps to most of it. Below 64 MiB it does not, because too little would be left. A `memlimit.limit.near` warning in the log means that the container needs more memory. The variable `GOMEMLIMIT` sets a limit of your own in its place, such as `GOMEMLIMIT=100MiB`.
+
 ## Alerting
 
 knell is the alert path for the things it watches, so rules about knell itself have to come from a second vantage point. That is your metrics stack scraping `/metrics` and your log stack reading its container log.
