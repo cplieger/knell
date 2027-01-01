@@ -472,6 +472,13 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 		if !keep.Healthy() {
 			t.Error("the disk is well again, and the health does not say so")
 		}
+		d.setErr(errors.New("no space"))
+		time.Sleep(3 * time.Minute)
+		if keep.Healthy() {
+			t.Error("a disk that fills up after good saves is taken for well")
+		}
+		d.setErr(nil)
+		time.Sleep(time.Minute + time.Second)
 		stop()
 		if !strings.Contains(logs.Text(), "stored=true") {
 			t.Error("the stop does not say that the memory is stored")
