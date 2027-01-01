@@ -108,7 +108,7 @@ tocsin reads the memory limit of its container when it starts, and keeps to most
 
 ### The label `service_name`
 
-The LogQL rules select `{service_name="tocsin"}`, and `tocsin` is the image's title, its label `org.opencontainers.image.title`. Your log collector has to copy that title into the label `service_name`. In Grafana Alloy, add this rule to the `discovery.relabel` block of your Docker containers:
+The LogQL rules select `{service_name="tocsin"}`, and `tocsin` is the image's title, its label `org.opencontainers.image.title`. Your log collector has to copy that title into the label `service_name`. In Grafana Alloy, add this rule to the `discovery.relabel` block of your Docker containers, after every other rule there that sets `service_name`:
 
 ```alloy
 rule {
@@ -118,7 +118,7 @@ rule {
 }
 ```
 
-The rule changes no other container. With another collector, set the same label for tocsin's container. Without it, neither rule finds a line.
+The rule changes only containers whose image has the title `tocsin`. With another collector, set the same label for tocsin's container. Without it, neither rule finds a line.
 
 ## Alerting
 
