@@ -3,6 +3,7 @@ package obs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/apptest/alertrules"
@@ -10,13 +11,34 @@ import (
 )
 
 // TestPromQLRules checks alerts/promql.yaml and its promtool cases against
-// the registry /metrics serves.
+// the registry /metrics serves. TocsinBeatQuorumLow ships commented, where
+// CheckPromQL cannot read it, so its uncommented fixture stands beside them.
 func TestPromQLRules(t *testing.T) {
-	alertrules.CheckPromQL(t, "../../alerts", alertrules.PromQL{
+	read := func(file string) string {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading the rules: %v", err)
+		}
+		return string(data)
+	}
+	_, quorum, found := strings.Cut(read("../../testdata/promql_quorum.yaml"), "groups:\n")
+	if !found {
+		t.Fatal("the quorum fixture has no groups")
+	}
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"promql.yaml":      read(promqlRules) + quorum,
+		"promql_test.yaml": read(promqlTests),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatalf("writing %s: %v", name, err)
+		}
+	}
+	alertrules.CheckPromQL(t, dir, alertrules.PromQL{
 		Build: servedRegistry,
 		Released: map[string]string{
-			"TocsinTargetDown":     "",
-			"TocsinTargetAbsent":   "",
+			"TocsinDown":           "",
+			"TocsinErrorLogged":    "",
 			"TocsinBeatOverdue":    "",
 			"TocsinAcceptFailing":  "",
 			"TocsinNotifyFailing":  "",
@@ -24,31 +46,17 @@ func TestPromQLRules(t *testing.T) {
 			"TocsinRestartChurn":   "",
 			"TocsinAuthFailures":   "",
 			"TocsinPingsThrottled": "",
+			"TocsinBeatQuorumLow":  "",
+		},
+		QuietErrors: map[string]string{
+			"app.run.failed":        "TocsinExitedWithError reads the line; the process is gone before a scrape could",
+			"app.start.failed":      "TocsinExitedWithError reads the line; the process is gone before a scrape could",
+			"notice.message.failed": "TocsinNotifyFailing fires once a notice has waited for minutes; most arrive at the next try",
+			"other":                 "only net/http writes at ERROR without a name, and its failed accepts have TocsinAcceptFailing",
+			"state.folder.unusable": "TocsinStateNotSaved",
+			"state.store.failed":    "TocsinStateNotSaved",
 		},
 	})
 }
 
 func servedRegistry(testing.TB, alertrules.ConditionRead) *measure.Registry { return registry }
-
-// TestPromQLQuorumRule checks the TocsinBeatQuorumLow rule alerts/promql.yaml
-// ships commented, which CheckPromQL cannot read there, through its
-// uncommented fixture and the shared promtool cases.
-func TestPromQLQuorumRule(t *testing.T) {
-	dir := t.TempDir()
-	for src, dst := range map[string]string{
-		"../../testdata/promql_quorum.yaml": "promql.yaml",
-		"../../alerts/promql_test.yaml":     "promql_test.yaml",
-	} {
-		data, err := os.ReadFile(src)
-		if err != nil {
-			t.Fatalf("reading %s: %v", src, err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, dst), data, 0o600); err != nil {
-			t.Fatalf("writing %s: %v", dst, err)
-		}
-	}
-	alertrules.CheckPromQL(t, dir, alertrules.PromQL{
-		Build:    servedRegistry,
-		Released: map[string]string{"TocsinBeatQuorumLow": ""},
-	})
-}

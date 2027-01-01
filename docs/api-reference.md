@@ -155,7 +155,7 @@ A beat is one watched job; a ping records that the job ran.
 
 Record a ping
 
-Records that the beat's job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to\: a repeat only re-arms the deadline once more. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.
+Records that the beat's job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to\: a repeat only re-arms the deadline once more. Send a token from `TOCSIN_BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.
 
 Access\: an API key
 
@@ -310,7 +310,7 @@ Every error code
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Another account is signed in on this server now; reload, then act again as that account or sign in again. |
 | `auth_https_required` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Resend the request over HTTPS. |
-| `beat_not_allowed` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Send the token whose BEAT\_TOKENS line names this beat, or add the beat to that line. |
+| `beat_not_allowed` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Send the token whose TOCSIN\_BEAT\_TOKENS line names this beat, or add the beat to that line. |
 | `cross_origin_refused` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Send the request from a page served by this server's own origin. |
 | `forwarded_proto_required` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client's HTTPS. |
 | `host_not_allowed` | 403 | yes | yes | | [the error envelope](#the-error-envelope) | Add this request's host name to ALLOWED\_HOSTS, or use a host name it lists. |
@@ -325,8 +325,8 @@ Every error code
 | `not_found` | 404 | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | `rate_limited` | 429 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the Retry-After delay, then retry. |
 | `shutting_down` | 503 | yes | no | | [the error envelope](#the-error-envelope) | Send the ping again once tocsin has restarted. |
-| `too_many_token_failures` | 429 | no | yes | | [the error envelope](#the-error-envelope) | Wait for Retry-After, then send a token from BEAT\_TOKENS that covers the beat. |
-| `unauthorized` | 401 | yes | yes | | [the error envelope](#the-error-envelope) | Send a token from BEAT\_TOKENS as Authorization\: Bearer \<token\>. |
+| `too_many_token_failures` | 429 | no | yes | | [the error envelope](#the-error-envelope) | Wait for Retry-After, then send a token from TOCSIN\_BEAT\_TOKENS that covers the beat. |
+| `unauthorized` | 401 | yes | yes | | [the error envelope](#the-error-envelope) | Send a token from TOCSIN\_BEAT\_TOKENS as Authorization\: Bearer \<token\>. |
 | `unknown_beat` | 404 | yes | yes | | [the error envelope](#the-error-envelope) | Check the beat id in the URL against BEATS. |
 | `wire_mismatch` | 409 | yes | yes | | [the error envelope](#the-error-envelope) | Reload the page, or update the program\: it was built for a version of the API this server does not have. |
 

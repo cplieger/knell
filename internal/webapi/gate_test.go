@@ -711,7 +711,7 @@ func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	}
 }
 
-const untrustedProxyWarning = "a ping came through a proxy tocsin does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
+const untrustedProxyWarning = "proxy.peer.untrusted"
 
 // heldWarning holds the untrusted-proxy warning's write until release is
 // closed and drops every other record.

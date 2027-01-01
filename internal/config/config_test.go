@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/core/masked"
+	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/webhook"
@@ -37,13 +38,14 @@ func TestMain(m *testing.M) {
 		"BEATS",
 		"BEAT_TOKEN",
 		"BEAT_TOKEN_FILE",
-		"BEAT_TOKENS",
-		"BEAT_TOKENS_FILE",
-		"DISCORD_WEBHOOK_URL",
-		"DISCORD_WEBHOOK_URL_FILE",
+		"TOCSIN_BEAT_TOKENS",
+		"TOCSIN_BEAT_TOKENS_FILE",
+		"NOTIFY_DISCORD_ADDRESS",
+		"NOTIFY_DISCORD_ADDRESS_FILE",
 		"LISTEN_ADDR",
+		"LOG_FORMAT",
 		"LOG_LEVEL",
-		"MISSING_REPEAT",
+		"MISSING_REPEAT_INTERVAL",
 		"NODE_NAME",
 		"OPS_LISTEN_ADDR",
 		"TRUSTED_PROXIES",
@@ -66,11 +68,11 @@ const validBeatToken = "unit-test-beat-token"
 func setValidLoadEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("BEATS", "api:20m")
-	t.Setenv("DISCORD_WEBHOOK_URL", "https://discord.example/hook")
+	t.Setenv("NOTIFY_DISCORD_ADDRESS", "https://discord.example/hook")
 	t.Setenv("NODE_NAME", "node-1")
-	// BEAT_TOKENS is required: the bearer token is /api/beats/{id}/ping's only credential, so Load
+	// TOCSIN_BEAT_TOKENS is required: the bearer token is /api/beats/{id}/ping's only credential, so Load
 	// refuses to start without it and every variant test needs one.
-	t.Setenv("BEAT_TOKENS", "api:"+validBeatToken)
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+validBeatToken)
 }
 
 // unsetEnv removes key for the duration of the test. t.Setenv registers the
@@ -205,7 +207,7 @@ func TestParseBeats(t *testing.T) {
 	}
 }
 
-// TestParseBeatsNeverQuotesAnEntry covers BEATS and BEAT_TOKENS swapped: the
+// TestParseBeatsNeverQuotesAnEntry covers BEATS and TOCSIN_BEAT_TOKENS swapped: the
 // entries then hold bearer tokens, so an error names the entry's position and
 // the failed field and quotes no byte of it.
 func TestParseBeatsNeverQuotesAnEntry(t *testing.T) {
@@ -296,11 +298,11 @@ func TestLoadDefaultsAndFailures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error: %v", err)
 	}
-	if cfg.ListenAddr != ":9190" {
-		t.Errorf("ListenAddr default = %q, want :9190", cfg.ListenAddr)
+	if cfg.ListenAddr != ":29330" {
+		t.Errorf("ListenAddr default = %q, want :29330", cfg.ListenAddr)
 	}
-	if cfg.OpsListenAddr != ":9191" {
-		t.Errorf("OpsListenAddr default = %q, want :9191", cfg.OpsListenAddr)
+	if cfg.OpsListenAddr != ":29331" {
+		t.Errorf("OpsListenAddr default = %q, want :29331", cfg.OpsListenAddr)
 	}
 
 	t.Setenv("BEATS", "")
@@ -322,10 +324,10 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 	for raw, want := range accepted {
 		t.Run("accepts "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv("MISSING_REPEAT", raw)
+			t.Setenv("MISSING_REPEAT_INTERVAL", raw)
 			cfg, err := Load(t.Context(), "")
 			if err != nil {
-				t.Fatalf("Load() with MISSING_REPEAT=%q error: %v", raw, err)
+				t.Fatalf("Load() with MISSING_REPEAT_INTERVAL=%q error: %v", raw, err)
 			}
 			if cfg.MissingRepeat != want {
 				t.Errorf("MissingRepeat = %s, want %s", cfg.MissingRepeat, want)
@@ -334,7 +336,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 	}
 	t.Run("unset sends one missing notice per outage", func(t *testing.T) {
 		setValidLoadEnv(t)
-		unsetEnv(t, "MISSING_REPEAT")
+		unsetEnv(t, "MISSING_REPEAT_INTERVAL")
 		cfg, err := Load(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
@@ -356,13 +358,13 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 	for raw, wantMsg := range refused {
 		t.Run("refuses "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv("MISSING_REPEAT", raw)
+			t.Setenv("MISSING_REPEAT_INTERVAL", raw)
 			_, err := Load(t.Context(), "")
 			if err == nil {
-				t.Fatalf("Load() with MISSING_REPEAT=%q = nil, want a startup refusal", raw)
+				t.Fatalf("Load() with MISSING_REPEAT_INTERVAL=%q = nil, want a startup refusal", raw)
 			}
-			if !strings.Contains(err.Error(), "MISSING_REPEAT") || !strings.Contains(err.Error(), wantMsg) {
-				t.Errorf("error = %q, want it to name MISSING_REPEAT and say %q", err, wantMsg)
+			if !strings.Contains(err.Error(), "MISSING_REPEAT_INTERVAL") || !strings.Contains(err.Error(), wantMsg) {
+				t.Errorf("error = %q, want it to name MISSING_REPEAT_INTERVAL and say %q", err, wantMsg)
 			}
 			if strings.Contains(err.Error(), "repeatmarker") {
 				t.Errorf("error = %q quotes the configured value, which may be a credential set in the wrong variable", err)
@@ -390,11 +392,11 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	setValidLoadEnv(t)
 	rec := capture.Default(t)
 	t.Setenv("BEATS", "api:10s,backup,api:1h,db:1s")
-	t.Setenv("MISSING_REPEAT", "1m")
-	unsetEnv(t, "DISCORD_WEBHOOK_URL")
+	t.Setenv("MISSING_REPEAT_INTERVAL", "1m")
+	unsetEnv(t, "NOTIFY_DISCORD_ADDRESS")
 	t.Setenv("HTTPS_PROXY", "ftp://proxy.example:21")
-	t.Setenv("LISTEN_ADDR", ":9190")
-	t.Setenv("OPS_LISTEN_ADDR", ":9190")
+	t.Setenv("LISTEN_ADDR", ":29330")
+	t.Setenv("OPS_LISTEN_ADDR", ":29330")
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
@@ -406,26 +408,26 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	}
 	for _, want := range []string{
 		"entry 3 has a duplicate id", "entry 4 has a deadline below minimum",
-		"(2) MISSING_REPEAT", "(3) no service for the notices", "(4) ", "HTTPS_PROXY", "(5) ", "OPS_LISTEN_ADDR",
+		"(2) MISSING_REPEAT_INTERVAL", "(3) no service for the notices", "(4) ", "HTTPS_PROXY", "(5) ", "OPS_LISTEN_ADDR",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("error = %q, want it to hold %q", got, want)
 		}
 	}
 	for _, m := range rec.Messages() {
-		if strings.Contains(m, "BEAT_TOKENS") {
+		if strings.HasPrefix(m, "settings.beat_tokens.") {
 			t.Errorf("log line %q: no token line can be judged while BEATS itself is wrong", m)
 		}
 	}
 
-	unsetEnv(t, "BEAT_TOKENS")
-	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "(6) BEAT_TOKENS is required") {
-		t.Errorf("error = %v, want the missing BEAT_TOKENS on the list too", err)
+	unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "(6) TOCSIN_BEAT_TOKENS is required") {
+		t.Errorf("error = %v, want the missing TOCSIN_BEAT_TOKENS on the list too", err)
 	}
 }
 
 // TestLoadRejectsMissingOrBlankBeatTokensSetting pins the required credential:
-// a BEAT_TOKENS that is unset or that envx reports blank stops startup,
+// a TOCSIN_BEAT_TOKENS that is unset or that envx reports blank stops startup,
 // each with the diagnosis that names the operator's next move, since a tocsin
 // with no token would refuse every ping and report every beat missing.
 func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
@@ -436,35 +438,35 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 	}{
 		"absent": {
 			setup: func(t *testing.T) {
-				unsetEnv(t, "BEAT_TOKENS")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
+				unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+				unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensRequired,
-			diagnosis: "BEAT_TOKENS is required.",
+			diagnosis: "TOCSIN_BEAT_TOKENS is required.",
 		},
 		"present but empty": {
 			setup: func(t *testing.T) {
-				t.Setenv("BEAT_TOKENS", "")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
+				t.Setenv("TOCSIN_BEAT_TOKENS", "")
+				unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS is blank.",
+			diagnosis: "TOCSIN_BEAT_TOKENS is blank.",
 		},
 		"only whitespace": {
 			setup: func(t *testing.T) {
-				t.Setenv("BEAT_TOKENS", " \n\t")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
+				t.Setenv("TOCSIN_BEAT_TOKENS", " \n\t")
+				unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS is blank.",
+			diagnosis: "TOCSIN_BEAT_TOKENS is blank.",
 		},
 		"only a zero-width space": {
 			setup: func(t *testing.T) {
-				t.Setenv("BEAT_TOKENS", "\u200b")
-				unsetEnv(t, "BEAT_TOKENS_FILE")
+				t.Setenv("TOCSIN_BEAT_TOKENS", "\u200b")
+				unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			},
 			want:      errBeatTokensBlank,
-			diagnosis: "BEAT_TOKENS is blank.",
+			diagnosis: "TOCSIN_BEAT_TOKENS is blank.",
 		},
 	}
 	for name, tt := range tests {
@@ -474,7 +476,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 
 			_, err := Load(t.Context(), "")
 			if err == nil {
-				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: a tocsin with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
+				t.Fatalf("Load() with %s TOCSIN_BEAT_TOKENS succeeded, want a startup refusal: a tocsin with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
 			}
 			// The message has to name the variable and what to do next: this is
 			// the refusal a first deployment meets, and the container
@@ -493,7 +495,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.diagnosis) {
 				t.Errorf("Load() error = %q, want the diagnosis %q", err, tt.diagnosis)
 			}
-			for _, remedy := range []string{"<beats>:<token>", "openssl rand -hex 16", "BEAT_TOKENS_FILE"} {
+			for _, remedy := range []string{"<beats>:<token>", "openssl rand -hex 16", "TOCSIN_BEAT_TOKENS_FILE"} {
 				if !strings.Contains(err.Error(), remedy) {
 					t.Errorf("Load() error = %q, want the remedy to mention %q: the operator needs the entry shape and a way to generate a token", err, remedy)
 				}
@@ -509,13 +511,13 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 // than the token's file.
 func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"shorty")
-	unsetEnv(t, "BEAT_TOKENS_FILE")
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+"shorty")
+	unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 	rec := capture.Default(t)
 
 	cfg, err := Load(t.Context(), "")
 	if err != nil {
-		t.Fatalf("Load() with a 6-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", err)
+		t.Fatalf("Load() with a 6-byte TOCSIN_BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", err)
 	}
 	if hasToken(cfg, "shorty") {
 		t.Fatal("Load() kept a 6-byte token: the token is the only credential, so a guessable one is a bypassable one")
@@ -523,7 +525,14 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 	assertBeatTokenLinesDropped(t, rec, "[1]", 1, "shorty")
 	// Every number in a message must be a bound: the token's own length is an
 	// attribute of a live credential, and this text ships to the log store.
-	for _, msg := range rec.Messages() {
+	for _, r := range rec.Records() {
+		msg := r.Message
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "detail" {
+				msg += " " + a.Value.String()
+			}
+			return true
+		})
 		for _, run := range digitRuns(msg) {
 			if run != strconv.Itoa(minTokenLength) && run != strconv.Itoa(maxTokenLength) {
 				t.Errorf("a warning carries the number %q: %q; only the %d and %d-byte bounds may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
@@ -558,7 +567,7 @@ func digitRuns(s string) []string {
 // the header budget rather than credential strength: maxTokenLength is the
 // token's share of MaxRequestHeaderBytes and leaves headerOverheadAllowance for
 // the request line, Host and "Bearer ". A maximum too low stops working
-// deployments; one too high lets a BEAT_TOKENS_FILE naming the wrong file eat
+// deployments; one too high lets a TOCSIN_BEAT_TOKENS_FILE naming the wrong file eat
 // the reserve until every ping is answered 431.
 func TestBeatTokenLengthCeiling(t *testing.T) {
 	// The guide's 512-character limit as literals with = padding, so a changed
@@ -568,12 +577,12 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 
 	t.Run("a token at the maximum starts", func(t *testing.T) {
 		setValidLoadEnv(t)
-		t.Setenv("BEAT_TOKENS", "api:"+atMax)
-		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+atMax)
+		unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 
 		cfg, err := Load(t.Context(), "")
 		if err != nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value tocsin accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
+			t.Fatalf("Load() with a %d-byte TOCSIN_BEAT_TOKENS error = %v, want nil: the maximum is a value tocsin accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
 		}
 		if !hasToken(cfg, atMax) {
 			t.Error("BeatToken differs from the configured value: the credential is verified verbatim, so any rewrite 401s every ping")
@@ -597,13 +606,13 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 
 	t.Run("one character past the maximum is dropped and its line logged", func(t *testing.T) {
 		setValidLoadEnv(t)
-		t.Setenv("BEAT_TOKENS", "api:"+overMax)
-		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+overMax)
+		unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
 		cfg, err := Load(t.Context(), "")
 		if err != nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", len(overMax), err)
+			t.Fatalf("Load() with a %d-byte TOCSIN_BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", len(overMax), err)
 		}
 		if hasToken(cfg, overMax) {
 			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block tocsin reads", len(overMax), MaxRequestHeaderBytes)
@@ -620,8 +629,8 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"stale-env-beat-token")
-	t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+"stale-env-beat-token")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", tokenFile)
 
 	rec := capture.Default(t)
 
@@ -630,9 +639,9 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 		t.Fatalf("Load() error: %v", err)
 	}
 	if !hasToken(cfg, "file-borne-beat-token") || hasToken(cfg, "stale-env-beat-token") {
-		t.Errorf("BeatToken = %q, want only the file-borne token: BEAT_TOKENS_FILE wins over BEAT_TOKENS, so a rotated secret file must not be shadowed by a stale plain variable that would 401 every sender", tokenSummary(cfg))
+		t.Errorf("BeatToken = %q, want only the file-borne token: TOCSIN_BEAT_TOKENS_FILE wins over TOCSIN_BEAT_TOKENS, so a rotated secret file must not be shadowed by a stale plain variable that would 401 every sender", tokenSummary(cfg))
 	}
-	if !rec.HasAttr("envx.secret.key_ignored", "key", "BEAT_TOKENS") || !rec.HasAttr("envx.secret.key_ignored", "file_key", "BEAT_TOKENS_FILE") {
+	if !rec.HasAttr("envx.secret.key_ignored", "key", "TOCSIN_BEAT_TOKENS") || !rec.HasAttr("envx.secret.key_ignored", "file_key", "TOCSIN_BEAT_TOKENS_FILE") {
 		t.Errorf("log output %v missing envx's warning that the plain variable is ignored for its _FILE, naming both variables", rec.Messages())
 	}
 	if rec.Contains("stale-env-beat-token") || rec.AttrContains("", "", "stale-env-beat-token") ||
@@ -644,21 +653,21 @@ func TestLoadBeatTokenFileWinsOverPlainVar(t *testing.T) {
 func TestLoadRejectsUnreadableBeatTokenFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-beat-token")
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
-	t.Setenv("BEAT_TOKENS_FILE", missing)
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+"env-fallback-token")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", missing)
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with unreadable BEAT_TOKENS_FILE = nil, want error (the secret file must not silently fall back to the environment value, which would arm the gate with the wrong token)")
+		t.Fatal("Load() with unreadable TOCSIN_BEAT_TOKENS_FILE = nil, want error (the secret file must not silently fall back to the environment value, which would arm the gate with the wrong token)")
 	}
 	if !strings.Contains(err.Error(), "could not be read because no file exists at that path") {
 		t.Errorf("error = %q, want the read-failure diagnosis naming the reason, so the operator can tell a missing mount from a permission problem", err)
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS") {
-		t.Errorf("error = %q, want BEAT_TOKENS context", err)
+	if !strings.Contains(err.Error(), "TOCSIN_BEAT_TOKENS") {
+		t.Errorf("error = %q, want TOCSIN_BEAT_TOKENS context", err)
 	}
 	if strings.Contains(err.Error(), missing) {
-		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value, which must stay out because that value is the bearer token itself whenever the operator pasted the credential into the file variable", err)
+		t.Errorf("error = %q embeds the TOCSIN_BEAT_TOKENS_FILE value, which must stay out because that value is the bearer token itself whenever the operator pasted the credential into the file variable", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -671,21 +680,21 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
-	t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+"env-fallback-token")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", tokenFile)
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with an empty BEAT_TOKENS_FILE = nil, want error (an empty secret file is a broken mount, and the token it should have carried is required)")
+		t.Fatal("Load() with an empty TOCSIN_BEAT_TOKENS_FILE = nil, want error (an empty secret file is a broken mount, and the token it should have carried is required)")
 	}
 	if !strings.Contains(err.Error(), "blank secret file") {
 		t.Errorf("error = %q, want the blank-secret-file diagnosis: secretFileError names each envx failure class so the operator is told WHICH failure happened, and the generic fallback sends someone whose mount produced an empty file to check the path instead of the content", err)
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS") {
-		t.Errorf("error = %q, want BEAT_TOKENS context", err)
+	if !strings.Contains(err.Error(), "TOCSIN_BEAT_TOKENS") {
+		t.Errorf("error = %q, want TOCSIN_BEAT_TOKENS context", err)
 	}
 	if strings.Contains(err.Error(), tokenFile) {
-		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; tocsin's startup errors must stay path-free, because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
+		t.Errorf("error = %q embeds the TOCSIN_BEAT_TOKENS_FILE value; tocsin's startup errors must stay path-free, because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -743,15 +752,15 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 				t.Errorf("trusts %v, want nobody: such a caller chooses the client_ip its 401s are logged under", cfg.TrustedProxies())
 			}
 			if tt.wantDropped == "" {
-				if rec.Contains("TRUSTED_PROXIES") {
+				if rec.Contains("settings.trusted_proxies.dropped") {
 					t.Errorf("log output %v warns about TRUSTED_PROXIES for a usable configuration; a warning on the documented default trains operators to ignore the ones that matter", rec.Messages())
 				}
 				return
 			}
-			if got := rec.CountLevel(slog.LevelWarn, "TRUSTED_PROXIES entries ignored"); got != 1 {
+			if got := rec.CountLevel(slog.LevelWarn, "settings.trusted_proxies.dropped"); got != 1 {
 				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at tocsin's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
 			}
-			if !rec.AttrContains("TRUSTED_PROXIES", "positions", tt.wantDropped) {
+			if !rec.AttrContains("settings.trusted_proxies.dropped", "positions", tt.wantDropped) {
 				t.Errorf("warning %v never names the dropped entry's %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
 			}
 			if rec.Contains("not-an-ip") || rec.Contains("also-bad") {
@@ -763,16 +772,16 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 
 func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+"env-fallback-token")
-	t.Setenv("BEAT_TOKENS_FILE", "")
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+"env-fallback-token")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", "")
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with a present-but-empty BEAT_TOKENS_FILE = nil, want error; falling back would arm /api/beats/{id}/ping with the plain BEAT_TOKENS, a credential the operator did not choose")
+		t.Fatal("Load() with a present-but-empty TOCSIN_BEAT_TOKENS_FILE = nil, want error; falling back would arm /api/beats/{id}/ping with the plain TOCSIN_BEAT_TOKENS, a credential the operator did not choose")
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE is set but names no path") ||
-		!strings.Contains(err.Error(), "Unset BEAT_TOKENS_FILE to configure BEAT_TOKENS directly, or point it at a secret file") {
-		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset BEAT_TOKENS_FILE or point it at a file, never unset the working BEAT_TOKENS", err)
+	if !strings.Contains(err.Error(), "TOCSIN_BEAT_TOKENS_FILE is set but names no path") ||
+		!strings.Contains(err.Error(), "Unset TOCSIN_BEAT_TOKENS_FILE to configure TOCSIN_BEAT_TOKENS directly, or point it at a secret file") {
+		t.Errorf("error = %q, want the blank-path diagnosis and its remedy: unset TOCSIN_BEAT_TOKENS_FILE or point it at a file, never unset the working TOCSIN_BEAT_TOKENS", err)
 	}
 	if !errors.Is(err, envx.ErrBlankSecretFilePath) || errors.Is(err, envx.ErrBlankSecret) {
 		t.Errorf("error = %q, want envx.ErrBlankSecretFilePath and not envx.ErrBlankSecret: no file was read", err)
@@ -806,16 +815,16 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			setValidLoadEnv(t)
-			unsetEnv(t, "BEAT_TOKENS")
-			unsetEnv(t, "BEAT_TOKENS_FILE")
+			unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+			unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			if tt.fromFile {
 				path := filepath.Join(t.TempDir(), "beat_tokens")
 				if err := os.WriteFile(path, []byte(tt.value+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				t.Setenv("BEAT_TOKENS_FILE", path)
+				t.Setenv("TOCSIN_BEAT_TOKENS_FILE", path)
 			} else {
-				t.Setenv("BEAT_TOKENS", tt.value)
+				t.Setenv("TOCSIN_BEAT_TOKENS", tt.value)
 			}
 			rec := capture.Default(t)
 
@@ -828,7 +837,7 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 					t.Errorf("Load() kept %s, want none", tokenSummary(cfg))
 				}
 				assertBeatTokenLinesDropped(t, rec, "[1]", 1)
-				if got := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so tocsin refuses every ping"); got != 1 {
+				if got := rec.CountLevel(slog.LevelWarn, "settings.beat_tokens.empty"); got != 1 {
 					t.Errorf("kept-no-token warnings at WARN = %d, want 1: it states that every ping is refused: %v", got, rec.Records())
 				}
 				return
@@ -842,9 +851,9 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 			if got := errors.Is(err, errBeatTokensBlank); got == tt.fromFile {
 				t.Errorf("errors.Is(err, errBeatTokensBlank) = %v for %q, want it exactly for the plain variable", got, err)
 			}
-			want := "BEAT_TOKENS is blank."
+			want := "TOCSIN_BEAT_TOKENS is blank."
 			if tt.fromFile {
-				want = "BEAT_TOKENS_FILE points to a blank secret file"
+				want = "TOCSIN_BEAT_TOKENS_FILE points to a blank secret file"
 			}
 			if !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("Load() error = %q, want it to start with %q", err, want)
@@ -853,7 +862,7 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 	}
 }
 
-// TestLoadDropsAPaddedPlainBeatToken pins that a BEAT_TOKENS token with edge
+// TestLoadDropsAPaddedPlainBeatToken pins that a TOCSIN_BEAT_TOKENS token with edge
 // whitespace is dropped rather than trimmed: the space is outside token68, and
 // trimming " unit-test-beat-token" to "unit-test-beat-token" would arm the gate
 // for a value the operator never set.
@@ -867,19 +876,19 @@ func TestLoadDropsAPaddedPlainBeatToken(t *testing.T) {
 	for name, token := range tests {
 		t.Run(name, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv("BEAT_TOKENS", "api:"+token)
-			unsetEnv(t, "BEAT_TOKENS_FILE")
+			t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+token)
+			unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			rec := capture.Default(t)
 
 			cfg, err := Load(t.Context(), "")
 			if err != nil {
-				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
+				t.Fatalf("Load() with TOCSIN_BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
 			if cfg.BeatTokens.Set.Len() != 0 {
 				t.Errorf("Load() kept %s, want none: neither the padded token nor a trimmed copy may match", tokenSummary(cfg))
 			}
 			assertBeatTokenLinesDropped(t, rec, "[1]", 1, "unit-test-beat-token")
-			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceEnv)) {
+			if !rec.HasAttr("settings.beat_tokens.dropped", "source", string(envx.SecretSourceEnv)) {
 				t.Errorf("the drop warning does not name the plain channel: %v", rec.Records())
 			}
 		})
@@ -906,19 +915,19 @@ func TestLoadDropsAPaddedFileBorneBeatToken(t *testing.T) {
 				t.Fatal(err)
 			}
 			setValidLoadEnv(t)
-			unsetEnv(t, "BEAT_TOKENS")
-			t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+			unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+			t.Setenv("TOCSIN_BEAT_TOKENS_FILE", tokenFile)
 			rec := capture.Default(t)
 
 			cfg, err := Load(t.Context(), "")
 			if err != nil {
-				t.Fatalf("Load() with a BEAT_TOKENS_FILE holding %q = %v, want nil: a bad line is dropped, never a start refusal", content, err)
+				t.Fatalf("Load() with a TOCSIN_BEAT_TOKENS_FILE holding %q = %v, want nil: a bad line is dropped, never a start refusal", content, err)
 			}
 			if cfg.BeatTokens.Set.Len() != 0 {
 				t.Errorf("Load() kept %s, want none: the padding is part of the configured credential, so a trimmed copy would answer a value the operator never set", tokenSummary(cfg))
 			}
 			assertBeatTokenLinesDropped(t, rec, "[1]", 1, "unit-test-beat-token")
-			if !rec.HasAttr("BEAT_TOKENS lines dropped", "source", string(envx.SecretSourceFile)) {
+			if !rec.HasAttr("settings.beat_tokens.dropped", "source", string(envx.SecretSourceFile)) {
 				t.Errorf("the drop warning does not name the file channel: %v", rec.Records())
 			}
 		})
@@ -952,13 +961,13 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 	for name, token := range tests {
 		t.Run(name, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv("BEAT_TOKENS", "api:"+token)
-			unsetEnv(t, "BEAT_TOKENS_FILE")
+			t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+token)
+			unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 			rec := capture.Default(t)
 
 			cfg, err := Load(t.Context(), "")
 			if err != nil {
-				t.Fatalf("Load() with BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
+				t.Fatalf("Load() with TOCSIN_BEAT_TOKENS=%q = %v, want nil: a bad line is dropped, never a start refusal", token, err)
 			}
 			if hasToken(cfg, token) {
 				t.Errorf("Load() kept %q, a token no sender can present as the operator reads it", token)
@@ -977,8 +986,8 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 	t.Run("some lines dropped", func(t *testing.T) {
 		setValidLoadEnv(t)
 		t.Setenv("BEATS", "api:20m,backup:20m")
-		t.Setenv("BEAT_TOKENS", "api:"+validBeatToken+"\n\nbackup:shorty\nno-colon-line")
-		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+validBeatToken+"\n\nbackup:shorty\nno-colon-line")
+		unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
 		cfg, err := Load(t.Context(), "")
@@ -989,17 +998,17 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 			t.Error("the valid line was not kept")
 		}
 		assertBeatTokenLinesDropped(t, rec, "[3 4]", 2, "shorty", "no-colon-line", validBeatToken)
-		if !rec.HasAttr("gives these beats no usable token", "beats", "backup") {
+		if !rec.HasAttr("settings.beat_tokens.missing", "beats", "backup") {
 			t.Errorf("no warning names the uncovered beat backup: %v", rec.Records())
 		}
-		if rec.Contains("kept no token") {
+		if rec.Contains("settings.beat_tokens.empty") {
 			t.Error("the kept-no-token warning fired while a token was kept")
 		}
 	})
 	t.Run("every line dropped", func(t *testing.T) {
 		setValidLoadEnv(t)
-		t.Setenv("BEAT_TOKENS", "api:shorty\nnope")
-		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("TOCSIN_BEAT_TOKENS", "api:shorty\nnope")
+		unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
 		cfg, err := Load(t.Context(), "")
@@ -1010,7 +1019,7 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 			t.Errorf("kept %s, want none", tokenSummary(cfg))
 		}
 		assertBeatTokenLinesDropped(t, rec, "[1 2]", 2, "shorty", "nope")
-		if rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so tocsin refuses every ping") != 1 {
+		if rec.CountLevel(slog.LevelWarn, "settings.beat_tokens.empty") != 1 {
 			t.Errorf("want one warning that tocsin refuses every ping: %v", rec.Records())
 		}
 	})
@@ -1021,8 +1030,8 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 		for range 1000 {
 			raw.WriteString("\njunk-line")
 		}
-		t.Setenv("BEAT_TOKENS", raw.String())
-		unsetEnv(t, "BEAT_TOKENS_FILE")
+		t.Setenv("TOCSIN_BEAT_TOKENS", raw.String())
+		unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 		rec := capture.Default(t)
 
 		if _, err := Load(t.Context(), ""); err != nil {
@@ -1032,27 +1041,27 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 	})
 }
 
-// assertBeatTokenLinesDropped asserts exactly one BEAT_TOKENS lines-dropped
+// assertBeatTokenLinesDropped asserts exactly one TOCSIN_BEAT_TOKENS lines-dropped
 // WARN and checks that record alone: its setting, lines as slog renders an
-// []int, dropped_count and the parts of its message. It also asserts that no
+// []int, dropped_count and the parts of its detail. It also asserts that no
 // record holds any of secrets.
 func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines string, count int, secrets ...string) {
 	t.Helper()
 	var drops []slog.Record
 	for _, r := range rec.Records() {
-		if r.Level == slog.LevelWarn && strings.HasPrefix(r.Message, "BEAT_TOKENS lines dropped.") {
+		if r.Level == slog.LevelWarn && r.Message == "settings.beat_tokens.dropped" {
 			drops = append(drops, r)
 		}
 	}
 	if len(drops) != 1 {
-		t.Fatalf("BEAT_TOKENS lines dropped warnings = %d, want 1: %v", len(drops), rec.Records())
+		t.Fatalf("settings.beat_tokens.dropped warnings = %d, want 1: %v", len(drops), rec.Records())
 	}
 	attrs := make(map[string]string)
 	drops[0].Attrs(func(a slog.Attr) bool {
 		attrs[a.Key] = a.Value.String()
 		return true
 	})
-	for key, want := range map[string]string{"setting": "BEAT_TOKENS", "lines": lines, "dropped_count": strconv.Itoa(count)} {
+	for key, want := range map[string]string{"setting": "TOCSIN_BEAT_TOKENS", "lines": lines, "dropped_count": strconv.Itoa(count)} {
 		if attrs[key] != want {
 			t.Errorf("the drop warning's %s = %q, want %q: %v", key, attrs[key], want, attrs)
 		}
@@ -1063,13 +1072,13 @@ func assertBeatTokenLinesDropped(t *testing.T, rec *capture.Recorder, lines stri
 		"It is 16 to 512 characters long, its = signs included.",
 		"The configuration guide lists every drop rule",
 	} {
-		if !strings.Contains(drops[0].Message, part) {
-			t.Errorf("the drop warning omits %q: %q", part, drops[0].Message)
+		if !strings.Contains(attrs["detail"], part) {
+			t.Errorf("the drop warning omits %q: %q", part, attrs["detail"])
 		}
 	}
 	for _, secret := range secrets {
 		if rec.Contains(secret) || rec.AttrContains("", "", secret) {
-			t.Errorf("a record holds %q from BEAT_TOKENS: %v", secret, rec.Records())
+			t.Errorf("a record holds %q from TOCSIN_BEAT_TOKENS: %v", secret, rec.Records())
 		}
 	}
 }
@@ -1106,12 +1115,12 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 func TestLoadAcceptsABeatTokenAtTheLengthFloor(t *testing.T) {
 	token := strings.Repeat("x", 14) + "=="
 	setValidLoadEnv(t)
-	t.Setenv("BEAT_TOKENS", "api:"+token)
-	unsetEnv(t, "BEAT_TOKENS_FILE")
+	t.Setenv("TOCSIN_BEAT_TOKENS", "api:"+token)
+	unsetEnv(t, "TOCSIN_BEAT_TOKENS_FILE")
 
 	cfg, err := Load(t.Context(), "")
 	if err != nil {
-		t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want accepted: the floor is inclusive", len(token), err)
+		t.Fatalf("Load() with a %d-byte TOCSIN_BEAT_TOKENS = %v, want accepted: the floor is inclusive", len(token), err)
 	}
 	if !hasToken(cfg, token) {
 		t.Errorf("BeatToken = %q, want the configured %d-byte token", tokenSummary(cfg), len(token))
@@ -1153,8 +1162,8 @@ func TestHostnameNodeFallsBackWhenTheOSCannotAnswer(t *testing.T) {
 		err  error
 		warn string
 	}{
-		"hostname error": {err: os.ErrPermission, warn: "failed to determine hostname"},
-		"blank hostname": {host: "   ", warn: "hostname is blank"},
+		"hostname error": {err: os.ErrPermission, warn: "The host name cannot be read"},
+		"blank hostname": {host: "   ", warn: "The host name is blank"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1167,7 +1176,7 @@ func TestHostnameNodeFallsBackWhenTheOSCannotAnswer(t *testing.T) {
 			if got := hostnameNode(); got != "unknown" {
 				t.Errorf("hostnameNode() = %q, want \"unknown\": every notice is prefixed with this name, so an empty one names no observer at all", got)
 			}
-			if !rec.Contains(tt.warn) {
+			if !rec.AttrContains("settings.node_name.unknown", "detail", tt.warn) {
 				t.Errorf("hostnameNode() did not warn %q; the warning is the only signal that the notices name a fallback rather than this host: %v", tt.warn, rec.Messages())
 			}
 		})
@@ -1209,7 +1218,7 @@ func TestLoadRefusesTheOpsListenerOnThePingPort(t *testing.T) {
 		"the same address":                    {":9300", ":9300"},
 		"the same port on another host":       {"127.0.0.1:9300", "0.0.0.0:9300"},
 		"a leading zero":                      {":9300", ":09300"},
-		"a v3 LISTEN_ADDR on the new default": {":9191", ""},
+		"a v3 LISTEN_ADDR on the new default": {":29331", ""},
 	}
 	for name, tc := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -1310,7 +1319,7 @@ func TestConfigLogValueNeverRendersASecret(t *testing.T) {
 	cfg := Config{
 		Services:         []Service{{Values: webhook.Values{"address": masked.NewSecret(secretHook)}}},
 		Node:             "node-a",
-		ListenAddr:       ":9190",
+		ListenAddr:       ":29330",
 		BeatTokens:       mustBeatTokens(t, "api:"+secretToken),
 		BeatTokensSource: envx.SecretSourceFile,
 		Beats:            []Beat{{ID: "api", Deadline: time.Hour}},
@@ -1354,11 +1363,11 @@ func TestConfigLogValueReportsEachCredentialSource(t *testing.T) {
 		want  envx.SecretSource
 	}{
 		"the plain token variable leaves the token in the environment": {
-			key: "BEAT_TOKENS", value: "api:" + token, attr: "beat_tokens",
+			key: "TOCSIN_BEAT_TOKENS", value: "api:" + token, attr: "beat_tokens",
 			field: func(cfg Config) string { return tokenLine(cfg, token) }, want: envx.SecretSourceEnv,
 		},
 		"the token _FILE companion keeps it out of the environment": {
-			key: "BEAT_TOKENS", value: "api:" + token, file: true, attr: "beat_tokens",
+			key: "TOCSIN_BEAT_TOKENS", value: "api:" + token, file: true, attr: "beat_tokens",
 			field: func(cfg Config) string { return tokenLine(cfg, token) }, want: envx.SecretSourceFile,
 		},
 	} {
@@ -1472,14 +1481,14 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 		markers []string
 	}{
 		"webhook url pasted into the file variable": {
-			key:     "DISCORD_WEBHOOK_URL",
+			key:     "NOTIFY_DISCORD_ADDRESS",
 			value:   "https://tocsinhostmarker.example/api/webhooks/1/tocsintokenmarker",
 			markers: []string{"tocsinhostmarker", "tocsintokenmarker"},
 		},
 		// A relative name is opened against the working directory, so the
 		// test runs in an empty one where no file can decide the outcome.
 		"bearer token pasted into the file variable": {
-			key:     "BEAT_TOKENS",
+			key:     "TOCSIN_BEAT_TOKENS",
 			value:   "tocsinbearermarker-value",
 			markers: []string{"tocsinbearermarker"},
 		},
@@ -1553,13 +1562,46 @@ func TestLoadWarnsOnlyWhenLogLevelIsUnparseable(t *testing.T) {
 			if tt.wantWarn {
 				wantCount = 1
 			}
-			gotAny := rec.Count("invalid LOG_LEVEL")
-			gotWarn := rec.CountLevel(slog.LevelWarn, "invalid LOG_LEVEL")
+			gotAny := rec.Count("settings.value.refused")
+			gotWarn := rec.CountLevel(slog.LevelWarn, "settings.value.refused")
 			if gotAny != wantCount || gotWarn != wantCount {
 				t.Errorf("LOG_LEVEL=%q: matching records = %d, WARN records = %d, want %d; the warning is the only signal that a typo was ignored, it is invisible below WARN at the default level, and a warning on a valid level trains the operator to ignore it: %v", tt.raw, gotAny, gotWarn, wantCount, rec.Records())
 			}
 			if tt.raw != "" && (rec.Contains(tt.raw) || rec.AttrContains("", "", tt.raw)) {
 				t.Errorf("LOG_LEVEL=%q: a record carries the configured value, which may be a credential set in the wrong variable: %v", tt.raw, rec.Records())
+			}
+		})
+	}
+}
+
+// TestLogFormat pins that a value nobody knows leaves the log in JSON and is
+// warned of without being shown.
+func TestLogFormat(t *testing.T) {
+	for name, tc := range map[string]struct {
+		raw    string
+		want   slogx.Format
+		warned int
+	}{
+		"blank":                  {raw: "", want: slogx.JSON},
+		"json":                   {raw: "json", want: slogx.JSON},
+		"text in any case":       {raw: " Text ", want: slogx.Text},
+		"a credential is hidden": {raw: "logformatmarker-0123456789abcdef", want: slogx.JSON, warned: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setValidLoadEnv(t)
+			t.Setenv("LOG_FORMAT", tc.raw)
+			rec := capture.Default(t)
+			if _, err := Load(t.Context(), ""); err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			if got, _ := LogFormat(); got != tc.want {
+				t.Errorf("LogFormat() = %v, want %v", got, tc.want)
+			}
+			if got := rec.CountLevel(slog.LevelWarn, "settings.value.refused"); got != tc.warned {
+				t.Errorf("%d warnings, want %d: %v", got, tc.warned, rec.Records())
+			}
+			if tc.warned > 0 && (!rec.HasAttr("settings.value.refused", "setting", "LOG_FORMAT") || rec.AttrContains("", "", tc.raw)) {
+				t.Errorf("records = %v, want the setting named and its value hidden", rec.Records())
 			}
 		})
 	}
@@ -1576,7 +1618,7 @@ func tokenSummary(cfg Config) string {
 	return fmt.Sprintf("%d token(s) covering %v", cfg.BeatTokens.Set.Len(), cfg.BeatTokens.Covers)
 }
 
-// tokenLine is the BEAT_TOKENS line "api:"+token when cfg holds token for api,
+// tokenLine is the TOCSIN_BEAT_TOKENS line "api:"+token when cfg holds token for api,
 // else "".
 func tokenLine(cfg Config, token string) string {
 	if i, ok := cfg.BeatTokens.Set.Match(token); ok && slices.Contains(cfg.BeatTokens.Covers[i], "api") {

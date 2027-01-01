@@ -80,7 +80,7 @@ var bearerChallenge = textsafe.Challenge{Scheme: "Bearer"}.String()
 
 // beatGuard admits each ping: the credential's verdict, then one limiter
 // decision, then the answer. It admits a covering token as a key principal
-// whose credential is the token's BEAT_TOKENS entry and whose Ext is the
+// whose credential is the token's TOCSIN_BEAT_TOKENS entry and whose Ext is the
 // client key the limiter charges.
 type beatGuard struct {
 	beater  Beater
@@ -127,8 +127,8 @@ func (g *beatGuard) warnUntrustedProxy(res httpserver.ClientResolution, v verdic
 		return
 	}
 	g.untrustedProxy.Do(func() {
-		slog.Warn("a ping came through a proxy tocsin does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit",
-			"peer", res.Peer.String())
+		slog.Warn("proxy.peer.untrusted", "peer", res.Peer.String(),
+			"detail", "A ping came through a proxy tocsin does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit")
 	})
 }
 

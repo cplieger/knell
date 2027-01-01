@@ -96,6 +96,7 @@ func fixedState() {
 	RecordHTTP(http.MethodGet, "/metrics", http.StatusOK, 3*time.Millisecond)
 	RecordHTTP(http.MethodGet, "unmatched", http.StatusNotFound, 7500*time.Millisecond)
 	RecordAcceptError()
+	RecordErrorLogged("state.file.unreadable")
 }
 
 // ownFamilies drops the Go and process families, whose values move between

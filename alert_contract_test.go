@@ -3,14 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/apptest/alertrules"
 	"github.com/cplieger/go/core/slogx"
+	"github.com/cplieger/go/core/slogx/lognames"
 )
+
+// TestLogNames holds the message of every line against the list in
+// docs/monitoring.md.
+func TestLogNames(t *testing.T) {
+	lognames.Check(t, ".", "docs/monitoring.md")
+}
 
 // exitCases are the ways tocsin exits with an error, each a child's
 // environment and arguments for runMain.
@@ -20,8 +29,8 @@ var exitCases = map[string]struct {
 }{
 	"rejected configuration": {env: []string{
 		"BEATS=api:20m",
-		"DISCORD_WEBHOOK_URL=" + testBrokenWebhookURL,
-		"DISCORD_WEBHOOK_URL_FILE=",
+		"NOTIFY_DISCORD_ADDRESS=" + testBrokenWebhookURL,
+		"NOTIFY_DISCORD_ADDRESS_FILE=",
 	}},
 	"unknown command": {args: []string{"serve"}},
 }
@@ -37,21 +46,47 @@ func lineWith(out, marker string) (string, bool) {
 }
 
 // TestTocsinExitedWithErrorMatchesEveryExitLine binds TocsinExitedWithError to
-// the line tocsin writes on each way it exits with an error: the rule has no
-// series to fall back on, so a reworded line silences it.
+// the line tocsin writes on each way it exits with an error, in both forms of
+// the log: the rule has no series to fall back on, so a renamed line silences it.
 func TestTocsinExitedWithErrorMatchesEveryExitLine(t *testing.T) {
-	for name, tc := range exitCases {
-		t.Run(name, func(t *testing.T) {
-			_, out := runMain(t, tc.env, tc.args...)
-			line, ok := lineWith(out, "tocsin exited with error")
-			if !ok {
-				t.Fatalf("no exit line in the output:\n%s", out)
-			}
-			if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinExitedWithError", line) {
-				t.Errorf("TocsinExitedWithError does not select exit line %q", line)
+	check := func(t *testing.T, out, name string) {
+		t.Helper()
+		line, ok := lineWith(out, name)
+		if !ok {
+			t.Fatalf("no %s line in the output:\n%s", name, out)
+		}
+		if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinExitedWithError", line) {
+			t.Errorf("TocsinExitedWithError does not select exit line %q", line)
+		}
+	}
+	for _, format := range []slogx.Format{slogx.JSON, slogx.Text} {
+		for name, tc := range exitCases {
+			t.Run(format.String()+" "+name, func(t *testing.T) {
+				_, out := runMain(t, append(slices.Clone(tc.env), "LOG_FORMAT="+format.String()), tc.args...)
+				check(t, out, "app.start.failed")
+			})
+		}
+		t.Run(format.String()+" end while it served", func(t *testing.T) {
+			out := logOf(t, format, func() {
+				logFailure(&stageError{error: errors.New("the server ended"), stage: stageServer, served: true})
+			})
+			check(t, out, "app.run.failed")
+			if !strings.Contains(out, stageServer) {
+				t.Errorf("line %q names no stage", out)
 			}
 		})
 	}
+}
+
+// logOf is what do logs in format. It swaps the process-global slog default.
+func logOf(t *testing.T, format slogx.Format, do func()) string {
+	t.Helper()
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var buf bytes.Buffer
+	slogx.Setup(slogx.Options{Output: &buf, Format: format})
+	do()
+	return buf.String()
 }
 
 // TestLogQLRules checks alerts/logql.yaml against the lines tocsin writes when
@@ -66,24 +101,24 @@ func TestLogQLRules(t *testing.T) {
 		lines = append(lines, strings.Split(strings.TrimSpace(out), "\n")...)
 	}
 
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	var buf bytes.Buffer
-	slogx.Setup(slogx.Options{Output: &buf})
 	expired, cancel := context.WithCancel(t.Context())
 	cancel()
-	if awaitWatchLoop(expired, make(chan struct{})) {
-		t.Fatal("awaitWatchLoop reported a never-finishing loop as stopped")
+	for _, format := range []slogx.Format{slogx.JSON, slogx.Text} {
+		out := logOf(t, format, func() {
+			if awaitWatchLoop(expired, make(chan struct{})) {
+				t.Error("awaitWatchLoop reported a never-finishing loop as stopped")
+			}
+		})
+		lost, ok := lineWith(out, "watch.loop.unfinished")
+		if !ok {
+			t.Fatalf("no abandoned-loop line in the log:\n%s", out)
+		}
+		// CheckLogQL asks only that a rule select some line of the pool.
+		if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinNoticeLostForGood", lost) {
+			t.Errorf("TocsinNoticeLostForGood does not select abandoned-loop line %q", lost)
+		}
+		lines = append(lines, strings.Split(strings.TrimSpace(out), "\n")...)
 	}
-	lost, ok := lineWith(buf.String(), "watch loop still running")
-	if !ok {
-		t.Fatalf("no abandoned-loop line in the log:\n%s", buf.String())
-	}
-	// CheckLogQL asks only that a rule select some line of the pool.
-	if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinNoticeLostForGood", lost) {
-		t.Errorf("TocsinNoticeLostForGood does not select abandoned-loop line %q", lost)
-	}
-	lines = append(lines, strings.Split(strings.TrimSpace(buf.String()), "\n")...)
 
 	alertrules.CheckLogQL(t, "alerts", alertrules.LogQL{
 		Lines: lines,

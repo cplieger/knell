@@ -4,12 +4,12 @@ go 1.27.5
 
 require (
 	github.com/cplieger/go/apptest v1.0.0-dev.35
-	github.com/cplieger/go/core v1.0.0-dev.25
+	github.com/cplieger/go/core v1.0.0-dev.26
 	github.com/cplieger/go/health/v2 v2.1.0-dev.29
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.56
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.100
 	github.com/cplieger/go/httpwire v1.0.0-dev.139
-	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
+	github.com/cplieger/go/measure/v3 v3.0.0-dev.9
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31
 	github.com/cplieger/go/webhook v1.0.0-dev.15
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.109

@@ -46,6 +46,10 @@ tocsin_beats_recorded_while_throttled_total{beat="cron-nightly"} 0
 tocsin_http_requests_total{method="GET",path="/metrics",status="200"} 1
 tocsin_http_requests_total{method="GET",path="unmatched",status="404"} 1
 tocsin_http_requests_total{method="POST",path="/api/beats/{id}/ping",status="204"} 1
+# HELP tocsin_errors_logged_total Lines the app logged at ERROR, by the name of the line.
+# TYPE tocsin_errors_logged_total counter
+tocsin_errors_logged_total{event="other"} 0
+tocsin_errors_logged_total{event="state.file.unreadable"} 1
 # HELP tocsin_listener_accept_errors_total Failed accepts on the ping listener, which retries them; a shutdown's close is not counted.
 # TYPE tocsin_listener_accept_errors_total counter
 tocsin_listener_accept_errors_total 1

@@ -32,7 +32,7 @@ tocsin can tell you when your alert pipeline itself stops, whether the rule eval
    receivers:
      - name: tocsin
        webhook_configs:
-         - url: http://tocsin:9190/api/beats/pipeline-watchdog/ping
+         - url: http://tocsin:29330/api/beats/pipeline-watchdog/ping
            send_resolved: false
            http_config:
              authorization:
@@ -40,7 +40,7 @@ tocsin can tell you when your alert pipeline itself stops, whether the rule eval
                credentials_file: /etc/alertmanager/tocsin_beat_token
    ```
 
-   The file holds the token of the `pipeline-watchdog` line in `BEAT_TOKENS`. tocsin ignores the request body, so Alertmanager's webhook payload is fine. List the name in the URL, here `tocsin`, in `ALLOWED_HOSTS`.
+   The file holds the token of the `pipeline-watchdog` line in `TOCSIN_BEAT_TOKENS`. tocsin ignores the request body, so Alertmanager's webhook payload is fine. List the name in the URL, here `tocsin`, in `ALLOWED_HOSTS`.
 
 With more than one ruler, give each its own always-firing rule, route and beat, so the notice names the ruler that went quiet.
 

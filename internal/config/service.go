@@ -28,23 +28,18 @@ type Service struct {
 	Reach    webhook.Reach
 }
 
-// discordKey is the address of the discord template. Every other field's
-// variable is NOTIFY_, the template and the field, as notifyKey builds it.
-var discordKey = envx.K("DISCORD_WEBHOOK_URL")
-
-const (
-	notifyPrefix = "NOTIFY_"
-	discord      = "discord"
-)
+const notifyPrefix = "NOTIFY_"
 
 // notifyKey is the variable of one field, false for one whose name is longer
 // than envx takes.
 func notifyKey(template, field string) (envx.Key, bool) {
-	if template == discord && field == "address" {
-		return discordKey, true
-	}
-	key, err := envx.KeyOf(notifyPrefix, strings.ToUpper(strings.ReplaceAll(template, "-", "_")+"_"+field))
+	key, err := envx.KeyOf(notifyPrefix, variables(template)+strings.ToUpper(field))
 	return key, err == nil
+}
+
+// variables is what the name of each variable of template has after NOTIFY_.
+func variables(template string) string {
+	return strings.ToUpper(strings.ReplaceAll(template, "-", "_")) + "_"
 }
 
 // notifyField is what one variable sets.
@@ -82,7 +77,7 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 		services = append(services, service)
 	}
 	if len(services) == 0 {
-		return nil, leftOut, ignored, errors.New("no service for the notices is left. Set DISCORD_WEBHOOK_URL, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
+		return nil, leftOut, ignored, errors.New("no service for the notices is left. Set NOTIFY_DISCORD_ADDRESS, or the variables of another service, such as NOTIFY_NTFY_TOPIC. What is wrong with one that is set stands in the log above")
 	}
 	return services, leftOut, ignored, nil
 }
@@ -157,10 +152,10 @@ func unknownVariables(fields map[string]notifyField, broken []string) (leftOut, 
 		base := strings.TrimSuffix(name, "_FILE")
 		_, known := fields[name]
 		_, knownFile := fields[base]
-		if known || knownFile || !strings.HasPrefix(name, notifyPrefix) && base != discordKey.String() {
+		if known || knownFile || !strings.HasPrefix(name, notifyPrefix) {
 			continue
 		}
-		if i := slices.IndexFunc(broken, func(template string) bool { return names(base, template) }); i >= 0 {
+		if i := slices.IndexFunc(broken, func(template string) bool { return strings.HasPrefix(name, notifyPrefix+variables(template)) }); i >= 0 {
 			if !slices.Contains(leftOut, broken[i]) {
 				slog.Warn("notify.service.left_out", "service", broken[i], "reason", "its template is refused")
 				leftOut = append(leftOut, broken[i])
@@ -171,12 +166,6 @@ func unknownVariables(fields map[string]notifyField, broken []string) (leftOut, 
 		ignored = append(ignored, name)
 	}
 	return leftOut, ignored
-}
-
-// names reports whether variable would set a field of template.
-func names(variable, template string) bool {
-	return template == discord && variable == discordKey.String() ||
-		strings.HasPrefix(variable, notifyPrefix+strings.ToUpper(strings.ReplaceAll(template, "-", "_"))+"_")
 }
 
 // checkService judges the values, and names every field that is wrong once: one of
@@ -232,7 +221,7 @@ func judgeAddress(template, address string) (server, fault string) {
 	switch {
 	case u.Scheme == "http" && neverByHTTP(u.Hostname()):
 		return server, "begins with http://. A server on the internet is reached with https:// alone"
-	case template == discord && strings.Trim(u.Path, "/") == "":
+	case template == "discord" && strings.Trim(u.Path, "/") == "":
 		return server, "has no path. Discord gives the whole webhook URL, such as https://discord.com/api/webhooks/1234/abcd"
 	}
 	return server, ""

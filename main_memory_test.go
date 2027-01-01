@@ -57,7 +57,7 @@ func TestOpenMemory(t *testing.T) {
 		restored int
 		saves    bool
 	}{
-		"good":     {dir: good, log: "level=INFO msg=state.restored", restored: 1, saves: true},
+		"good":     {dir: good, log: "level=INFO msg=state.file.restored", restored: 1, saves: true},
 		"unusable": {dir: newer, log: "level=ERROR msg=state.folder.unusable"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestAForgottenFolderStopsTheStart(t *testing.T) {
 			}
 		}
 		// A service whose template lies in the folder is unknown without it.
-		t.Setenv("DISCORD_WEBHOOK_URL", "")
+		t.Setenv("NOTIFY_DISCORD_ADDRESS", "")
 		t.Setenv("NOTIFY_MY_CHAT_ADDRESS", "https://chat.example/hook")
 	}
 }

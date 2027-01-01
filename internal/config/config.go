@@ -33,7 +33,7 @@ const maxBeats = 64
 // transient sender hiccups into alert spam.
 const minDeadline = 30 * time.Second
 
-// minRepeat is the shortest accepted MISSING_REPEAT. A shorter interval reposts
+// minRepeat is the shortest accepted MISSING_REPEAT_INTERVAL. A shorter interval reposts
 // one outage faster than anyone acts on it, burying other beats' notices.
 const minRepeat = 10 * time.Minute
 
@@ -58,15 +58,15 @@ const headerOverheadAllowance = 8 << 10
 // drift. net/http's own default is 1 MiB.
 const MaxRequestHeaderBytes = maxTokenLength + headerOverheadAllowance
 
-// asciiWhitespace is the cutset that makes a BEAT_TOKENS line blank and that
+// asciiWhitespace is the cutset that makes a TOCSIN_BEAT_TOKENS line blank and that
 // is trimmed from each beat id. A token is never trimmed.
 const asciiWhitespace = " \t\r\n\v\f"
 
 // defaultListenAddr is used when LISTEN_ADDR is unset or blank.
-const defaultListenAddr = ":9190"
+const defaultListenAddr = ":29330"
 
 // defaultOpsListenAddr is used when OPS_LISTEN_ADDR is unset or blank.
-const defaultOpsListenAddr = ":9191"
+const defaultOpsListenAddr = ":29331"
 
 // MaxBeatIDLen is the longest beat id beatIDPattern admits; the pattern is
 // built from it, so the bound lives in one place. Exported because a notifier
@@ -112,7 +112,7 @@ type Config struct {
 	OpsListenAddr string
 	// BeatTokens holds each beat's token set and what each token covers.
 	BeatTokens BeatTokens
-	// BeatTokensSource is the channel BEAT_TOKENS arrived through: worth a log
+	// BeatTokensSource is the channel TOCSIN_BEAT_TOKENS arrived through: worth a log
 	// line, since the plain variable sits in `docker inspect` output.
 	BeatTokensSource envx.SecretSource
 	Beats            []Beat
@@ -123,10 +123,10 @@ type Config struct {
 }
 
 // LogValue implements slog.LogValuer so a Config can never publish its own
-// secrets: the services are reported by name, BEAT_TOKENS by its
+// secrets: the services are reported by name, TOCSIN_BEAT_TOKENS by its
 // SOURCE only, and the token set holds digests. The listen addresses are left
 // out: this line precedes the bind, which may refuse them, and the
-// "listening" line carries the bound ones. The value receiver is load-bearing: a *Config method set
+// app.server.started line carries the bound ones. The value receiver is load-bearing: a *Config method set
 // would leave the bare Config Load returns outside slog.LogValuer.
 func (c Config) LogValue() slog.Value {
 	// An empty list is the state that needs publishing: a misspelled variable
@@ -154,7 +154,7 @@ func serviceNames(services []Service) []string {
 }
 
 // Load reads the environment and returns the validated configuration. BEATS,
-// BEAT_TOKENS and the variables of one service at least are required. Its error
+// TOCSIN_BEAT_TOKENS and the variables of one service at least are required. Its error
 // names every setting that is wrong. templates is the folder of the operator's own
 // go/webhook templates.
 func Load(ctx context.Context, templates string) (Config, error) {
@@ -186,6 +186,9 @@ func Load(ctx context.Context, templates string) (Config, error) {
 	cfg.BeatTokens, cfg.BeatTokensSource, err = loadBeatTokens(cfg.Beats)
 	bad.add(err)
 	cfg.LogLevel = logLevel()
+	if _, ok := LogFormat(); !ok {
+		warnRefused("LOG_FORMAT", "tocsin logs in JSON. The forms are json and text")
+	}
 	if len(bad) > 0 {
 		return cfg, bad
 	}
@@ -229,21 +232,21 @@ func loadBeats() ([]Beat, error) {
 	return beats, nil
 }
 
-// missingRepeat parses MISSING_REPEAT. Unset, blank or a zero duration
+// missingRepeat parses MISSING_REPEAT_INTERVAL. Unset, blank or a zero duration
 // disables the reminder; anything else must be a Go duration of at least
 // minRepeat, and a bad value fails startup like a bad deadline does.
 func missingRepeat() (time.Duration, error) {
 	// Keep tocsin's instructions for disabling repeat notices in the parse error.
-	repeat, _, err := envx.DurationStrict(envx.K("MISSING_REPEAT"))
+	repeat, _, err := envx.DurationStrict(envx.K("MISSING_REPEAT_INTERVAL"))
 	if err != nil {
-		return 0, errors.New("MISSING_REPEAT is not a Go duration. Use an explicit unit of m or h, " +
+		return 0, errors.New("MISSING_REPEAT_INTERVAL is not a Go duration. Use an explicit unit of m or h, " +
 			"for example 6h, or 0 to send one missing notice per outage")
 	}
 	if repeat == 0 {
 		return 0, nil
 	}
 	if repeat < minRepeat {
-		return 0, fmt.Errorf("MISSING_REPEAT is below the minimum of %s. Use 0 to send one missing notice per outage", minRepeat)
+		return 0, fmt.Errorf("MISSING_REPEAT_INTERVAL is below the minimum of %s. Use 0 to send one missing notice per outage", minRepeat)
 	}
 	return repeat, nil
 }
@@ -266,25 +269,25 @@ var osHostname = os.Hostname
 func hostnameNode() string {
 	host, err := osHostname()
 	if err != nil {
-		slog.Warn("failed to determine hostname, using fallback node name", "node", "unknown", "error", err)
+		slog.Warn("settings.node_name.unknown", "node", "unknown", "detail", "The host name cannot be read. Set NODE_NAME to name this instance in each notice", "error", err)
 		return "unknown"
 	}
 	if host = strings.TrimSpace(host); host == "" {
-		slog.Warn("hostname is blank, using fallback node name", "node", "unknown")
+		slog.Warn("settings.node_name.unknown", "node", "unknown", "detail", "The host name is blank. Set NODE_NAME to name this instance in each notice")
 		return "unknown"
 	}
 	return host
 }
 
 // ListenAddr resolves the ping listener's address: LISTEN_ADDR as
-// httpserver.ListenAddr trims it, else the default :9190 when the trim leaves
+// httpserver.ListenAddr trims it, else the default :29330 when the trim leaves
 // nothing, never "", which would bind an ephemeral port.
 func ListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("LISTEN_ADDR"), defaultListenAddr)
 }
 
 // OpsListenAddr resolves the operations listener's address, OPS_LISTEN_ADDR,
-// read as ListenAddr reads LISTEN_ADDR, else the default :9191. Load and
+// read as ListenAddr reads LISTEN_ADDR, else the default :29331. Load and
 // `tocsin health` both read it here.
 func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
@@ -310,8 +313,8 @@ func trustedProxies(ctx context.Context) (trusted func() []netip.Prefix, kept in
 		for i, index := range refused {
 			positions[i] = index + 1
 		}
-		slog.Warn("TRUSTED_PROXIES entries ignored, X-Forwarded-For is not honored for them. List each proxy by its IP address or its network, such as 172.18.0.0/16",
-			"positions", positions)
+		slog.Warn("settings.trusted_proxies.dropped", "setting", "TRUSTED_PROXIES", "positions", positions,
+			"detail", "X-Forwarded-For does not count from these proxies. List each proxy by its IP address or its network, such as 172.18.0.0/16")
 	}
 	return set.Live, kept - len(refused)
 }
@@ -321,9 +324,20 @@ func logLevel() slog.Level {
 	raw := os.Getenv("LOG_LEVEL")
 	level, ok := slogx.ParseLevel(raw, slog.LevelInfo)
 	if !ok {
-		slog.Warn("invalid LOG_LEVEL, using info")
+		warnRefused("LOG_LEVEL", "tocsin logs at info. The levels are debug, info, warn and error")
 	}
 	return level
+}
+
+// LogFormat resolves the form of the log: LOG_FORMAT when it parses, else JSON.
+// It is read before the logger stands, so Load is what warns when ok is false.
+func LogFormat() (format slogx.Format, ok bool) {
+	return slogx.ParseFormat(os.Getenv("LOG_FORMAT"), slogx.JSON)
+}
+
+// warnRefused never shows the value: it can be a secret in the wrong variable.
+func warnRefused(setting, detail string) {
+	slog.Warn("settings.value.refused", "setting", setting, "detail", detail)
 }
 
 // secretFileLimitMiB is envx's secret-file ceiling in the unit tocsin's
@@ -371,7 +385,7 @@ func resolveSecret(key envx.Key, blank, missing error) (string, envx.SecretSourc
 	switch {
 	case err == nil:
 		// Revealed for this package's own trim and parse only; each caller
-		// masks what it keeps (loadServices) or stores it hashed (BEAT_TOKENS).
+		// masks what it keeps (loadServices) or stores it hashed (TOCSIN_BEAT_TOKENS).
 		return value.Reveal(), src, nil
 	case errors.As(err, new(*envx.MissingError)):
 		return "", src, fmt.Errorf("%w: %w", missing, err)
@@ -427,7 +441,7 @@ func parseBeats(raw string) ([]Beat, error) {
 // parseBeatEntry validates one trimmed "id:deadline" entry, the position-th
 // non-blank one, and records its id in seen. Checks run in the documented
 // order: grammar, duplicate, duration syntax, minimum deadline. No error
-// quotes the entry: a BEATS swapped with BEAT_TOKENS holds bearer tokens.
+// quotes the entry: a BEATS swapped with TOCSIN_BEAT_TOKENS holds bearer tokens.
 func parseBeatEntry(entry string, position int, seen map[string]int) (Beat, error) {
 	id, rawDeadline, found := strings.Cut(entry, ":")
 	if !found {

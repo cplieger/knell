@@ -1,9 +1,8 @@
 // Package main is the tocsin entry point: a dead-man switch that listens for
 // heartbeat pings and tells the operator when a beat falls silent.
 // main.go is the composition root plus what only the process boundary owns:
-// the two listeners, the `tocsin health` and `tocsin test` dispatch, the health verdict
-// lifecycle, and shutdown/exit-code classification; everything else lives in
-// internal/*.
+// the two listeners, the dispatch of the commands, the health verdict lifecycle,
+// and shutdown/exit-code classification; everything else lives in internal/*.
 package main
 
 import (
@@ -76,6 +75,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), probe.Budget))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "help" {
+		printCommands(os.Stdout)
+		return
+	}
 	// Not through run: its exit line is what TocsinExitedWithError reads.
 	if len(os.Args) == 2 && os.Args[1] == "test" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,13 +89,16 @@ func main() {
 
 	memlimit.Set(memlimit.Config{})
 	if err := run(os.Args[1:], os.Stderr); err != nil {
-		slog.Error("tocsin exited with error", "error", err)
+		logFailure(err)
+		if errors.Is(err, errUnknownCommand) {
+			printCommands(os.Stderr)
+		}
 		os.Exit(exitCode(err))
 	}
 	// Logged at info once run has drained, so with info enabled a stop that
 	// finished and one killed at the container stop timeout differ by this
 	// line.
-	slog.Info("stopped")
+	slog.Info("app.stop.finished")
 }
 
 // The reasons /healthz and /readyz list for each failing check. notServingReason
@@ -117,6 +123,48 @@ func exitCode(err error) int {
 	return 1
 }
 
+// stageError is why tocsin ended, with the stage it was in.
+type stageError struct {
+	error
+	stage string
+	// served is set once both listeners were bound.
+	served bool
+}
+
+func (e *stageError) Unwrap() error { return e.error }
+
+// The stages of a stageError.
+const (
+	stageCommand  = "command"
+	stageSettings = "settings"
+	stageState    = "state"
+	stageSetup    = "setup"
+	stagePorts    = "ports"
+	stageServer   = "server"
+	stageStop     = "stop"
+)
+
+// logFailure writes the last line of a tocsin that ends with an error.
+func logFailure(err error) {
+	at, ok := errors.AsType[*stageError](err)
+	if ok && at.served {
+		slog.Error("app.run.failed", "stage", at.stage, "error", err)
+		return
+	}
+	stage := stageSetup
+	if ok {
+		stage = at.stage
+	}
+	slog.Error("app.start.failed", "stage", stage, "error", err)
+}
+
+// setupLog installs the process logger. Each line at ERROR counts in
+// tocsin_errors_logged_total.
+func setupLog(out io.Writer) *slog.LevelVar {
+	format, _ := config.LogFormat()
+	return slogx.Setup(slogx.Options{Output: out, Format: format, Cause: httpclient.CauseWord, Errors: obs.RecordErrorLogged})
+}
+
 // run wires the app and serves until a shutdown signal or a serve error. It
 // returns nil on a clean signal-driven shutdown, a stop during start-up
 // included, and otherwise the start-up or serve failure. args are the
@@ -136,12 +184,12 @@ func run(args []string, stderr io.Writer) error {
 
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
-	levelVar := slogx.Setup(slogx.Options{Output: stderr, Cause: httpclient.CauseWord})
+	levelVar := setupLog(stderr)
 	lifecycle.Begin(nil, "tocsin", version)
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.
-		return fmt.Errorf("%w: the subcommands are health, test and version", errUnknownCommand)
+		return &stageError{error: fmt.Errorf("%w. tocsin help lists the commands", errUnknownCommand), stage: stageCommand}
 	}
 	return runServer(ctx, stop, levelVar, processStart)
 }
@@ -153,11 +201,15 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	// ends the start as a shutdown, so a fault in the same instant shows at
 	// the next start. Listen refuses an ended ctx, so a stop while the earlier
 	// steps succeed ends the start there.
-	bound := false
+	bound, stage := false, stageSettings
 	defer func() {
-		if !bound && err != nil && ctx.Err() != nil {
-			slog.Info("server.startup.stopped", "cause", context.Cause(ctx))
+		switch {
+		case err == nil:
+		case !bound && ctx.Err() != nil:
+			slog.Info("app.start.cancelled", "cause", context.Cause(ctx))
 			err = nil
+		default:
+			err = &stageError{error: err, stage: stage, served: bound}
 		}
 	}()
 
@@ -170,16 +222,19 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	logConfig(&cfg)
 	obs.SetBuildInfo(version)
 
+	stage = stageSetup
 	st := health.NewStatus()
 	loops, err := health.NewLoops(st, health.LoopsOptions{})
 	if err != nil {
 		return fmt.Errorf("health: %w", err)
 	}
+	stage = stageState
 	memory, closeMemory, err := openMemory(ctx)
 	if err != nil {
 		return err
 	}
 	defer closeMemory()
+	stage = stageSetup
 	watcher, err := watch.New(watchBeats(cfg.Beats, cfg.MissingRepeat), watchServices(&cfg), loops,
 		watch.Cadence{Tick: watch.DefaultTick, SendBudget: notify.SendBudget}, time.Now, processStart, memory)
 	if err != nil {
@@ -212,6 +267,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 
 	// Bind both up front so a port-in-use error surfaces synchronously, and
 	// before the verdict goes healthy.
+	stage = stagePorts
 	ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", Addr: cfg.ListenAddr})
 	if err != nil {
 		return err
@@ -230,9 +286,9 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		_ = ln.Close()
 		return err
 	}
-	bound = true
+	bound, stage = true, stageServer
 	ln = countAcceptErrors(ln)
-	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
+	slog.Info("app.server.started", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
 	// The verdict's owner starts only now, so tocsin reads unhealthy until both
 	// listeners are bound, and each loop's lease counts from here.
 	go func() { _ = loops.Run(ctx) }()
@@ -254,9 +310,9 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	preDrain := httpserver.WithPreDrain(func(context.Context) {
 		// Close beat admission first: a ping answered 200 after cancellation
 		// is a heartbeat with no sender behind it.
-		tornDown = true
+		tornDown, stage = true, stageStop
 		watcher.StopAccepting()
-		beginTeardown(st, "shutting down")
+		beginTeardown(st, stopAsked)
 	})
 	// Both teardown paths report whether the watch loop actually finished, so
 	// the exit cannot claim a clean stop over an abandoned loop.
@@ -279,6 +335,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	// and return nil or only a close failure, running none of the hooks above:
 	// no error carries the cancellation, so the ended ctx identifies this stop.
 	if !tornDown && ctx.Err() != nil {
+		stage = stageStop
 		return withWatchResult(stopBeforeServing(st, watcher.StopAccepting, watcherDone, err), watchResult)
 	}
 	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
@@ -314,7 +371,7 @@ func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), e
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "tocsin watches but forgets everything at a restart", "error", err)
 		return watch.Memory{}, file.Close, nil
 	}
-	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
+	slog.Info("state.file.restored", "folder", stateDir, "beats", len(restored))
 	return watch.Memory{Restored: restored, Save: file.Save}, file.Close, nil
 }
 
@@ -337,7 +394,7 @@ func withWatchResult(err error, watchResult <-chan error) error {
 // A non-nil serveErr is returned once that wait is over.
 func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-chan struct{}, serveErr error) error {
 	closeAdmission()
-	beginTeardown(st, "shutting down")
+	beginTeardown(st, stopAsked)
 	teardownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	return classifyAbandonedWatchLoop(serveErr, awaitWatchLoop(teardownCtx, watcherDone))
@@ -386,7 +443,7 @@ func newServer(handler http.Handler) *http.Server {
 // watcher and waits for it within what the drain left of the grace.
 func teardownAfterServeExit(exitCtx context.Context, st *health.Status, closeAdmission func(), stop context.CancelFunc, watcherDone <-chan struct{}) bool {
 	closeAdmission()
-	beginTeardown(st, "serve loop exited, tearing down")
+	beginTeardown(st, "the server ended by itself")
 	stop()
 	return awaitWatchLoop(exitCtx, watcherDone)
 }
@@ -432,7 +489,7 @@ func classifyServeError(err error) error {
 
 // classifyAbandonedWatchLoop turns a teardown that ran out of budget into
 // run's own contract: an abandoned loop never logged its shutdown tally, so
-// returning nil here would print "stopped" on top of awaitWatchLoop's WARN.
+// returning nil here would log app.stop.finished on top of awaitWatchLoop's WARN.
 func classifyAbandonedWatchLoop(err error, watchLoopStopped bool) error {
 	if err != nil || watchLoopStopped {
 		return err
@@ -440,13 +497,16 @@ func classifyAbandonedWatchLoop(err error, watchLoopStopped bool) error {
 	return fmt.Errorf("the watch loop was still running at the end of the %s shutdown grace, so the notices it still held were abandoned without its shutdown tally being logged", shutdownGrace)
 }
 
+// stopAsked is the detail of app.stop.started after a signal.
+const stopAsked = "tocsin was asked to stop"
+
 // beginTeardown marks the process unhealthy and then announces the teardown.
 // Order is load-bearing: a blocked container log driver can stall inside
 // slog.Info, so flipping first makes the `tocsin health` probe fail closed
 // even if the announcement then blocks.
-func beginTeardown(st *health.Status, msg string) {
+func beginTeardown(st *health.Status, detail string) {
 	st.BeginDrain()
-	slog.Info(msg)
+	slog.Info("app.stop.started", "detail", detail)
 }
 
 // awaitWatchLoop blocks until the watch loop has finished, or until the
@@ -460,7 +520,8 @@ func awaitWatchLoop(teardownCtx context.Context, watcherDone <-chan struct{}) bo
 	if httpserver.AwaitDone(teardownCtx, watcherDone) {
 		return true
 	}
-	slog.Warn("watch loop still running at the end of the shutdown grace",
+	slog.Warn("watch.loop.unfinished",
+		"detail", "The watch loop still runs at the end of the shutdown grace, so the notices it holds are given up",
 		"waited", time.Since(start).Truncate(time.Millisecond).String(),
 		"grace", shutdownGrace.String(),
 		"retryable", false)
@@ -471,9 +532,9 @@ func awaitWatchLoop(teardownCtx context.Context, watcherDone <-chan struct{}) bo
 // values are secret and never logged; only its name is reported.
 func logConfig(cfg *config.Config) {
 	for _, b := range cfg.Beats {
-		slog.Info("watching beat", "beat", b.ID, "deadline", b.Deadline.String())
+		slog.Info("watch.beat.loaded", "beat", b.ID, "deadline", b.Deadline.String())
 	}
-	slog.LogAttrs(context.Background(), slog.LevelInfo, "configuration loaded", cfg.LogValue().Group()...)
+	slog.LogAttrs(context.Background(), slog.LevelInfo, "settings.values.loaded", cfg.LogValue().Group()...)
 }
 
 // trustWindow is how long a sender stays exempt from the global failure

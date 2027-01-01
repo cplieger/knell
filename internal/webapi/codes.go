@@ -25,11 +25,11 @@ const (
 // resend once fixed. The throttle's code is not NoEffect: behind it a ping
 // whose token covers its beat is still recorded within the token's rate.
 var codeSpecs = map[errcode.Code]httpwire.Spec{
-	codeUnauthorized:    {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
-	codeBeatNotAllowed:  {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
+	codeUnauthorized:    {Status: http.StatusUnauthorized, Remediation: "Send a token from TOCSIN_BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
+	codeBeatNotAllowed:  {Status: http.StatusForbidden, Remediation: "Send the token whose TOCSIN_BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
 	codeUnknownBeat:     {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
 	codeShuttingDown:    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once tocsin has restarted.", NoEffect: true},
-	codeFailureThrottle: {Status: http.StatusTooManyRequests, Remediation: "Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.", RetryAfter: time.Second, PreLookup: true},
+	codeFailureThrottle: {Status: http.StatusTooManyRequests, Remediation: "Wait for Retry-After, then send a token from TOCSIN_BEAT_TOKENS that covers the beat.", RetryAfter: time.Second, PreLookup: true},
 }
 
 // GuardCodes are the codes the beat guard may answer for a row with Access a.

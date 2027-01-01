@@ -374,7 +374,7 @@
         "spec": {
           "id": 10,
           "title": "tocsin scrape",
-          "description": "Shows while the TocsinTargetDown alert fires: no scrape of this tocsin has succeeded for 15 minutes, so every beat it watches is unwatched. Check the container, the port and the network. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinDown alert fires: no scrape of tocsin has succeeded for 5 minutes, or no scrape target exists at all, so the other rules are blind. A target that is gone has no instance, so the tile also shows for an alert without one. Check the container, the port, the network and the scrape job. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -391,7 +391,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max((ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"\"}))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -452,7 +452,7 @@
                       "options": {
                         "0": {
                           "index": 0,
-                          "text": "Failing",
+                          "text": "Down",
                           "color": "red"
                         }
                       }
@@ -469,8 +469,8 @@
         "kind": "Panel",
         "spec": {
           "id": 11,
-          "title": "tocsin target",
-          "description": "Shows while the TocsinTargetAbsent alert fires: no tocsin scrape target exists at all, so every other rule is blind. A target that is gone has no instance, so the tile also shows for an alert without one. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "title": "Errors in the log",
+          "description": "Shows while the TocsinErrorLogged alert fires: tocsin logged a line at the level error in the last 15 minutes that no other rule names. The event label of the alert is the name of that line. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -487,7 +487,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinErrorLogged\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -537,7 +537,7 @@
                     "steps": [
                       {
                         "value": null,
-                        "color": "red"
+                        "color": "yellow"
                       }
                     ]
                   },
@@ -548,8 +548,8 @@
                       "options": {
                         "0": {
                           "index": 0,
-                          "text": "Missing",
-                          "color": "red"
+                          "text": "Logged",
+                          "color": "yellow"
                         }
                       }
                     }
@@ -1671,7 +1671,7 @@
         "spec": {
           "id": 40,
           "title": "Scrape",
-          "description": "Whether the last scrape of each tocsin succeeded, one tile per tocsin, the up series of each tocsin scrape on the selected instance. Down means the container is stopped or the scraper cannot reach it, and TocsinTargetDown follows. A tile is named by the scrape's hostname label when it sets one. No value means no scrape in the last few minutes, or no tocsin on the selected instance in the last 7 days.",
+          "description": "Whether the last scrape of each tocsin succeeded, one tile per tocsin, the up series of each tocsin scrape on the selected instance. Down means the container is stopped or the scraper cannot reach it, and TocsinDown follows. A tile is named by the scrape's hostname label when it sets one. No value means no scrape in the last few minutes, or no tocsin on the selected instance in the last 7 days.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2825,36 +2825,6 @@
                                 "spec": {
                                   "element": {
                                     "kind": "ElementReference",
-                                    "name": "panel-11"
-                                  },
-                                  "conditionalRendering": {
-                                    "kind": "ConditionalRenderingGroup",
-                                    "spec": {
-                                      "visibility": "show",
-                                      "condition": "or",
-                                      "items": [
-                                        {
-                                          "kind": "ConditionalRenderingData",
-                                          "spec": {
-                                            "value": true
-                                          }
-                                        },
-                                        {
-                                          "kind": "ConditionalRenderingTimeRangeSize",
-                                          "spec": {
-                                            "value": "0s"
-                                          }
-                                        }
-                                      ]
-                                    }
-                                  }
-                                }
-                              },
-                              {
-                                "kind": "AutoGridLayoutItem",
-                                "spec": {
-                                  "element": {
-                                    "kind": "ElementReference",
                                     "name": "panel-12"
                                   },
                                   "conditionalRendering": {
@@ -3006,6 +2976,36 @@
                                   "element": {
                                     "kind": "ElementReference",
                                     "name": "panel-15"
+                                  },
+                                  "conditionalRendering": {
+                                    "kind": "ConditionalRenderingGroup",
+                                    "spec": {
+                                      "visibility": "show",
+                                      "condition": "or",
+                                      "items": [
+                                        {
+                                          "kind": "ConditionalRenderingData",
+                                          "spec": {
+                                            "value": true
+                                          }
+                                        },
+                                        {
+                                          "kind": "ConditionalRenderingTimeRangeSize",
+                                          "spec": {
+                                            "value": "0s"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "kind": "AutoGridLayoutItem",
+                                "spec": {
+                                  "element": {
+                                    "kind": "ElementReference",
+                                    "name": "panel-11"
                                   },
                                   "conditionalRendering": {
                                     "kind": "ConditionalRenderingGroup",
@@ -3515,10 +3515,10 @@
               "name": "${datasource}"
             },
             "spec": {
-              "query": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))"
+              "query": "query_result(count(label_replace(count(0 * max((ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinErrorLogged\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"11\", \"\", \"\")) or vector(0))"
             }
           },
-          "definition": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))",
+          "definition": "query_result(count(label_replace(count(0 * max((ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinDown\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinErrorLogged\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"11\", \"\", \"\")) or vector(0))",
           "regex": "/^\\{\\} ([0-9]+) /",
           "sort": "disabled",
           "options": [],

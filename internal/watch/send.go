@@ -274,11 +274,11 @@ func (s *sender) logAttempt(n *notice, reported []state.Outage, err error) {
 	switch {
 	case err == nil:
 		obs.RecordNotificationSent(s.Name, n.kind)
-		slog.Info("notice delivered", attrs...)
+		slog.Info("notice.message.delivered", attrs...)
 	case errors.Is(err, context.Canceled):
-		slog.Info("notice abandoned, shutting down", append(attrs, "retryable", s.w.keeper != nil || n.reminder)...)
+		slog.Info("notice.message.abandoned", append(attrs, "retryable", s.w.keeper != nil || n.reminder, "detail", "tocsin stops before the service has answered")...)
 	default:
 		obs.RecordNotificationFailed(s.Name, n.kind)
-		slog.Error("notice failed, it will be tried again", append(attrs, "error", err, "retryable", true)...)
+		slog.Error("notice.message.failed", append(attrs, "error", err, "retryable", true, "detail", "tocsin tries again")...)
 	}
 }

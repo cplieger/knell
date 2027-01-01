@@ -20,7 +20,7 @@ import (
 
 // startUpStopLine is the INFO line runServer logs when a stop ends the start,
 // spelled out here so a reworded production line fails these tests.
-const startUpStopLine = "server.startup.stopped"
+const startUpStopLine = "app.start.cancelled"
 
 func countLines(log string, parts ...string) int {
 	n := 0
