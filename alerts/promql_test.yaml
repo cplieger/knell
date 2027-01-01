@@ -503,13 +503,13 @@ tests:
   - name: 'Notices sent: each kind counts the notices every tocsin on the instance sent in the slot'
     interval: 1m
     input_series:
-      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="missing", hostname="a"}'
+      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="missing", service="chat", hostname="a"}'
         values: '0x10 1x10'
-      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="missing", hostname="b"}'
+      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="missing", service="chat", hostname="b"}'
         values: '0x10 1x10'
-      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="recovered", hostname="a"}'
+      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="recovered", service="chat", hostname="a"}'
         values: '0x11 1x9'
-      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="history", hostname="a"}'
+      - series: 'tocsin_notifications_sent_total{job="tocsin", instance="tocsin:29331", kind="history", service="chat", hostname="a"}'
         values: '0x21'
     promql_expr_test:
       - expr: &notices_sent 'label_replace(label_replace(label_replace(sum by (kind) (((tocsin_notifications_sent_total{instance="tocsin:29331"} - tocsin_notifications_sent_total{instance="tocsin:29331"} offset 1m) unless ((min_over_time(tocsin_notifications_sent_total{instance="tocsin:29331"}[1m]) < tocsin_notifications_sent_total{instance="tocsin:29331"} offset 1m) or (resets(tocsin_notifications_sent_total{instance="tocsin:29331"}[1m]) > 0))) or (tocsin_notifications_sent_total{instance="tocsin:29331"} and ((min_over_time(tocsin_notifications_sent_total{instance="tocsin:29331"}[1m]) < tocsin_notifications_sent_total{instance="tocsin:29331"} offset 1m) or (resets(tocsin_notifications_sent_total{instance="tocsin:29331"}[1m]) > 0))) or (tocsin_notifications_sent_total{instance="tocsin:29331"} - min_over_time(tocsin_notifications_sent_total{instance="tocsin:29331"}[1m]))), "kind", "Missing", "kind", "missing"), "kind", "Recovered", "kind", "recovered"), "kind", "History", "kind", "history")'
