@@ -721,7 +721,7 @@ func TestPanicUnderBeatHandlerAnswers500AndIsLogged(t *testing.T) {
 	if got := rec.CountLevel(slog.LevelError, "httpwire.handler.panicked"); got != 1 {
 		t.Errorf("panic log lines at Error = %d, want exactly 1: %v", got, rec.Messages())
 	}
-	if !rec.HasAttr("http", "status", "500") {
+	if !rec.HasAttr("httpserver.request.answered", "status", "500") {
 		t.Errorf("access line does not report the 500; records = %v", rec.Records())
 	}
 }
@@ -1021,7 +1021,7 @@ func FuzzLoggedPathIsBounded(f *testing.F) {
 		req.URL.Path = path
 		h.ServeHTTP(httptest.NewRecorder(), req)
 
-		got, ok := logs.AttrValue("http", "path")
+		got, ok := logs.AttrValue("httpserver.request.answered", "path")
 		if !ok {
 			t.Fatalf("path %q produced no access line with a path attribute: records = %v", path, logs.Records())
 		}
@@ -1589,10 +1589,10 @@ func TestAccessLogMethodIsBoundedForRefusedRequests(t *testing.T) {
 		}
 
 		// The logged method is the placeholder, never the caller's bytes.
-		if !logs.HasAttr("http", "method", overlongMethodMarker) {
+		if !logs.HasAttr("httpserver.request.answered", "method", overlongMethodMarker) {
 			t.Errorf("access line does not report method=%s; records = %v", overlongMethodMarker, logs.Records())
 		}
-		if logs.HasAttr("http", "method", overlong) {
+		if logs.HasAttr("httpserver.request.answered", "method", overlong) {
 			t.Errorf("access line carries the caller's %d-byte method verbatim: an unauthenticated caller writes the text of knell's own log lines; records = %v",
 				len(overlong), logs.Records())
 		}
@@ -1604,7 +1604,7 @@ func TestAccessLogMethodIsBoundedForRefusedRequests(t *testing.T) {
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("post known = %d, want 204 (body %s)", rec.Code, rec.Body.String())
 		}
-		if !logs.HasAttr("http", "method", http.MethodPost) {
+		if !logs.HasAttr("httpserver.request.answered", "method", http.MethodPost) {
 			t.Errorf("access line does not report method=POST for an ordinary ping; records = %v", logs.Records())
 		}
 	})
@@ -1632,7 +1632,7 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 	if proxied.Code != http.StatusNoContent {
 		t.Fatalf("proxied ping = %d, want 204: the fixture must reach the access log through a recorded beat (body %s)", proxied.Code, proxied.Body.String())
 	}
-	if !logs.HasAttr("http", "client_ip", "203.0.113.7") {
+	if !logs.HasAttr("httpserver.request.answered", "client_ip", "203.0.113.7") {
 		t.Errorf("access line does not resolve client_ip through the trusted proxy's X-Forwarded-For: an unwired Deps.TrustedProxies leaves every proxied access line naming the proxy; records = %v", logs.Records())
 	}
 
@@ -1643,10 +1643,10 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 	spoofed.Header.Set("X-Forwarded-For", "203.0.113.7")
 	plain.ServeHTTP(httptest.NewRecorder(), spoofed)
 
-	if !bare.HasAttr("http", "client_ip", "192.0.2.1") {
+	if !bare.HasAttr("httpserver.request.answered", "client_ip", "192.0.2.1") {
 		t.Errorf("access line with no trusted set does not report the socket peer; records = %v", bare.Records())
 	}
-	if bare.HasAttr("http", "client_ip", "203.0.113.7") {
+	if bare.HasAttr("httpserver.request.answered", "client_ip", "203.0.113.7") {
 		t.Errorf("access line honors X-Forwarded-For with no trusted proxies: any caller can then choose the address knell attributes its 401s to; records = %v", bare.Records())
 	}
 }
