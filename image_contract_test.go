@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/knell/internal/config"
+	"go.escarcelle.dev/tocsin/internal/config"
 )
 
 // dockerfileInstructions returns the Dockerfile's instructions as fields, one
@@ -28,7 +28,7 @@ func dockerfileInstructions(t *testing.T) [][]string {
 }
 
 // TestDockerfileExposesTheDefaultListenPorts pins EXPOSE to the two ports
-// knell binds when LISTEN_ADDR and OPS_LISTEN_ADDR are unset, so `docker run
+// tocsin binds when LISTEN_ADDR and OPS_LISTEN_ADDR are unset, so `docker run
 // -P` and tools that read the image's ports find both listeners.
 func TestDockerfileExposesTheDefaultListenPorts(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", "")

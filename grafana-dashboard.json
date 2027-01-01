@@ -2,7 +2,7 @@
   "apiVersion": "dashboard.grafana.app/v2",
   "kind": "Dashboard",
   "metadata": {
-    "name": "knell"
+    "name": "tocsin"
   },
   "spec": {
     "annotations": [
@@ -30,7 +30,7 @@
       }
     ],
     "cursorSync": "Crosshair",
-    "description": "Every job knell watches at once: whether each beat is fresh, when it last checked in, how close it is to its deadline and its outages, with what needs your attention. History shows when each beat was fresh or missing and ranks the beats by outages, with the notices, and knell health shows the scrape and the listener.",
+    "description": "Every job tocsin watches at once: whether each beat is fresh, when it last checked in, how close it is to its deadline and its outages, with what needs your attention. History shows when each beat was fresh or missing and ranks the beats by outages, with the notices, and tocsin health shows the scrape and the listener.",
     "editable": true,
     "elements": {
       "panel-1": {
@@ -38,7 +38,7 @@
         "spec": {
           "id": 1,
           "title": "Beats past their deadline",
-          "description": "How many beats are past their deadline now, read from the firing KnellBeatOverdue alerts, so it counts a beat once the alert's 5 minutes have passed. Red from 1. Each beat counts once, and only while no knell sharing this instance still has it fresh. Without the rules from alerts/promql.yaml loaded, the tile counts the beats that have been past their deadline for 7 minutes itself.",
+          "description": "How many beats are past their deadline now, read from the firing TocsinBeatOverdue alerts, so it counts a beat once the alert's 5 minutes have passed. Red from 1. Each beat counts once, and only while no tocsin sharing this instance still has it fresh. Without the rules from alerts/promql.yaml loaded, the tile counts the beats that have been past their deadline for 7 minutes itself.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -55,7 +55,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "count(count by (beat) (ALERTS{alertname=\"KnellBeatOverdue\", alertstate=\"firing\", instance=\"$instance\"}) unless on (beat) (max by (beat) (knell_beat_fresh{instance=\"$instance\"}) == 1)) or (count(count_over_time((max by (beat) (knell_beat_fresh{instance=\"$instance\"}) == 0)[7m:1m]) >= 7) unless on () count(max_over_time(ALERTS{alertname=\"KnellBeatOverdue\", instance=\"$instance\"}[7m]))) or vector(0)",
+                        "expr": "count(count by (beat) (ALERTS{alertname=\"TocsinBeatOverdue\", alertstate=\"firing\", instance=\"$instance\"}) unless on (beat) (max by (beat) (tocsin_beat_fresh{instance=\"$instance\"}) == 1)) or (count(count_over_time((max by (beat) (tocsin_beat_fresh{instance=\"$instance\"}) == 0)[7m:1m]) >= 7) unless on () count(max_over_time(ALERTS{alertname=\"TocsinBeatOverdue\", instance=\"$instance\"}[7m]))) or vector(0)",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -94,7 +94,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -124,7 +124,7 @@
         "spec": {
           "id": 2,
           "title": "Beats watched",
-          "description": "How many beats this knell watches, one per configured beat, counted once across the knells that share this instance. A number lower than you configured means knell runs an older configuration. No value means knell was not scraped.",
+          "description": "How many beats this tocsin watches, one per configured beat, counted once across the tocsins that share this instance. A number lower than you configured means tocsin runs an older configuration. No value means tocsin was not scraped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -141,7 +141,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "count(count by (beat) (knell_beat_deadline_seconds{instance=\"$instance\"}))",
+                        "expr": "count(count by (beat) (tocsin_beat_deadline_seconds{instance=\"$instance\"}))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -180,7 +180,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -206,7 +206,7 @@
         "spec": {
           "id": 3,
           "title": "Pings accepted in ${span} ${spanunit}",
-          "description": "Pings knell accepted across every beat in the selected range. Knells that share this instance each receive a copy of every ping, so each beat counts the pings of the knell that accepted the most. A refused ping never counts here, and knell health shows the refusals. No value means knell was not scraped in the range.",
+          "description": "Pings tocsin accepted across every beat in the selected range. Tocsins that share this instance each receive a copy of every ping, so each beat counts the pings of the tocsin that accepted the most. A refused ping never counts here, and tocsin health shows the refusals. No value means tocsin was not scraped in the range.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -223,7 +223,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "round(sum(max by (beat) (increase(knell_beats_received_total{instance=\"$instance\"}[$__range]))))",
+                        "expr": "round(sum(max by (beat) (increase(tocsin_beats_received_total{instance=\"$instance\"}[$__range]))))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -262,7 +262,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -288,7 +288,7 @@
         "spec": {
           "id": 4,
           "title": "Outages in ${span} ${spanunit}",
-          "description": "Outages knell detected across every beat in the selected range, one each time a beat crossed its deadline. Knells that share this instance each count the same outage, so each beat counts the outages of the knell that saw the most. Yellow from 1, and the Beats table names the beat. No value means knell was not scraped in the range.",
+          "description": "Outages tocsin detected across every beat in the selected range, one each time a beat crossed its deadline. Tocsins that share this instance each count the same outage, so each beat counts the outages of the tocsin that saw the most. Yellow from 1, and the Beats table names the beat. No value means tocsin was not scraped in the range.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -305,7 +305,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "round(sum(max by (beat) (increase(knell_beat_outages_total{instance=\"$instance\"}[$__range]))))",
+                        "expr": "round(sum(max by (beat) (increase(tocsin_beat_outages_total{instance=\"$instance\"}[$__range]))))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -344,7 +344,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -373,8 +373,8 @@
         "kind": "Panel",
         "spec": {
           "id": 10,
-          "title": "knell scrape",
-          "description": "Shows while the KnellTargetDown alert fires: no scrape of this knell has succeeded for 15 minutes, so every beat it watches is unwatched. Check the container, the port and the network. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "title": "tocsin scrape",
+          "description": "Shows while the TocsinTargetDown alert fires: no scrape of this tocsin has succeeded for 15 minutes, so every beat it watches is unwatched. Check the container, the port and the network. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -391,7 +391,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellTargetDown\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -469,8 +469,8 @@
         "kind": "Panel",
         "spec": {
           "id": 11,
-          "title": "knell target",
-          "description": "Shows while the KnellTargetAbsent alert fires: no knell scrape target exists at all, so every other rule is blind. A target that is gone has no instance, so the tile also shows for an alert without one. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "title": "tocsin target",
+          "description": "Shows while the TocsinTargetAbsent alert fires: no tocsin scrape target exists at all, so every other rule is blind. A target that is gone has no instance, so the tile also shows for an alert without one. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -487,7 +487,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max((ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"\"}))",
+                        "expr": "0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -566,7 +566,7 @@
         "spec": {
           "id": 12,
           "title": "Listener",
-          "description": "Shows while the KnellAcceptFailing alert fires: the ping listener failed to accept a connection in the last 15 minutes, so pings may not land while the process runs. Check the file descriptor limit. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinAcceptFailing alert fires: the ping listener failed to accept a connection in the last 15 minutes, so pings may not land while the process runs. Check the file descriptor limit. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -583,7 +583,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -662,7 +662,7 @@
         "spec": {
           "id": 13,
           "title": "Notices",
-          "description": "Shows while the KnellNotifyFailing alert fires: a notice failed and is tried again, or an outage will never be told, in the last 15 minutes. Notices failed or lost on History names the kind. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinNotifyFailing alert fires: a notice failed and is tried again, or an outage will never be told, in the last 15 minutes. Notices failed or lost on History names the kind. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -679,7 +679,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -758,7 +758,7 @@
         "spec": {
           "id": 14,
           "title": "Restarts",
-          "description": "Shows while the KnellRestartChurn alert fires: knell started more than twice in 26 hours, and when it cannot use its state folder each start begins every deadline anew. Started on knell health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinRestartChurn alert fires: tocsin started more than twice in 26 hours, and when it cannot use its state folder each start begins every deadline anew. Started on tocsin health shows the last start. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -775,7 +775,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -854,7 +854,7 @@
         "spec": {
           "id": 15,
           "title": "State file",
-          "description": "Shows while the KnellStateNotSaved alert fires: knell has not written its state file for 10 to 15 minutes, so a restart now would make it forget. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinStateNotSaved alert fires: tocsin has not written its state file for 10 to 15 minutes, so a restart now would make it forget. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -871,7 +871,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -950,7 +950,7 @@
         "spec": {
           "id": 20,
           "title": "Beats",
-          "description": "One row per beat: whether it is Fresh or Missing, when knell last accepted a ping for it, its deadline, the share of the deadline left, and its outages in the selected range. A beat is Fresh while any knell sharing this instance has it fresh, and its other columns read the knell that saw it last or counted the most outages. Time left is red below 20%, yellow from 20% and green from 50%. Until a beat's first ping, Last seen shows when knell started.",
+          "description": "One row per beat: whether it is Fresh or Missing, when tocsin last accepted a ping for it, its deadline, the share of the deadline left, and its outages in the selected range. A beat is Fresh while any tocsin sharing this instance has it fresh, and its other columns read the tocsin that saw it last or counted the most outages. Time left is red below 20%, yellow from 20% and green from 50%. Until a beat's first ping, Last seen shows when tocsin started.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -967,7 +967,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (knell_beat_fresh{instance=\"$instance\"})",
+                        "expr": "max by (beat) (tocsin_beat_fresh{instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -989,7 +989,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (knell_beat_last_seen_timestamp_seconds{instance=\"$instance\"} * 1000)",
+                        "expr": "max by (beat) (tocsin_beat_last_seen_timestamp_seconds{instance=\"$instance\"} * 1000)",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -1011,7 +1011,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (knell_beat_deadline_seconds{instance=\"$instance\"})",
+                        "expr": "max by (beat) (tocsin_beat_deadline_seconds{instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -1033,7 +1033,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (clamp(1 - (time() - knell_beat_last_seen_timestamp_seconds{instance=\"$instance\"}) / knell_beat_deadline_seconds{instance=\"$instance\"}, 0, 1))",
+                        "expr": "max by (beat) (clamp(1 - (time() - tocsin_beat_last_seen_timestamp_seconds{instance=\"$instance\"}) / tocsin_beat_deadline_seconds{instance=\"$instance\"}, 0, 1))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -1055,7 +1055,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (round(increase(knell_beat_outages_total{instance=\"$instance\"}[$__range])))",
+                        "expr": "max by (beat) (round(increase(tocsin_beat_outages_total{instance=\"$instance\"}[$__range])))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false,
@@ -1123,7 +1123,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "short",
-                  "noValue": "No beats, or knell was not scraped",
+                  "noValue": "No beats, or tocsin was not scraped",
                   "thresholds": {
                     "mode": "absolute",
                     "steps": [
@@ -1285,7 +1285,7 @@
         "spec": {
           "id": 31,
           "title": "Outages per beat in ${span} ${spanunit}",
-          "description": "Outages per beat in the selected range, most first, one each time a beat crossed its deadline, counted once across the knells that share this instance. A beat near the top is a job that runs late or fails often. Yellow from 1. No value means knell was not scraped in the range.",
+          "description": "Outages per beat in the selected range, most first, one each time a beat crossed its deadline, counted once across the tocsins that share this instance. A beat near the top is a job that runs late or fails often. Yellow from 1. No value means tocsin was not scraped in the range.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1302,7 +1302,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sort_desc(max by (beat) (round(increase(knell_beat_outages_total{instance=\"$instance\"}[$__range]))))",
+                        "expr": "sort_desc(max by (beat) (round(increase(tocsin_beat_outages_total{instance=\"$instance\"}[$__range]))))",
                         "legendFormat": "{{beat}}",
                         "instant": true,
                         "range": false
@@ -1346,7 +1346,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "min": 0,
                   "decimals": 0,
                   "color": {
@@ -1377,7 +1377,7 @@
         "spec": {
           "id": 32,
           "title": "Beat status over time",
-          "description": "Each beat's state over the selected range, Fresh in green and Missing in red, one row per beat. A beat is Fresh while any knell sharing this instance has it fresh, and Missing only when none does. A red band is an outage, from the deadline crossing to the next accepted ping. A gap means knell was not scraped.",
+          "description": "Each beat's state over the selected range, Fresh in green and Missing in red, one row per beat. A beat is Fresh while any tocsin sharing this instance has it fresh, and Missing only when none does. A red band is an outage, from the deadline crossing to the next accepted ping. A gap means tocsin was not scraped.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1394,7 +1394,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (knell_beat_fresh{instance=\"$instance\"})",
+                        "expr": "max by (beat) (tocsin_beat_fresh{instance=\"$instance\"})",
                         "legendFormat": "{{beat}}"
                       }
                     },
@@ -1476,7 +1476,7 @@
         "spec": {
           "id": 33,
           "title": "Notices sent",
-          "description": "Notices knell delivered, by kind, as bars over the selected range. Missing is a beat that crossed its deadline, Recovered one that pinged again, and History a summary of outages that ended. No bars means knell sent nothing. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Notices tocsin delivered, by kind, as bars over the selected range. Missing is a beat that crossed its deadline, Recovered one that pinged again, and History a summary of outages that ended. No bars means tocsin sent nothing. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1493,7 +1493,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "label_replace(label_replace(label_replace(sum by (kind) (((knell_notifications_sent_total{instance=\"$instance\"} - knell_notifications_sent_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_notifications_sent_total{instance=\"$instance\"}[$__interval]) < knell_notifications_sent_total{instance=\"$instance\"} offset $__interval) or (resets(knell_notifications_sent_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_notifications_sent_total{instance=\"$instance\"} and ((min_over_time(knell_notifications_sent_total{instance=\"$instance\"}[$__interval]) < knell_notifications_sent_total{instance=\"$instance\"} offset $__interval) or (resets(knell_notifications_sent_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_notifications_sent_total{instance=\"$instance\"} - min_over_time(knell_notifications_sent_total{instance=\"$instance\"}[$__interval]))), \"kind\", \"Missing\", \"kind\", \"missing\"), \"kind\", \"Recovered\", \"kind\", \"recovered\"), \"kind\", \"History\", \"kind\", \"history\")",
+                        "expr": "label_replace(label_replace(label_replace(sum by (kind) (((tocsin_notifications_sent_total{instance=\"$instance\"} - tocsin_notifications_sent_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_notifications_sent_total{instance=\"$instance\"}[$__interval]) < tocsin_notifications_sent_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_notifications_sent_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_notifications_sent_total{instance=\"$instance\"} and ((min_over_time(tocsin_notifications_sent_total{instance=\"$instance\"}[$__interval]) < tocsin_notifications_sent_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_notifications_sent_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_notifications_sent_total{instance=\"$instance\"} - min_over_time(tocsin_notifications_sent_total{instance=\"$instance\"}[$__interval]))), \"kind\", \"Missing\", \"kind\", \"missing\"), \"kind\", \"Recovered\", \"kind\", \"recovered\"), \"kind\", \"History\", \"kind\", \"history\")",
                         "legendFormat": "{{kind}}"
                       }
                     },
@@ -1564,7 +1564,7 @@
         "spec": {
           "id": 34,
           "title": "Notices failed or lost",
-          "description": "Notices that failed and are tried again, and outage records knell had to discard, as bars over the selected range. Any bar here means a notice was late or lost. The container log says why. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Notices that failed and are tried again, and outage records tocsin had to discard, as bars over the selected range. Any bar here means a notice was late or lost. The container log says why. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1581,7 +1581,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "label_replace(label_replace(label_replace(sum by (kind) (((knell_notifications_failed_total{instance=\"$instance\"} - knell_notifications_failed_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_notifications_failed_total{instance=\"$instance\"}[$__interval]) < knell_notifications_failed_total{instance=\"$instance\"} offset $__interval) or (resets(knell_notifications_failed_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_notifications_failed_total{instance=\"$instance\"} and ((min_over_time(knell_notifications_failed_total{instance=\"$instance\"}[$__interval]) < knell_notifications_failed_total{instance=\"$instance\"} offset $__interval) or (resets(knell_notifications_failed_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_notifications_failed_total{instance=\"$instance\"} - min_over_time(knell_notifications_failed_total{instance=\"$instance\"}[$__interval]))), \"kind\", \"Missing\", \"kind\", \"missing\"), \"kind\", \"Recovered\", \"kind\", \"recovered\"), \"kind\", \"History\", \"kind\", \"history\")",
+                        "expr": "label_replace(label_replace(label_replace(sum by (kind) (((tocsin_notifications_failed_total{instance=\"$instance\"} - tocsin_notifications_failed_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_notifications_failed_total{instance=\"$instance\"}[$__interval]) < tocsin_notifications_failed_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_notifications_failed_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_notifications_failed_total{instance=\"$instance\"} and ((min_over_time(tocsin_notifications_failed_total{instance=\"$instance\"}[$__interval]) < tocsin_notifications_failed_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_notifications_failed_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_notifications_failed_total{instance=\"$instance\"} - min_over_time(tocsin_notifications_failed_total{instance=\"$instance\"}[$__interval]))), \"kind\", \"Missing\", \"kind\", \"missing\"), \"kind\", \"Recovered\", \"kind\", \"recovered\"), \"kind\", \"History\", \"kind\", \"history\")",
                         "legendFormat": "Failed, {{kind}}"
                       }
                     },
@@ -1600,7 +1600,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sum(((knell_outage_records_dropped_total{instance=\"$instance\"} - knell_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) < knell_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) or (resets(knell_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_outage_records_dropped_total{instance=\"$instance\"} and ((min_over_time(knell_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) < knell_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) or (resets(knell_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_outage_records_dropped_total{instance=\"$instance\"} - min_over_time(knell_outage_records_dropped_total{instance=\"$instance\"}[$__interval])))",
+                        "expr": "sum(((tocsin_outage_records_dropped_total{instance=\"$instance\"} - tocsin_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) < tocsin_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_outage_records_dropped_total{instance=\"$instance\"} and ((min_over_time(tocsin_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) < tocsin_outage_records_dropped_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_outage_records_dropped_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_outage_records_dropped_total{instance=\"$instance\"} - min_over_time(tocsin_outage_records_dropped_total{instance=\"$instance\"}[$__interval])))",
                         "legendFormat": "Outage records discarded"
                       }
                     },
@@ -1671,7 +1671,7 @@
         "spec": {
           "id": 40,
           "title": "Scrape",
-          "description": "Whether the last scrape of each knell succeeded, one tile per knell, the up series of each knell scrape on the selected instance. Down means the container is stopped or the scraper cannot reach it, and KnellTargetDown follows. A tile is named by the scrape's hostname label when it sets one. No value means no scrape in the last few minutes, or no knell on the selected instance in the last 7 days.",
+          "description": "Whether the last scrape of each tocsin succeeded, one tile per tocsin, the up series of each tocsin scrape on the selected instance. Down means the container is stopped or the scraper cannot reach it, and TocsinTargetDown follows. A tile is named by the scrape's hostname label when it sets one. No value means no scrape in the last few minutes, or no tocsin on the selected instance in the last 7 days.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1688,7 +1688,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "up{instance=\"$instance\"} and on (job, instance) last_over_time(knell_build_info{instance=\"$instance\"}[7d])",
+                        "expr": "up{instance=\"$instance\"} and on (job, instance) last_over_time(tocsin_build_info{instance=\"$instance\"}[7d])",
                         "legendFormat": "{{hostname}}",
                         "instant": true,
                         "range": false
@@ -1771,7 +1771,7 @@
         "spec": {
           "id": 41,
           "title": "Accept errors in ${span} ${spanunit}",
-          "description": "Connections each knell's ping listener failed to accept in the selected range, one tile per knell. Red from 1, because pings may have been lost while it lasted. A tile is named by the scrape's hostname label when it sets one. No value means knell was not scraped in the range.",
+          "description": "Connections each tocsin's ping listener failed to accept in the selected range, one tile per tocsin. Red from 1, because pings may have been lost while it lasted. A tile is named by the scrape's hostname label when it sets one. No value means tocsin was not scraped in the range.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1788,7 +1788,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "round(increase(knell_listener_accept_errors_total{instance=\"$instance\"}[$__range]))",
+                        "expr": "round(increase(tocsin_listener_accept_errors_total{instance=\"$instance\"}[$__range]))",
                         "legendFormat": "{{hostname}}",
                         "instant": true,
                         "range": false
@@ -1829,7 +1829,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -1859,7 +1859,7 @@
         "spec": {
           "id": 42,
           "title": "Refusals in ${span} ${spanunit}",
-          "description": "Requests knell refused before reading them in the selected range: a host not in ALLOWED_HOSTS, or a beat path spelled in a way the router would rewrite. A steady count points to a job that pings the wrong address. No value means knell was not scraped in the range.",
+          "description": "Requests tocsin refused before reading them in the selected range: a host not in ALLOWED_HOSTS, or a beat path spelled in a way the router would rewrite. A steady count points to a job that pings the wrong address. No value means tocsin was not scraped in the range.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1876,7 +1876,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "round(sum(increase(knell_pre_route_refusals_total{instance=\"$instance\"}[$__range])))",
+                        "expr": "round(sum(increase(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__range])))",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -1915,7 +1915,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "none",
-                  "noValue": "knell was not scraped",
+                  "noValue": "tocsin was not scraped",
                   "color": {
                     "mode": "thresholds"
                   },
@@ -1941,7 +1941,7 @@
         "spec": {
           "id": 43,
           "title": "Started",
-          "description": "When each knell process last started, one tile per knell. Each start rearms every deadline, so a recent start means a beat's outage is only noticed after a full deadline. A tile is named by the scrape's hostname label when it sets one. No value means knell was not scraped, or the scrape drops the process_* series.",
+          "description": "When each tocsin process last started, one tile per tocsin. Each start rearms every deadline, so a recent start means a beat's outage is only noticed after a full deadline. A tile is named by the scrape's hostname label when it sets one. No value means tocsin was not scraped, or the scrape drops the process_* series.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -1958,7 +1958,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "process_start_time_seconds{instance=\"$instance\"} * 1000 and on (job, instance) knell_build_info{instance=\"$instance\"}",
+                        "expr": "process_start_time_seconds{instance=\"$instance\"} * 1000 and on (job, instance) tocsin_build_info{instance=\"$instance\"}",
                         "legendFormat": "{{hostname}}",
                         "instant": true,
                         "range": false
@@ -1999,7 +1999,7 @@
               "fieldConfig": {
                 "defaults": {
                   "unit": "dateTimeFromNow",
-                  "noValue": "knell or its process_* series not scraped",
+                  "noValue": "tocsin or its process_* series not scraped",
                   "color": {
                     "mode": "fixed",
                     "fixedColor": "text"
@@ -2025,7 +2025,7 @@
         "spec": {
           "id": 44,
           "title": "Refusals by reason",
-          "description": "Requests knell refused before reading them, by reason, as bars over the selected range. Host not allowed means a job addresses knell by a name missing from ALLOWED_HOSTS. No bars means knell refused nothing. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Requests tocsin refused before reading them, by reason, as bars over the selected range. Host not allowed means a job addresses tocsin by a name missing from ALLOWED_HOSTS. No bars means tocsin refused nothing. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2042,7 +2042,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "label_replace(label_replace(sum by (reason) (((knell_pre_route_refusals_total{instance=\"$instance\"} - knell_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) < knell_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) or (resets(knell_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_pre_route_refusals_total{instance=\"$instance\"} and ((min_over_time(knell_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) < knell_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) or (resets(knell_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_pre_route_refusals_total{instance=\"$instance\"} - min_over_time(knell_pre_route_refusals_total{instance=\"$instance\"}[$__interval]))), \"reason\", \"Beat path spelled oddly\", \"reason\", \"non_canonical_beat_path\"), \"reason\", \"Host not allowed\", \"reason\", \"host_not_allowed\")",
+                        "expr": "label_replace(label_replace(sum by (reason) (((tocsin_pre_route_refusals_total{instance=\"$instance\"} - tocsin_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) < tocsin_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_pre_route_refusals_total{instance=\"$instance\"} and ((min_over_time(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) < tocsin_pre_route_refusals_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_pre_route_refusals_total{instance=\"$instance\"} - min_over_time(tocsin_pre_route_refusals_total{instance=\"$instance\"}[$__interval]))), \"reason\", \"Beat path spelled oddly\", \"reason\", \"non_canonical_beat_path\"), \"reason\", \"Host not allowed\", \"reason\", \"host_not_allowed\")",
                         "legendFormat": "{{reason}}"
                       }
                     },
@@ -2113,7 +2113,7 @@
         "spec": {
           "id": 45,
           "title": "Request latency",
-          "description": "How long knell took to answer requests, as the median, 90th and 99th percentile over each step of the selected range. A ping answers in milliseconds, so a rise points to a host under load. A gap means knell served no request then.",
+          "description": "How long tocsin took to answer requests, as the median, 90th and 99th percentile over each step of the selected range. A ping answers in milliseconds, so a rise points to a host under load. A gap means tocsin served no request then.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2130,7 +2130,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "histogram_quantile(0.5, sum by (le) (rate(knell_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
+                        "expr": "histogram_quantile(0.5, sum by (le) (rate(tocsin_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
                         "legendFormat": "Median"
                       }
                     },
@@ -2149,7 +2149,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "histogram_quantile(0.9, sum by (le) (rate(knell_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
+                        "expr": "histogram_quantile(0.9, sum by (le) (rate(tocsin_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
                         "legendFormat": "90th percentile"
                       }
                     },
@@ -2168,7 +2168,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "histogram_quantile(0.99, sum by (le) (rate(knell_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
+                        "expr": "histogram_quantile(0.99, sum by (le) (rate(tocsin_http_request_duration_seconds_bucket{instance=\"$instance\"}[$__rate_interval])))",
                         "legendFormat": "99th percentile"
                       }
                     },
@@ -2228,7 +2228,7 @@
         "spec": {
           "id": 46,
           "title": "Requests by status",
-          "description": "Requests knell answered, by HTTP status, as bars over the selected range. 204 is an accepted ping, 200 a fetch of the API's description, 401 a ping with a wrong token and 404 an unknown beat or a URL knell does not serve. No bars means knell served no request. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Requests tocsin answered, by HTTP status, as bars over the selected range. 204 is an accepted ping, 200 a fetch of the API's description, 401 a ping with a wrong token and 404 an unknown beat or a URL tocsin does not serve. No bars means tocsin served no request. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2245,7 +2245,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "sum by (status) (((knell_http_requests_total{instance=\"$instance\"} - knell_http_requests_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_http_requests_total{instance=\"$instance\"}[$__interval]) < knell_http_requests_total{instance=\"$instance\"} offset $__interval) or (resets(knell_http_requests_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_http_requests_total{instance=\"$instance\"} and ((min_over_time(knell_http_requests_total{instance=\"$instance\"}[$__interval]) < knell_http_requests_total{instance=\"$instance\"} offset $__interval) or (resets(knell_http_requests_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_http_requests_total{instance=\"$instance\"} - min_over_time(knell_http_requests_total{instance=\"$instance\"}[$__interval])))",
+                        "expr": "sum by (status) (((tocsin_http_requests_total{instance=\"$instance\"} - tocsin_http_requests_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_http_requests_total{instance=\"$instance\"}[$__interval]) < tocsin_http_requests_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_http_requests_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_http_requests_total{instance=\"$instance\"} and ((min_over_time(tocsin_http_requests_total{instance=\"$instance\"}[$__interval]) < tocsin_http_requests_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_http_requests_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_http_requests_total{instance=\"$instance\"} - min_over_time(tocsin_http_requests_total{instance=\"$instance\"}[$__interval])))",
                         "legendFormat": "{{status}}"
                       }
                     },
@@ -2316,7 +2316,7 @@
         "spec": {
           "id": 47,
           "title": "Tokens",
-          "description": "Shows while the KnellAuthFailures alert fires: more than 15 ping tokens were refused, or more than 1,000 throttled answers given, in 15 minutes. Check the access lines with status 401 or 403. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinAuthFailures alert fires: more than 15 ping tokens were refused, or more than 1,000 throttled answers given, in 15 minutes. Check the access lines with status 401 or 403. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2333,7 +2333,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -2412,7 +2412,7 @@
         "spec": {
           "id": 48,
           "title": "Throttled senders",
-          "description": "Shows while the KnellPingsThrottled alert fires: knell answered valid pings with 429 and recorded them, but each sender saw a failure, and one cause is a guessed token. Monitoring and alerts names the causes. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinPingsThrottled alert fires: tocsin answered valid pings with 429 and recorded them, but each sender saw a failure, and one cause is a guessed token. Monitoring and alerts names the causes. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2429,7 +2429,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "0 * max(ALERTS{alertname=\"KnellPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})",
+                        "expr": "0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})",
                         "legendFormat": "",
                         "instant": true,
                         "range": false
@@ -2508,7 +2508,7 @@
         "spec": {
           "id": 49,
           "title": "Refused tokens by reason",
-          "description": "Pings refused for their token, by reason, as bars over the selected range. Invalid token means no configured token matched, Beat not allowed means a valid token named a beat it does not cover, and Throttled means a client past its failure limit was answered 429. No bars means knell refused no token. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Pings refused for their token, by reason, as bars over the selected range. Invalid token means no configured token matched, Beat not allowed means a valid token named a beat it does not cover, and Throttled means a client past its failure limit was answered 429. No bars means tocsin refused no token. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2525,7 +2525,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "label_replace(label_replace(label_replace(sum by (reason) (((knell_auth_failures_total{instance=\"$instance\"} - knell_auth_failures_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_auth_failures_total{instance=\"$instance\"}[$__interval]) < knell_auth_failures_total{instance=\"$instance\"} offset $__interval) or (resets(knell_auth_failures_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_auth_failures_total{instance=\"$instance\"} and ((min_over_time(knell_auth_failures_total{instance=\"$instance\"}[$__interval]) < knell_auth_failures_total{instance=\"$instance\"} offset $__interval) or (resets(knell_auth_failures_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_auth_failures_total{instance=\"$instance\"} - min_over_time(knell_auth_failures_total{instance=\"$instance\"}[$__interval]))), \"reason\", \"Invalid token\", \"reason\", \"invalid_token\"), \"reason\", \"Beat not allowed\", \"reason\", \"beat_not_allowed\"), \"reason\", \"Throttled\", \"reason\", \"throttled\")",
+                        "expr": "label_replace(label_replace(label_replace(sum by (reason) (((tocsin_auth_failures_total{instance=\"$instance\"} - tocsin_auth_failures_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_auth_failures_total{instance=\"$instance\"}[$__interval]) < tocsin_auth_failures_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_auth_failures_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_auth_failures_total{instance=\"$instance\"} and ((min_over_time(tocsin_auth_failures_total{instance=\"$instance\"}[$__interval]) < tocsin_auth_failures_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_auth_failures_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_auth_failures_total{instance=\"$instance\"} - min_over_time(tocsin_auth_failures_total{instance=\"$instance\"}[$__interval]))), \"reason\", \"Invalid token\", \"reason\", \"invalid_token\"), \"reason\", \"Beat not allowed\", \"reason\", \"beat_not_allowed\"), \"reason\", \"Throttled\", \"reason\", \"throttled\")",
                         "legendFormat": "{{reason}}"
                       }
                     },
@@ -2596,7 +2596,7 @@
         "spec": {
           "id": 50,
           "title": "Valid pings answered 429",
-          "description": "Valid pings knell recorded although it answered them 429, by beat, as bars over the selected range. A bar means the sender shares an address with a failing client, a spray filled the global limit while the sender was not exempt, or someone guessed a token, as Monitoring and alerts explains. No bars means no valid ping was throttled. A bar near a knell restart, a failed scrape or a scrape outage can show fewer or more than happened.",
+          "description": "Valid pings tocsin recorded although it answered them 429, by beat, as bars over the selected range. A bar means the sender shares an address with a failing client, a spray filled the global limit while the sender was not exempt, or someone guessed a token, as Monitoring and alerts explains. No bars means no valid ping was throttled. A bar near a tocsin restart, a failed scrape or a scrape outage can show fewer or more than happened.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -2613,7 +2613,7 @@
                         "name": "${datasource}"
                       },
                       "spec": {
-                        "expr": "max by (beat) (sum by (beat, instance) (((knell_beats_recorded_while_throttled_total{instance=\"$instance\"} - knell_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(knell_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) < knell_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) or (resets(knell_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_beats_recorded_while_throttled_total{instance=\"$instance\"} and ((min_over_time(knell_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) < knell_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) or (resets(knell_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) > 0))) or (knell_beats_recorded_while_throttled_total{instance=\"$instance\"} - min_over_time(knell_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]))))",
+                        "expr": "max by (beat) (sum by (beat, instance) (((tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} - tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) unless ((min_over_time(tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) < tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} and ((min_over_time(tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) < tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} offset $__interval) or (resets(tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]) > 0))) or (tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"} - min_over_time(tocsin_beats_recorded_while_throttled_total{instance=\"$instance\"}[$__interval]))))",
                         "legendFormat": "{{beat}}"
                       }
                     },
@@ -3163,7 +3163,7 @@
           {
             "kind": "TabsLayoutTab",
             "spec": {
-              "title": "knell health",
+              "title": "tocsin health",
               "layout": {
                 "kind": "RowsLayout",
                 "spec": {
@@ -3171,7 +3171,7 @@
                     {
                       "kind": "RowsLayoutRow",
                       "spec": {
-                        "title": "knell",
+                        "title": "tocsin",
                         "collapse": false,
                         "layout": {
                           "kind": "GridLayout",
@@ -3349,7 +3349,7 @@
       "hideTimepicker": false,
       "fiscalYearStartMonth": 0
     },
-    "title": "Knell",
+    "title": "Tocsin",
     "variables": [
       {
         "kind": "DatasourceVariable",
@@ -3379,11 +3379,11 @@
             "text": "",
             "value": ""
           },
-          "label": "knell",
+          "label": "tocsin",
           "hide": "dontHide",
           "refresh": "onTimeRangeChanged",
           "skipUrlSync": false,
-          "description": "The knell to show, by its scrape instance. Knells that share one instance, told apart by a label such as hostname, are read as one group: each beat counts once, and knell health shows one tile per knell.",
+          "description": "The tocsin to show, by its scrape instance. Tocsins that share one instance, told apart by a label such as hostname, are read as one group: each beat counts once, and tocsin health shows one tile per tocsin.",
           "query": {
             "kind": "DataQuery",
             "group": "prometheus",
@@ -3392,12 +3392,12 @@
               "name": "${datasource}"
             },
             "spec": {
-              "query": "label_values(knell_beat_deadline_seconds, instance)"
+              "query": "label_values(tocsin_beat_deadline_seconds, instance)"
             }
           },
           "regex": "",
           "sort": "alphabeticalAsc",
-          "definition": "label_values(knell_beat_deadline_seconds, instance)",
+          "definition": "label_values(tocsin_beat_deadline_seconds, instance)",
           "options": [],
           "multi": false,
           "includeAll": false,
@@ -3515,10 +3515,10 @@
               "name": "${datasource}"
             },
             "spec": {
-              "query": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"KnellTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))"
+              "query": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))"
             }
           },
-          "definition": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"KnellTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"KnellTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"KnellStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))",
+          "definition": "query_result(count(label_replace(count(0 * max(ALERTS{alertname=\"TocsinTargetDown\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"10\", \"\", \"\") or label_replace(count(0 * max((ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"$instance\"} or ALERTS{alertname=\"TocsinTargetAbsent\", alertstate=\"firing\", instance=\"\"}))), \"tile\", \"11\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAcceptFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"12\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinNotifyFailing\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"13\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinRestartChurn\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"14\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinAuthFailures\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"47\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinPingsThrottled\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"48\", \"\", \"\") or label_replace(count(0 * max(ALERTS{alertname=\"TocsinStateNotSaved\", alertstate=\"firing\", instance=\"$instance\"})), \"tile\", \"15\", \"\", \"\")) or vector(0))",
           "regex": "/^\\{\\} ([0-9]+) /",
           "sort": "disabled",
           "options": [],

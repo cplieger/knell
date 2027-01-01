@@ -21,11 +21,11 @@ func (l *scriptedListener) Accept() (net.Conn, error) {
 }
 
 // TestAcceptErrorCounterCountsFailedAcceptsButNotTheShutdownClose pins the
-// listener half of KnellAcceptFailing: a failed accept moves
-// knell_listener_accept_errors_total by one, and the close that httpserver's
+// listener half of TocsinAcceptFailing: a failed accept moves
+// tocsin_listener_accept_errors_total by one, and the close that httpserver's
 // shutdown performs does not, or every clean stop would page.
 func TestAcceptErrorCounterCountsFailedAcceptsButNotTheShutdownClose(t *testing.T) {
-	const series = "knell_listener_accept_errors_total"
+	const series = "tocsin_listener_accept_errors_total"
 	exhausted := &net.OpError{Op: "accept", Net: "tcp", Err: syscall.EMFILE}
 	closed := &net.OpError{Op: "accept", Net: "tcp", Err: net.ErrClosed}
 	ln := countAcceptErrors(&scriptedListener{errs: []error{exhausted, closed}})
@@ -49,7 +49,7 @@ func TestAcceptErrorCounterCountsFailedAcceptsButNotTheShutdownClose(t *testing.
 // TestAcceptErrorCounterLeavesASuccessfulAcceptUncounted pins that a served
 // connection is not an error.
 func TestAcceptErrorCounterLeavesASuccessfulAcceptUncounted(t *testing.T) {
-	const series = "knell_listener_accept_errors_total"
+	const series = "tocsin_listener_accept_errors_total"
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)

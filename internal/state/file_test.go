@@ -199,7 +199,7 @@ func TestABrokenFileIsSetAsideAndBeginsAnew(t *testing.T) {
 	}
 }
 
-// Each start of a knell on a failing disk would else fill it.
+// Each start of a tocsin on a failing disk would else fill it.
 func TestTheSixthBrokenFileStays(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -218,8 +218,8 @@ func TestTheSixthBrokenFileStays(t *testing.T) {
 	}
 }
 
-// A knell that cannot use the file still watches, so it holds the folder too.
-func TestAFileThatCannotBeUsedStillKeepsASecondKnellOut(t *testing.T) {
+// A tocsin that cannot use the file still watches, so it holds the folder too.
+func TestAFileThatCannotBeUsedStillKeepsASecondTocsinOut(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"version": 9}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -239,13 +239,13 @@ func TestAFileThatCannotBeUsedStillKeepsASecondKnellOut(t *testing.T) {
 	again.Close()
 }
 
-// Whatever knell cannot judge stays as it is.
-func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
+// Whatever tocsin cannot judge stays as it is.
+func TestAFolderTocsinCannotUseIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	newer := `{"version": 2, "beats": {}}`
 	for name, prepare := range map[string]func(t *testing.T, dir string){
-		"a file far too large":      func(t *testing.T, dir string) { write(t, dir, fileName, strings.Repeat(" ", maxFileBytes+1)) },
-		"a file from a newer knell": func(t *testing.T, dir string) { write(t, dir, fileName, newer) },
+		"a file far too large":       func(t *testing.T, dir string) { write(t, dir, fileName, strings.Repeat(" ", maxFileBytes+1)) },
+		"a file from a newer tocsin": func(t *testing.T, dir string) { write(t, dir, fileName, newer) },
 		"a link": func(t *testing.T, dir string) {
 			write(t, dir, "elsewhere", "{")
 			if err := os.Symlink("elsewhere", filepath.Join(dir, fileName)); err != nil {
@@ -278,7 +278,7 @@ func TestAFolderKnellCannotUseIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestASecondKnellIsRefusedUntilTheFirstEnds(t *testing.T) {
+func TestASecondTocsinIsRefusedUntilTheFirstEnds(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	first, _ := mustOpen(t, dir)

@@ -1,4 +1,4 @@
-# Recommended alert rules for knell, the LogQL half: two rules for Loki's
+# Recommended alert rules for tocsin, the LogQL half: two rules for Loki's
 # ruler, complementary to alerts/promql.yaml: load both, each into its own
 # ruler. No alert is in both files.
 #
@@ -9,40 +9,40 @@
 # to the label your collector sets. docs/monitoring.md lists each rule and
 # docs/alerts.md explains it.
 groups:
-  - name: knell
+  - name: tocsin
     rules:
       # Most exits happen before the listener binds, so no metric can carry
       # this.
-      - alert: KnellExitedWithError
+      - alert: TocsinExitedWithError
         expr: |
           sum by (container) (count_over_time(
-            {container="knell"} |= `level=ERROR`
-            |= `msg="knell exited with error"` [15m]
+            {container="tocsin"} |= `level=ERROR`
+            |= `msg="tocsin exited with error"` [15m]
           )) > 0
         for: 0m
         labels:
           severity: critical
         annotations:
-          summary: "knell exited instead of watching its beats"
+          summary: "tocsin exited instead of watching its beats"
           description: >
-            knell logged its own exit, so no beat is watched until it starts
+            tocsin logged its own exit, so no beat is watched until it starts
             again. If it cannot read its state folder then, each deadline starts
             anew. Read the line's `error` attribute for the cause.
 
       # Reads the consequence, not the level. Every notice-loss line carries
       # `retryable`, and false means nothing will retry it.
-      - alert: KnellNoticeLostForGood
+      - alert: TocsinNoticeLostForGood
         expr: |
           sum by (container) (count_over_time(
-            {container="knell"} |= `retryable=false` [15m]
+            {container="tocsin"} |= `retryable=false` [15m]
           )) > 0
         for: 0m
         labels:
           severity: warning
         annotations:
-          summary: "knell lost a notification for good"
+          summary: "tocsin lost a notification for good"
           description: >
-            A notice knell owed you is gone and nothing will retry it. Read the
+            A notice tocsin owed you is gone and nothing will retry it. Read the
             matching lines for the beats they name. Rebuild each missed window
-            from knell_beat_last_seen_timestamp_seconds and treat those beats
+            from tocsin_beat_last_seen_timestamp_seconds and treat those beats
             as unreported, not healthy.

@@ -9,26 +9,26 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY *.go ./
 COPY internal/ internal/
 COPY docs/openapi.go docs/openapi.json docs/api-reference.html docs/
-ARG BUILD_VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${BUILD_VERSION}" -o /knell .
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tocsin .
 COPY LICENSE NOTICE ./
-COPY scripts/collect-licenses.sh scripts/
+# v1.0.0-dev.65
+ADD https://github.com/escarcelle/ci.git#dc8bc2c86bba97c9b8adb278ac22863bcd83ea39:licenses /ci/
 RUN --mount=type=cache,target=/go/pkg/mod \
-    sh scripts/collect-licenses.sh --name knell .
+    sh /ci/collect-licenses.sh --name tocsin .
 
 FROM scratch
 
 # CA bundle for the TLS connections to the services.
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=builder --chmod=755 /knell /knell
+COPY --from=builder --chmod=755 /tocsin /tocsin
 COPY --from=builder /out/usr/share/licenses /usr/share/licenses
 
-# Non-root numeric uid:gid (scratch has no /etc/passwd). knell binds a high
+# Non-root numeric uid:gid (scratch has no /etc/passwd). tocsin binds a high
 # port and writes only to /data, so it never needs root.
 USER 65534:65534
 EXPOSE 9190 9191
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=15s \
-    CMD ["/knell", "health"]
-ENTRYPOINT ["/knell"]
+HEALTHCHECK --interval=30s --timeout=6s --retries=3 --start-period=15s \
+    CMD ["/tocsin", "health"]
+ENTRYPOINT ["/tocsin"]

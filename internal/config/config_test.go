@@ -384,7 +384,7 @@ func TestLoadRejectsMalformedBeats(t *testing.T) {
 	}
 }
 
-// TestLoadNamesEveryWrongSettingAtOnce pins that one start is enough: a knell in
+// TestLoadNamesEveryWrongSettingAtOnce pins that one start is enough: a tocsin in
 // a restart loop shows the whole list, and nothing that only follows from it.
 func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	setValidLoadEnv(t)
@@ -426,7 +426,7 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 
 // TestLoadRejectsMissingOrBlankBeatTokensSetting pins the required credential:
 // a BEAT_TOKENS that is unset or that envx reports blank stops startup,
-// each with the diagnosis that names the operator's next move, since a knell
+// each with the diagnosis that names the operator's next move, since a tocsin
 // with no token would refuse every ping and report every beat missing.
 func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 	tests := map[string]struct {
@@ -474,7 +474,7 @@ func TestLoadRejectsMissingOrBlankBeatTokensSetting(t *testing.T) {
 
 			_, err := Load(t.Context(), "")
 			if err == nil {
-				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: a knell with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
+				t.Fatalf("Load() with %s BEAT_TOKENS succeeded, want a startup refusal: a tocsin with no token refuses every ping and reports every beat missing, with no error naming the setting at the one moment the operator is watching", name)
 			}
 			// The message has to name the variable and what to do next: this is
 			// the refusal a first deployment meets, and the container
@@ -573,7 +573,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 
 		cfg, err := Load(t.Context(), "")
 		if err != nil {
-			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value knell accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
+			t.Fatalf("Load() with a %d-byte BEAT_TOKENS error = %v, want nil: the maximum is a value tocsin accepts, and the header budget reserves headerOverheadAllowance bytes on top of it", len(atMax), err)
 		}
 		if !hasToken(cfg, atMax) {
 			t.Error("BeatToken differs from the configured value: the credential is verified verbatim, so any rewrite 401s every ping")
@@ -606,7 +606,7 @@ func TestBeatTokenLengthCeiling(t *testing.T) {
 			t.Fatalf("Load() with a %d-byte BEAT_TOKENS = %v, want nil: a bad line is dropped, never a start refusal", len(overMax), err)
 		}
 		if hasToken(cfg, overMax) {
-			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block knell reads", len(overMax), MaxRequestHeaderBytes)
+			t.Errorf("a %d-byte token was kept: the maximum is the token's share of the %d-byte header block tocsin reads", len(overMax), MaxRequestHeaderBytes)
 		}
 		assertBeatTokenLinesDropped(t, rec, "[1]", 1, overMax)
 	})
@@ -685,7 +685,7 @@ func TestLoadRejectsEmptyBeatTokenFile(t *testing.T) {
 		t.Errorf("error = %q, want BEAT_TOKENS context", err)
 	}
 	if strings.Contains(err.Error(), tokenFile) {
-		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; knell's startup errors must stay path-free, because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
+		t.Errorf("error = %q embeds the BEAT_TOKENS_FILE value; tocsin's startup errors must stay path-free, because that value is the credential itself whenever the operator pasted the secret into the file variable", err)
 	}
 	if strings.Contains(err.Error(), "env-fallback-token") {
 		t.Errorf("error leaks the fallback token value: %v", err)
@@ -749,7 +749,7 @@ func TestLoadTrustedProxiesDegradesRestrictively(t *testing.T) {
 				return
 			}
 			if got := rec.CountLevel(slog.LevelWarn, "TRUSTED_PROXIES entries ignored"); got != 1 {
-				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at knell's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
+				t.Errorf("the dropped-entry line was logged at WARN %d times, want 1 (records %v); at DEBUG it is out of the log at tocsin's default LOG_LEVEL, so the operator never learns which proxy stopped being trusted", got, rec.Records())
 			}
 			if !rec.AttrContains("TRUSTED_PROXIES", "positions", tt.wantDropped) {
 				t.Errorf("warning %v never names the dropped entry's %q; the startup line reports only a COUNT, so this warning is the only place an operator learns WHICH proxy is not trusted", rec.Records(), tt.wantDropped)
@@ -786,7 +786,7 @@ func TestLoadRejectsBlankBeatTokenFileVar(t *testing.T) {
 // of envx's blank rule lands, on both channels. A value of only a zero-width
 // space or a Hangul filler is blank, so the start stops with
 // envx.ErrBlankSecret under the channel's diagnosis. A value of only U+0600 or
-// U+FFF9 is not blank, so knell starts, drops line 1 and keeps no token.
+// U+FFF9 is not blank, so tocsin starts, drops line 1 and keeps no token.
 func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -822,13 +822,13 @@ func TestLoadSortsBeatTokensEdgeRunesByEnvxsBlankRule(t *testing.T) {
 			cfg, err := Load(t.Context(), "")
 			if !tt.blank {
 				if err != nil {
-					t.Fatalf("Load() = %v, want nil: envx passes this value, so knell drops its line instead of refusing the start", err)
+					t.Fatalf("Load() = %v, want nil: envx passes this value, so tocsin drops its line instead of refusing the start", err)
 				}
 				if cfg.BeatTokens.Set.Len() != 0 {
 					t.Errorf("Load() kept %s, want none", tokenSummary(cfg))
 				}
 				assertBeatTokenLinesDropped(t, rec, "[1]", 1)
-				if got := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping"); got != 1 {
+				if got := rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so tocsin refuses every ping"); got != 1 {
 					t.Errorf("kept-no-token warnings at WARN = %d, want 1: it states that every ping is refused: %v", got, rec.Records())
 				}
 				return
@@ -969,9 +969,9 @@ func TestLoadDropsABeatTokenNoSenderCanPresentAsRead(t *testing.T) {
 }
 
 // TestLoadStartsPastDroppedBeatTokenLines pins the credential-list rule: a bad
-// line is dropped and its line number logged once, never a byte of it, knell
+// line is dropped and its line number logged once, never a byte of it, tocsin
 // starts on the rest, a beat left with no token is named, a value whose every
-// line is dropped says that knell refuses every ping, and a value of many junk
+// line is dropped says that tocsin refuses every ping, and a value of many junk
 // lines logs the first four numbers and the full count in one record.
 func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 	t.Run("some lines dropped", func(t *testing.T) {
@@ -1010,8 +1010,8 @@ func TestLoadStartsPastDroppedBeatTokenLines(t *testing.T) {
 			t.Errorf("kept %s, want none", tokenSummary(cfg))
 		}
 		assertBeatTokenLinesDropped(t, rec, "[1 2]", 2, "shorty", "nope")
-		if rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so knell refuses every ping") != 1 {
-			t.Errorf("want one warning that knell refuses every ping: %v", rec.Records())
+		if rec.CountLevel(slog.LevelWarn, "BEAT_TOKENS kept no token, so tocsin refuses every ping") != 1 {
+			t.Errorf("want one warning that tocsin refuses every ping: %v", rec.Records())
 		}
 	})
 	t.Run("many lines dropped", func(t *testing.T) {
@@ -1095,7 +1095,7 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 			t.Errorf("interior byte 0x%02x: the kept token does not match the credential the reader presents", b)
 		}
 		if kept := tokens.Set.Len() == 1; kept != readable {
-			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the reader presents it verbatim = %v (err=%v presented=%q); the two must agree or knell either arms an unpresentable token or drops a working one", b, kept, readable, doErr, presented)
+			t.Errorf("interior byte 0x%02x: parseBeatTokens keeps = %v, but the reader presents it verbatim = %v (err=%v presented=%q); the two must agree or tocsin either arms an unpresentable token or drops a working one", b, kept, readable, doErr, presented)
 		}
 	}
 }
@@ -1413,7 +1413,7 @@ func TestConfigLogValueReportsEveryNonSecretField(t *testing.T) {
 	cfg := Config{
 		// A dropped entry beside two good ones, so allowed_hosts counts what the
 		// listeners keep.
-		AllowedHosts: []string{"knell.internal", "10.0.0.5", "http://x/y"},
+		AllowedHosts: []string{"tocsin.internal", "10.0.0.5", "http://x/y"},
 		// Two, since one cannot be told apart from a boolean.
 		trustedEntries:   2,
 		Services:         []Service{{Template: webhook.Template{ID: "discord"}}, {Template: webhook.Template{ID: "ntfy"}}},
@@ -1473,15 +1473,15 @@ func TestLoadDoesNotLeakACredentialPastedIntoASecretFileVariable(t *testing.T) {
 	}{
 		"webhook url pasted into the file variable": {
 			key:     "DISCORD_WEBHOOK_URL",
-			value:   "https://knellhostmarker.example/api/webhooks/1/knelltokenmarker",
-			markers: []string{"knellhostmarker", "knelltokenmarker"},
+			value:   "https://tocsinhostmarker.example/api/webhooks/1/tocsintokenmarker",
+			markers: []string{"tocsinhostmarker", "tocsintokenmarker"},
 		},
 		// A relative name is opened against the working directory, so the
 		// test runs in an empty one where no file can decide the outcome.
 		"bearer token pasted into the file variable": {
 			key:     "BEAT_TOKENS",
-			value:   "knellbearermarker-value",
-			markers: []string{"knellbearermarker"},
+			value:   "tocsinbearermarker-value",
+			markers: []string{"tocsinbearermarker"},
 		},
 	}
 	for name, tt := range tests {
@@ -1646,7 +1646,7 @@ func TestLoadRefusesAnInvalidProxyWithoutEchoingIt(t *testing.T) {
 	for _, key := range []string{"HTTPS_PROXY", "http_proxy"} {
 		t.Run(key, func(t *testing.T) {
 			setValidLoadEnv(t)
-			t.Setenv(key, "ftp://knell:"+password+"@proxy.internal:3128")
+			t.Setenv(key, "ftp://tocsin:"+password+"@proxy.internal:3128")
 			_, err := Load(t.Context(), "")
 			if err == nil {
 				t.Fatalf("Load() = nil, want %s refused: an unusable proxy would fail every notice at delivery time instead of at start", key)

@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="6b08043408dc96ac">
+<meta name="document-digest" content="94df121b797c708e">
 <meta name="generator" content="wiregen">
-<title>knell 1.0</title>
+<title>tocsin 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
 <style>
 :root {
@@ -58,7 +58,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <body>
 <a class="skip" href="#main">Skip to the reference</a>
 <header id="top">
-<h1>knell 1.0</h1>
+<h1>tocsin 1.0</h1>
 <dl>
 <dt>Version</dt>
 <dd><code>1.0</code></dd>
@@ -389,7 +389,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td><code>non_canonical_path</code></td><td>400</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend the path exactly as the API documents it, with no empty, &#34;.&#34; or &#34;..&#34; segment, written or percent-encoded, no percent-encoded &#34;/&#34; or &#34;\&#34; inside a segment, and every byte but a letter, a digit and -._~!$&amp;&#39;()*&#43;,;=:@ percent-encoded.</td></tr>
 <tr><td><code>not_found</code></td><td>404</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td><code>rate_limited</code></td><td>429</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the Retry-After delay, then retry.</td></tr>
-<tr><td><code>shutting_down</code></td><td>503</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the ping again once knell has restarted.</td></tr>
+<tr><td><code>shutting_down</code></td><td>503</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the ping again once tocsin has restarted.</td></tr>
 <tr><td><code>too_many_token_failures</code></td><td>429</td><td>no</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.</td></tr>
 <tr><td><code>unauthorized</code></td><td>401</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send a token from BEAT_TOKENS as Authorization: Bearer &lt;token&gt;.</td></tr>
 <tr><td><code>unknown_beat</code></td><td>404</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the beat id in the URL against BEATS.</td></tr>

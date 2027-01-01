@@ -14,8 +14,8 @@ import (
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // The failure limits. Per client key: 10 failed tokens per 15 minutes, the
@@ -127,7 +127,7 @@ func (g *beatGuard) warnUntrustedProxy(res httpserver.ClientResolution, v verdic
 		return
 	}
 	g.untrustedProxy.Do(func() {
-		slog.Warn("a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit",
+		slog.Warn("a ping came through a proxy tocsin does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit",
 			"peer", res.Peer.String())
 	})
 }
@@ -138,7 +138,7 @@ func (*beatGuard) Codes(a httpwire.Access) []errcode.Code { return GuardCodes(a)
 // limiter once. A throttled client gets the same 429 whatever it presented,
 // and a ping whose token covers its beat is recorded behind it within the
 // token's rate, so throttling never causes a missing notice and a guess stays
-// unconfirmed. That recording is why the 429's code is knell's own and not
+// unconfirmed. That recording is why the 429's code is tocsin's own and not
 // NoEffect.
 func (g *beatGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 	if a.Class == httpwire.Public {
@@ -208,7 +208,7 @@ func (g *beatGuard) ping(ctx context.Context, c httpwire.Call[pingParams, httpwi
 		g.limiter.MarkGood(p.Credential(), client)
 		return httpwire.None{}, nil
 	case watch.BeatClosed:
-		return httpwire.None{}, &httpwire.Error{Code: codeShuttingDown, Message: "knell is shutting down and is no longer accepting beats"}
+		return httpwire.None{}, &httpwire.Error{Code: codeShuttingDown, Message: "tocsin is shutting down and is no longer accepting beats"}
 	case watch.BeatUnknown:
 	}
 	return httpwire.None{}, errUnknownBeat()

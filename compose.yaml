@@ -1,26 +1,26 @@
-# Example compose for knell. See the README for all configuration options and hardening.
+# Example compose for tocsin. See the README for all configuration options and hardening.
 services:
-  knell:
-    image: ghcr.io/cplieger/knell:v5
-    container_name: knell
+  tocsin:
+    image: ghcr.io/escarcelle/tocsin:dev
+    container_name: tocsin
     restart: unless-stopped
-    # Create ./data and run "sudo chown 1000:1000 data" before the first start, or knell forgets
+    # Create ./data and run "sudo chown 1000:1000 data" before the first start, or tocsin forgets
     # everything at a restart. If .env sets PUID and PGID, use those numbers.
     user: "${PUID:-1000}:${PGID:-1000}"
 
     environment:
       BEATS: "cron-backup:26h,pipeline-watchdog:20m"  # one id:deadline pair per job you watch
       DISCORD_WEBHOOK_URL:  # from .env, the webhook URL of your channel. ntfy, Telegram and others: see README "Where the notices go"
-      BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; knell drops a line it cannot use, such as a placeholder, and logs its number
+      BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; tocsin drops a line it cannot use, such as a placeholder, and logs its number
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO
       NODE_NAME: "server-1"  # names this instance in every notice
-      ALLOWED_HOSTS: "knell"  # the name jobs and a scraper on this network use. An IP address needs none
+      ALLOWED_HOSTS: "tocsin"  # the name jobs and a scraper on this network use. An IP address needs none
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".
-      # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches knell:9191.
+      # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches tocsin:9191.
       - "9190:9190"
 
     volumes:
-      - "./data:/data"  # what knell remembers over a restart
+      - "./data:/data"  # what tocsin remembers over a restart

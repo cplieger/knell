@@ -1,4 +1,4 @@
-// Command wiregen writes knell's OpenAPI document and API reference from its
+// Command wiregen writes tocsin's OpenAPI document and API reference from its
 // API table. Run it from the module root.
 package main
 
@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/cplieger/go/wiregen/v3"
-	"github.com/cplieger/knell/internal/wirespec"
+	"go.escarcelle.dev/tocsin/internal/wirespec"
 )
 
 func main() {

@@ -1,4 +1,4 @@
-// Package state is what knell remembers over a restart: how long each beat has
+// Package state is what tocsin remembers over a restart: how long each beat has
 // been silent, and which outages still have to be told. File keeps it as one
 // JSON file in a folder the operator mounts.
 package state
@@ -23,7 +23,7 @@ const (
 	// ToldNo means no notice of the outage was ever attempted.
 	ToldNo Told = iota
 	// ToldPerhaps means one was attempted and no success is known: it failed,
-	// knell ended before the answer, or what is known is out of date.
+	// tocsin ended before the answer, or what is known is out of date.
 	ToldPerhaps
 	// ToldYes means the notice that the beat is missing was delivered.
 	ToldYes
@@ -49,16 +49,16 @@ func (t *Told) UnmarshalText(text []byte) error {
 
 // Outage is one silence of a beat past its deadline.
 type Outage struct {
-	// Started is the date of the beat's last ping before it, or of knell's start
+	// Started is the date of the beat's last ping before it, or of tocsin's start
 	// for a beat that never pinged. It is for the reader: Silence is measured.
 	Started time.Time `json:"started_at"`
 	// Observed is the date of the ping that ended it, zero while it runs. In a
 	// notice of a running outage it is the date the notice speaks for.
 	Observed time.Time `json:"ended_at,omitzero"`
-	// Silence is how long knell listened and heard nothing.
+	// Silence is how long tocsin listened and heard nothing.
 	Silence time.Duration `json:"silence_ns"`
 	Told    Told          `json:"told"`
-	// Restarted reports that knell was started again during the silence, so
+	// Restarted reports that tocsin was started again during the silence, so
 	// Silence is shorter than the time between the two dates.
 	Restarted bool `json:"restarted,omitempty"`
 }
@@ -74,12 +74,12 @@ func Longest(outages []Outage) time.Duration {
 
 // Beat is one beat's memory.
 type Beat struct {
-	// LastSeen is the date of the last ping, or of knell's first start.
+	// LastSeen is the date of the last ping, or of tocsin's first start.
 	LastSeen time.Time `json:"last_seen_at"`
 	// Services is what each service knows of the outages, by its name. One that
 	// knows of none is left out.
 	Services map[string]Owed `json:"services,omitempty"`
-	// Silence is how long knell has listened since LastSeen and heard nothing.
+	// Silence is how long tocsin has listened since LastSeen and heard nothing.
 	Silence time.Duration `json:"silence_ns"`
 }
 
@@ -108,8 +108,8 @@ type document struct {
 	Version int             `json:"version"`
 }
 
-// errNewer refuses a file that a later knell wrote.
-var errNewer = errors.New("state: the file is from a newer version of knell")
+// errNewer refuses a file that a later tocsin wrote.
+var errNewer = errors.New("state: the file is from a newer version of tocsin")
 
 func encode(beats map[string]Beat, at time.Time) ([]byte, error) {
 	data, err := json.MarshalIndent(document{SavedAt: at.UTC(), Beats: beats, Version: fileVersion}, "", "  ")
@@ -133,7 +133,7 @@ func decode(data []byte, now time.Time) (map[string]Beat, error) {
 	}
 	var doc document
 	if err := json.Unmarshal(data, &doc); err != nil || form.Version != fileVersion || doc.SavedAt.IsZero() || doc.Beats == nil {
-		return nil, errors.New("state: not in the form knell writes")
+		return nil, errors.New("state: not in the form tocsin writes")
 	}
 	age := now.Sub(doc.SavedAt)
 	for _, b := range doc.Beats {

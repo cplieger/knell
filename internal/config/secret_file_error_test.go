@@ -71,9 +71,9 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 	t.Parallel()
 
 	const (
-		hostMarker  = "knellhostmarker"
-		tokenMarker = "knelltokenmarker"
-		fileMarker  = "knellfilemarker"
+		hostMarker  = "tocsinhostmarker"
+		tokenMarker = "tocsintokenmarker"
+		fileMarker  = "tocsinfilemarker"
 	)
 	// Relative, so the same fixture passes envx's path rule on every platform.
 	cleanPath := filepath.Join("secrets", hostMarker, tokenMarker, fileMarker)
@@ -140,7 +140,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		},
 		"unreadable, permission denied": {
 			err:       envxSecretFileError(t, cleanPath, openErr(syscall.EACCES)),
-			wantText:  "because knell's user may not read it",
+			wantText:  "because tocsin's user may not read it",
 			wantIs:    []error{envx.ErrSecretFileUnreadable, fs.ErrPermission},
 			wantErrno: syscall.EACCES,
 		},
@@ -197,7 +197,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 			}
 			for _, marker := range []string{hostMarker, tokenMarker, fileMarker} {
 				if strings.Contains(got.Error(), marker) {
-					t.Errorf("secretFileError = %q contains %q from the KEY_FILE value; knell's output must stay path-free, because the value is the credential itself whenever the operator pasted the secret into the file variable", got, marker)
+					t.Errorf("secretFileError = %q contains %q from the KEY_FILE value; tocsin's output must stay path-free, because the value is the credential itself whenever the operator pasted the secret into the file variable", got, marker)
 				}
 			}
 		})
@@ -209,7 +209,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 // secretFileError directly, so neither envx's os.Stat path nor Load's handling
 // of the error is exercised there.
 func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
-	const dirMarker, fileMarker = "knelldirmarker", "knellfilemarker"
+	const dirMarker, fileMarker = "tocsindirmarker", "tocsinfilemarker"
 	dir := filepath.Join(t.TempDir(), dirMarker)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before knell runs with a token set that refuses every ping")
+		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before tocsin runs with a token set that refuses every ping")
 	}
 	if !strings.Contains(err.Error(), "larger than the 1 MiB secret-file limit") {
 		t.Errorf("error = %q, want the too-large diagnosis: it is the only one whose remedy is the mount rather than the file's content", err)
@@ -252,7 +252,7 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 // mount's host file is missing, must reach the operator as envx's reason and
 // never as any part of the path.
 func TestLoadShowsWhyAnUnreadableSecretFileFailed(t *testing.T) {
-	const parentMarker, dirMarker = "knellparentmarker", "knelldirmarker"
+	const parentMarker, dirMarker = "tocsinparentmarker", "tocsindirmarker"
 	dir := filepath.Join(t.TempDir(), parentMarker, dirMarker)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

@@ -7,7 +7,7 @@ import (
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/knell/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/obs"
 )
 
 const (
@@ -18,7 +18,7 @@ const (
 	codeFailureThrottle errcode.Code = "too_many_token_failures"
 )
 
-// codeSpecs are the codes knell answers that no library lists;
+// codeSpecs are the codes tocsin answers that no library lists;
 // httpservertest.CheckCodeSpecs holds them to the source. The guard's codes
 // are PreLookup, as httpwire requires of every code a guard declares. Every
 // refusal but the throttle's recorded nothing, so it is NoEffect and safe to
@@ -28,7 +28,7 @@ var codeSpecs = map[errcode.Code]httpwire.Spec{
 	codeUnauthorized:    {Status: http.StatusUnauthorized, Remediation: "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.", NoEffect: true, PreLookup: true},
 	codeBeatNotAllowed:  {Status: http.StatusForbidden, Remediation: "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.", NoEffect: true, PreLookup: true},
 	codeUnknownBeat:     {Status: http.StatusNotFound, Remediation: "Check the beat id in the URL against BEATS.", NoEffect: true, PreLookup: true},
-	codeShuttingDown:    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once knell has restarted.", NoEffect: true},
+	codeShuttingDown:    {Status: http.StatusServiceUnavailable, Remediation: "Send the ping again once tocsin has restarted.", NoEffect: true},
 	codeFailureThrottle: {Status: http.StatusTooManyRequests, Remediation: "Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.", RetryAfter: time.Second, PreLookup: true},
 }
 

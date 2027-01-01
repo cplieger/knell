@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 // sender brings one service everything it has to be told. Watcher.mu guards its
@@ -104,7 +104,7 @@ func (s *sender) next() *notice {
 // The wait after a failed attempt grows to one tick, and to refusedWait while the
 // service refuses the key or the address, which only the operator can mend. All
 // beats share it, because they share the service. One the service asks for is held
-// to longestWait, so its answer cannot silence knell for an hour.
+// to longestWait, so its answer cannot silence tocsin for an hour.
 const (
 	firstRetry  = 2 * time.Second
 	longestWait = time.Minute
@@ -209,8 +209,8 @@ func (s *sender) deliver(ctx context.Context, n *notice) error {
 
 // prepare returns what the notice says as of now. Before the first notice of a
 // running outage it marks the outage as perhaps told and has that stored, so a
-// knell that is killed in between tells of it again. It reports false when the
-// beat has pinged meanwhile or knell is stopping, and then nothing is sent.
+// tocsin that is killed in between tells of it again. It reports false when the
+// beat has pinged meanwhile or tocsin is stopping, and then nothing is sent.
 func (w *Watcher) prepare(ctx context.Context, n *notice) ([]state.Outage, bool) {
 	o := n.about[0]
 	missing := n.kind == obs.KindMissing
@@ -264,8 +264,8 @@ func (w *Watcher) settle(n *notice, delivered bool) {
 }
 
 // logAttempt logs and counts one attempt. A failed notice is always tried again
-// while knell runs. After a stop only a stored one is, so an abandoned notice is
-// retryable when knell has a memory. A reminder is never a loss.
+// while tocsin runs. After a stop only a stored one is, so an abandoned notice is
+// retryable when tocsin has a memory. A reminder is never a loss.
 func (s *sender) logAttempt(n *notice, reported []state.Outage, err error) {
 	attrs := []any{
 		"beat", n.st.id, "service", s.Name, "kind", string(n.kind), "reminder", n.reminder, "outages", len(reported),

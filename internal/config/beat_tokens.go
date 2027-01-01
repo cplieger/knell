@@ -73,7 +73,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
 		if (errors.Is(err, errBeatTokensRequired) || errors.Is(err, errBeatTokensBlank)) && removedBeatTokenSet() {
-			err = fmt.Errorf("%w. BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
+			err = fmt.Errorf("%w. BEAT_TOKEN was removed in knell 4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
 		return BeatTokens{}, src, err
 	}
@@ -83,7 +83,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	tokens, drops := parseBeatTokens(raw, beats)
 	warnBeatTokenDrops(tokens, drops, src)
 	if removedBeatTokenSet() {
-		slog.Warn("BEAT_TOKEN was removed in v4 and is ignored. Unset it to keep the old credential out of the process environment",
+		slog.Warn("BEAT_TOKEN was removed in knell 4 and is ignored. Unset it to keep the old credential out of the process environment",
 			"variables", strings.Join(removedBeatTokenVars, ","))
 	}
 	return tokens, src, nil
@@ -100,7 +100,7 @@ func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSour
 	}
 	switch {
 	case tokens.Set.Len() == 0:
-		slog.Warn("BEAT_TOKENS kept no token, so knell refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names",
+		slog.Warn("BEAT_TOKENS kept no token, so tocsin refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names",
 			"setting", beatTokensKey.String())
 	case len(drops.uncovered) > 0:
 		slog.Warn("BEAT_TOKENS gives these beats no usable token, so no job can ping them and each is reported missing at its deadline. Add a line for each",

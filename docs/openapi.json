@@ -139,7 +139,7 @@
   },
   "info": {
     "description": "The ping API a watched job calls each time it runs.",
-    "title": "knell",
+    "title": "tocsin",
     "version": "1.0"
   },
   "openapi": "3.1.0",
@@ -1271,7 +1271,7 @@
     },
     "shutting_down": {
       "no_effect": true,
-      "remediation": "Send the ping again once knell has restarted.",
+      "remediation": "Send the ping again once tocsin has restarted.",
       "status": 503
     },
     "too_many_token_failures": {

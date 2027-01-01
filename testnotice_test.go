@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestKnellTestSendsOneNoticeToEachService runs the command as `docker exec` does,
+// TestTocsinTestSendsOneNoticeToEachService runs the command as `docker exec` does,
 // beside services that take the notice, refuse it or are set wrong.
-func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
+func TestTocsinTestSendsOneNoticeToEachService(t *testing.T) {
 	var taken atomic.Int32
 	takes := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -37,7 +37,7 @@ func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
 	}{
 		"every service takes it": {
 			env: []string{generic}, code: 0, taken: 1,
-			want: []string{"generic: sent.", "restart knell"}, never: []string{"level=ERROR", "level=WARN"},
+			want: []string{"generic: sent.", "restart tocsin"}, never: []string{"level=ERROR", "level=WARN"},
 		},
 		"one refuses it": {
 			env:  []string{generic, "NOTIFY_NTFY_ADDRESS=" + refuses.URL, "NOTIFY_NTFY_TOPIC=sentinel"},
@@ -87,8 +87,8 @@ func TestKnellTestSendsOneNoticeToEachService(t *testing.T) {
 					t.Errorf("output = %q, want it to hold %q", out, want)
 				}
 			}
-			// The exit line rings an alert, and the watching knell is not in trouble.
-			for _, never := range append(tc.never, "knell exited with error", "listening", "sentinel") {
+			// The exit line rings an alert, and the watching tocsin is not in trouble.
+			for _, never := range append(tc.never, "tocsin exited with error", "listening", "sentinel") {
 				if strings.Contains(out, never) {
 					t.Errorf("output = %q, want no %q", out, never)
 				}

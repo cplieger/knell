@@ -4,11 +4,11 @@ import (
 	"errors"
 	"net"
 
-	"github.com/cplieger/knell/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/obs"
 )
 
 // acceptErrorCounter counts every failed Accept except the close that ends
-// serving, so KnellAcceptFailing reads a series instead of net/http's log line.
+// serving, so TocsinAcceptFailing reads a series instead of net/http's log line.
 type acceptErrorCounter struct {
 	net.Listener
 }

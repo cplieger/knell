@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/slogx/capture"
-	"github.com/cplieger/knell/internal/config"
+	"go.escarcelle.dev/tocsin/internal/config"
 )
 
 // startUpStopLine is the INFO line runServer logs when a stop ends the start,

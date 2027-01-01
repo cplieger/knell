@@ -1,4 +1,4 @@
-// Package docs holds knell's committed OpenAPI document and API reference,
+// Package docs holds tocsin's committed OpenAPI document and API reference,
 // which wiregen writes from the API table.
 package docs
 

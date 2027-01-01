@@ -42,10 +42,10 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 		},
 		"ntfy at home, the token from a file": {
 			env: map[string]string{
-				"NOTIFY_NTFY_ADDRESS": "http://127.0.0.1:8080", "NOTIFY_NTFY_TOPIC": "knell", "NOTIFY_NTFY_KEY_FILE": file,
+				"NOTIFY_NTFY_ADDRESS": "http://127.0.0.1:8080", "NOTIFY_NTFY_TOPIC": "tocsin", "NOTIFY_NTFY_KEY_FILE": file,
 			},
 			service: "ntfy",
-			values:  map[string]string{"address": "http://127.0.0.1:8080", "topic": "knell", "key": "tk_1"},
+			values:  map[string]string{"address": "http://127.0.0.1:8080", "topic": "tocsin", "key": "tk_1"},
 			servers: []string{"http://127.0.0.1:8080"},
 		},
 		"signs nobody sees at the ends": {
@@ -55,9 +55,9 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 			servers: []string{"https://discord.example"},
 		},
 		"a hyphen in the service is an underscore": {
-			env:     map[string]string{"NOTIFY_HOME_ASSISTANT_ADDRESS": "http://ha.lan:8123/api/webhook/knell"},
+			env:     map[string]string{"NOTIFY_HOME_ASSISTANT_ADDRESS": "http://ha.lan:8123/api/webhook/tocsin"},
 			service: "home-assistant",
-			values:  map[string]string{"address": "http://ha.lan:8123/api/webhook/knell"},
+			values:  map[string]string{"address": "http://ha.lan:8123/api/webhook/tocsin"},
 			servers: []string{"http://ha.lan:8123"},
 		},
 	} {
@@ -149,7 +149,7 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 			text := logs.String()
 			if tc.services == nil {
 				if err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {
-					t.Fatalf("Load() = %v, want a refusal: knell could tell nobody anything", err)
+					t.Fatalf("Load() = %v, want a refusal: tocsin could tell nobody anything", err)
 				}
 				text += err.Error()
 			} else if err != nil {
@@ -185,7 +185,7 @@ func TestLoad_takes_http_where_a_notice_may_arrive(t *testing.T) {
 	}
 }
 
-// knell watches whatever state its folder is in.
+// tocsin watches whatever state its folder is in.
 func TestLoad_goes_on_without_a_folder_it_cannot_read(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "webhooks")
 	if err := os.WriteFile(folder, nil, 0o600); err != nil { // no folder, also for root
@@ -225,7 +225,7 @@ func TestLoad_keeps_a_key_as_it_is_and_names_its_file(t *testing.T) {
 }
 
 func TestLoad_reads_a_value_given_twice_once(t *testing.T) {
-	setService(t, map[string]string{"NOTIFY_NTFY_TOPIC": "knell", "NOTIFY_NTFY_KEY": "x", "NOTIFY_NTFY_KEY_FILE": "/sentinel"})
+	setService(t, map[string]string{"NOTIFY_NTFY_TOPIC": "tocsin", "NOTIFY_NTFY_KEY": "x", "NOTIFY_NTFY_KEY_FILE": "/sentinel"})
 	rec := capture.Default(t)
 	if _, err := Load(t.Context(), ""); err == nil {
 		t.Fatal("Load() = nil, want a refusal: the file wins and is missing")

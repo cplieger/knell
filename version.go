@@ -7,12 +7,11 @@ import (
 	"os"
 )
 
-// version is the release this program is, once versionCommand has read it. The build
-// can write it in with -ldflags "-X main.version=<tag>"; without either it is "dev".
+// version is the release this program is, once versionCommand has read it.
 var version = "dev"
 
-// versionCommand reads the version, which an image can also carry in BUILD_VERSION
-// because it is built and tested before it has one. It answers `knell version` and
+// versionCommand reads the version from BUILD_VERSION, where the published image carries
+// it: it is built and tested before it has one. It answers `tocsin version` and
 // reports whether that was asked.
 func versionCommand(args []string, out io.Writer) (asked bool) {
 	version = cmp.Or(os.Getenv("BUILD_VERSION"), version)

@@ -1,7 +1,7 @@
-// Package main is the knell entry point: a dead-man switch that listens for
+// Package main is the tocsin entry point: a dead-man switch that listens for
 // heartbeat pings and tells the operator when a beat falls silent.
 // main.go is the composition root plus what only the process boundary owns:
-// the two listeners, the `knell health` and `knell test` dispatch, the health verdict
+// the two listeners, the `tocsin health` and `tocsin test` dispatch, the health verdict
 // lifecycle, and shutdown/exit-code classification; everything else lives in
 // internal/*.
 package main
@@ -26,14 +26,15 @@ import (
 	"github.com/cplieger/go/core/memlimit"
 	"github.com/cplieger/go/core/slogx"
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/go/health/v2/probe"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/notify"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
-	"github.com/cplieger/knell/internal/watch"
-	"github.com/cplieger/knell/internal/webapi"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/notify"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
+	"go.escarcelle.dev/tocsin/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/webapi"
 )
 
 // shutdownGrace bounds the ping listener's stop: pre-drain, request drain and
@@ -56,7 +57,7 @@ const (
 // loading open after run has captured its boot baseline.
 var loadConfig = config.Load
 
-// stateDir is where an operator mounts the folder of knell's memory. It is a
+// stateDir is where an operator mounts the folder of tocsin's memory. It is a
 // variable so a test can point it elsewhere.
 var stateDir = "/data"
 
@@ -73,9 +74,9 @@ func main() {
 	}
 	// The Docker healthcheck: the scratch image has no shell and no curl.
 	if len(os.Args) > 1 && os.Args[1] == "health" {
-		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), healthProbeTimeout))
+		os.Exit(probeHealth(os.Stderr, config.OpsListenAddr(), probe.Budget))
 	}
-	// Not through run: its exit line is what KnellExitedWithError reads.
+	// Not through run: its exit line is what TocsinExitedWithError reads.
 	if len(os.Args) == 2 && os.Args[1] == "test" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		code := sendTestNotices(ctx, os.Stdout, os.Stderr)
@@ -85,7 +86,7 @@ func main() {
 
 	memlimit.Set(memlimit.Config{})
 	if err := run(os.Args[1:], os.Stderr); err != nil {
-		slog.Error("knell exited with error", "error", err)
+		slog.Error("tocsin exited with error", "error", err)
 		os.Exit(exitCode(err))
 	}
 	// Logged at info once run has drained, so with info enabled a stop that
@@ -94,19 +95,15 @@ func main() {
 	slog.Info("stopped")
 }
 
-// healthProbeTimeout sits inside the Dockerfile's 5s HEALTHCHECK --timeout, so
-// a hung listener fails the check with a written reason instead of a kill.
-const healthProbeTimeout = 4 * time.Second
-
 // The reasons /healthz and /readyz list for each failing check. notServingReason
 // is the verdict's: before the listeners are bound, from the start of a
 // shutdown, and while a watch loop has stopped.
 const (
-	notServingReason      = "knell is starting, shutting down or not running all its loops"
-	staleVerdictReason    = "knell's health verdict has stopped refreshing"
+	notServingReason      = "tocsin is starting, shutting down or not running all its loops"
+	staleVerdictReason    = "tocsin's health verdict has stopped refreshing"
 	observerStoppedReason = "the loop that judges beats has stopped"
 	senderStoppedReason   = "a loop that sends notices has stopped"
-	unkeptReason          = "knell cannot save its state to /data"
+	unkeptReason          = "tocsin cannot save its state to /data"
 )
 
 // errUnknownCommand is the usage error main exits 2 for; every other failure
@@ -140,7 +137,7 @@ func run(args []string, stderr io.Writer) error {
 	// Install the handler before config parsing so config warnings render
 	// through the configured handler; apply the parsed level after.
 	levelVar := slogx.Setup(slogx.Options{Output: stderr, Cause: httpclient.CauseWord})
-	lifecycle.Begin(nil, "knell", version)
+	lifecycle.Begin(nil, "tocsin", version)
 	if len(args) > 0 {
 		// The argument is not echoed: a miswired command line can put a
 		// credential in it.
@@ -149,7 +146,7 @@ func run(args []string, stderr io.Writer) error {
 	return runServer(ctx, stop, levelVar, processStart)
 }
 
-// runServer starts knell on ctx and serves until ctx ends or serving fails.
+// runServer starts tocsin on ctx and serves until ctx ends or serving fails.
 // stop must cancel ctx.
 func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.LevelVar, processStart time.Time) (err error) {
 	// Until both listeners are bound, a step that fails once a stop has landed
@@ -236,7 +233,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	bound = true
 	ln = countAcceptErrors(ln)
 	slog.Info("listening", "addr", ln.Addr().String(), "ops_addr", ops.Addr().String())
-	// The verdict's owner starts only now, so knell reads unhealthy until both
+	// The verdict's owner starts only now, so tocsin reads unhealthy until both
 	// listeners are bound, and each loop's lease counts from here.
 	go func() { _ = loops.Run(ctx) }()
 	// No start waits for a name server.
@@ -251,7 +248,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 
 	// The verdict flip rides the pre-drain phase, not onShutdown: one budget
 	// covers pre-drain -> Shutdown -> onShutdown, so a later flip would let
-	// the `knell health` probe call a draining container healthy.
+	// the `tocsin health` probe call a draining container healthy.
 	// Set by the hooks below; any hook that runs finishes before RunWithOps returns.
 	var tornDown bool
 	preDrain := httpserver.WithPreDrain(func(context.Context) {
@@ -287,7 +284,7 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 	return withWatchResult(classifyAbandonedWatchLoop(classifyServeError(err), watchLoopStopped), watchResult)
 }
 
-// startFault is why knell cannot start: a wrong configuration, nothing mounted
+// startFault is why tocsin cannot start: a wrong configuration, nothing mounted
 // at stateDir, or both. The folder comes first, because templates of the
 // operator's own lie in it, and a service whose template is missing is unknown.
 func startFault(configuration error) error {
@@ -297,24 +294,24 @@ func startFault(configuration error) error {
 	if _, err := os.Stat(stateDir); !errors.Is(err, fs.ErrNotExist) {
 		return configuration
 	}
-	folder := fmt.Errorf("nothing is mounted at %s, so knell would forget every outage at a restart. "+
-		"Add ./data:%s to the volumes of knell in your compose file, and give that folder to the user the container runs as", stateDir, stateDir)
+	folder := fmt.Errorf("nothing is mounted at %s, so tocsin would forget every outage at a restart. "+
+		"Add ./data:%s to the volumes of tocsin in your compose file, and give that folder to the user the container runs as", stateDir, stateDir)
 	if configuration == nil {
 		return folder
 	}
 	return fmt.Errorf("%w. %w", folder, configuration)
 }
 
-// openMemory reads what an earlier knell knew. Another knell on the folder stops
+// openMemory reads what an earlier tocsin knew. Another tocsin on the folder stops
 // the start, since both would tell of everything. A folder that cannot be used
-// does not: knell watches without it.
+// does not: tocsin watches without it.
 func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), err error) {
 	file, restored, err := state.Open(ctx, stateDir)
 	if errors.Is(err, filesafe.ErrLeaseHeld) {
-		return watch.Memory{}, nil, fmt.Errorf("another knell runs on the folder %s. Give each knell a folder of its own", stateDir)
+		return watch.Memory{}, nil, fmt.Errorf("another tocsin runs on the folder %s. Give each tocsin a folder of its own", stateDir)
 	}
 	if err != nil {
-		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "knell watches but forgets everything at a restart", "error", err)
+		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "tocsin watches but forgets everything at a restart", "error", err)
 		return watch.Memory{}, file.Close, nil
 	}
 	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
@@ -367,7 +364,7 @@ func readyzHandler(st *health.Status, owner health.Lease) http.Handler {
 	)
 }
 
-// newServer builds knell's HTTP server in one place a test can build without a
+// newServer builds tocsin's HTTP server in one place a test can build without a
 // listener. WithSlogErrorLog resolves slog.Default() as NewServer applies it,
 // so this must run after run() installs the process handler.
 func newServer(handler http.Handler) *http.Server {
@@ -445,7 +442,7 @@ func classifyAbandonedWatchLoop(err error, watchLoopStopped bool) error {
 
 // beginTeardown marks the process unhealthy and then announces the teardown.
 // Order is load-bearing: a blocked container log driver can stall inside
-// slog.Info, so flipping first makes the `knell health` probe fail closed
+// slog.Info, so flipping first makes the `tocsin health` probe fail closed
 // even if the announcement then blocks.
 func beginTeardown(st *health.Status, msg string) {
 	st.BeginDrain()

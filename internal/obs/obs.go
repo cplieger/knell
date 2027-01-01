@@ -1,6 +1,6 @@
-// Package obs defines knell's Prometheus metrics and the registry that
+// Package obs defines tocsin's Prometheus metrics and the registry that
 // serves them: package-level singletons registered once at init, exposition
-// prefix "knell_". The registry and the collectors are unexported, so a caller
+// prefix "tocsin_". The registry and the collectors are unexported, so a caller
 // cannot register, rename or delete a series, nor write a raw label position.
 //
 // Keeping the beat label bounded is the CALLER's contract: internal/config
@@ -112,7 +112,7 @@ func joinLabelValues[T ~string](values []T) string {
 
 // registry serves every registered metric plus the Go and process metrics on
 // /metrics; Handler is its only exported view.
-var registry = measure.NewRegistry("knell")
+var registry = measure.NewRegistry("tocsin")
 
 // beatFresh reports per beat whether its observed silence is within its
 // deadline. Silence runs from process start until the first ping, so a beat
@@ -182,17 +182,17 @@ var notificationsSent = measure.NewLabeledCounter(
 )
 
 // notificationsFailed counts delivery attempts that failed. The notice is tried
-// again as long as knell runs.
+// again as long as tocsin runs.
 var notificationsFailed = measure.NewLabeledCounter(
 	"notifications_failed_total",
-	"Delivery attempts that failed, by service and kind ("+notificationKindsText+"); knell tries the notice again.",
+	"Delivery attempts that failed, by service and kind ("+notificationKindsText+"); tocsin tries the notice again.",
 	measure.UnitCount,
 	[]string{serviceLabel, kindLabel},
 	measure.WithValues(kindLabel, labelValues(notificationKinds)...),
 )
 
 // oldestWait is a length and no date, so the alert rule needs no clock that
-// agrees with knell's.
+// agrees with tocsin's.
 var oldestWait = measure.NewLabeledGauge(
 	"notifications_oldest_wait_seconds",
 	"How long the oldest notice has waited to arrive, by service; 0 when none waits.",
@@ -206,7 +206,7 @@ var stateSaved = measure.NewGauge(
 	measure.UnitSeconds,
 )
 
-// preRouteRefusals counts requests knell refuses before the mux routes, by
+// preRouteRefusals counts requests tocsin refuses before the mux routes, by
 // reason: none of these is nameable on httpRequests, which buckets them all
 // as "unmatched" beside scanner traffic. A diagnostic, not an alert source.
 var preRouteRefusals = measure.NewLabeledCounter(
@@ -230,7 +230,7 @@ var authFailures = measure.NewLabeledCounter(
 // beatsRecordedWhileThrottled counts valid pings recorded behind a 429.
 var beatsRecordedWhileThrottled = measure.NewLabeledCounter(
 	"beats_recorded_while_throttled_total",
-	"Valid pings recorded although knell answered them 429, because their client address, or every address not trusted, was throttled.",
+	"Valid pings recorded although tocsin answered them 429, because their client address, or every address not trusted, was throttled.",
 	measure.UnitCount,
 	[]string{beatLabel},
 )
@@ -264,10 +264,10 @@ var httpDuration = measure.NewHistogram(
 )
 
 // buildInfo is the build_info series a rule joins on to scope a family every
-// target serves (process_*, go_*) to knell without naming its job.
+// target serves (process_*, go_*) to tocsin without naming its job.
 var buildInfo = measure.NewInfo(
 	"build_info",
-	"Always 1; the version label is the version of the running knell build.",
+	"Always 1; the version label is the version of the running tocsin build.",
 	[]string{"version"},
 )
 
@@ -366,7 +366,7 @@ func RecordHTTP(method, path string, status int, d time.Duration) {
 	measure.RecordHTTP(httpRequests, httpDuration, d, method, path, strconv.Itoa(status))
 }
 
-// SetBuildInfo publishes knell_build_info{version} at 1. Call it once at start.
+// SetBuildInfo publishes tocsin_build_info{version} at 1. Call it once at start.
 func SetBuildInfo(version string) {
 	buildInfo.Set(version)
 }
@@ -377,7 +377,7 @@ func RecordAcceptError() {
 }
 
 // RecordPreRouteRefusal counts one request refused before the mux routed it,
-// under the reason knell refused it.
+// under the reason tocsin refused it.
 func RecordPreRouteRefusal(reason Refusal) {
 	preRouteRefusals.Inc(string(reason))
 }

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 const deadline = 10 * time.Minute
@@ -152,7 +152,7 @@ func exposition() string {
 }
 
 // series returns the value of one line of the exposition, such as
-// `knell_beat_fresh{beat="a"}`.
+// `tocsin_beat_fresh{beat="a"}`.
 func series(t *testing.T, name string) float64 {
 	t.Helper()
 	for line := range strings.Lines(exposition()) {
@@ -180,7 +180,7 @@ func moved(t *testing.T, name string) func() float64 {
 }
 
 func beatFreshSeries(id string) bool {
-	return strings.Contains(exposition(), `knell_beat_fresh{beat="`+id+`"}`)
+	return strings.Contains(exposition(), `tocsin_beat_fresh{beat="`+id+`"}`)
 }
 
 // logText is what the default logger wrote since captureText.

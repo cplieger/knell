@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 // FuzzOutagesAreTold drives one beat with a stream of pings, silences, looks,
@@ -97,7 +97,7 @@ func FuzzOutagesAreTold(f *testing.F) {
 					t.Fatalf("ops %q: a working webhook left open=%t told=%t ended=%v", ops, open, told, ended)
 				}
 			case 'R':
-				// A restart after an hour without knell.
+				// A restart after an hour without tocsin.
 				restored, _ := w.snapshot()
 				memory = Memory{Restored: restored}
 				look()
@@ -119,7 +119,7 @@ func FuzzOutagesAreTold(f *testing.F) {
 // stands between a path and unbounded label cardinality.
 func FuzzBeatIDMintsNoSeriesForUnconfiguredID(f *testing.F) {
 	const probe = "fuzz-id-boundary-probe"
-	for _, id := range []string{probe, "", "a/b", "api\nx", `api"x`, "api\x00", strings.Repeat("x", 300), `knell_beat_fresh{beat="injected"} 1`} {
+	for _, id := range []string{probe, "", "a/b", "api\nx", `api"x`, "api\x00", strings.Repeat("x", 300), `tocsin_beat_fresh{beat="injected"} 1`} {
 		f.Add(id)
 	}
 	f.Fuzz(func(t *testing.T, id string) {

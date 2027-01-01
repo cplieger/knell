@@ -20,8 +20,8 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/webhook"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 var (
@@ -73,13 +73,13 @@ func TestNotifier_words_each_notice(t *testing.T) {
 	}{
 		"missing": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.BeatMissing(ctx, "db_dump", told(state.ToldNo)) },
-			title: "🚨 knell node_a: beat db_dump MISSING", text: "Nothing has pinged it in time",
+			title: "🚨 tocsin node_a: beat db_dump MISSING", text: "Nothing has pinged it in time",
 			ends:    "that anything is pinging this beat id at all.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "missing", state: "new", level: "critical",
 		},
-		"missing, after a restart of knell": {
+		"missing, after a restart of tocsin": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.BeatMissing(ctx, "db_dump", restarted) },
-			title: "🚨 knell node_a: beat db_dump MISSING", text: "knell was restarted during this silence",
+			title: "🚨 tocsin node_a: beat db_dump MISSING", text: "tocsin was restarted during this silence",
 			ends:    "that anything is pinging this beat id at all.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "missing", state: "new", level: "critical",
 		},
@@ -87,13 +87,13 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatRecovered(ctx, "db_dump", told(state.ToldYes))
 			},
-			title: "✅ knell node_a: beat db_dump recovered", text: "Pings are arriving again.",
+			title: "✅ tocsin node_a: beat db_dump recovered", text: "Pings are arriving again.",
 			ends:    "The outage is over.",
 			details: "Silent for: 26m1s\n" + since + "Observer: node_a", kind: "recovered", state: "over", level: "info",
 		},
 		"test": {
 			send:  func(ctx context.Context, n *Notifier) error { return n.Test(ctx, seen) },
-			title: "🔔 knell node_a: test notice", text: "Somebody ran the command knell test.",
+			title: "🔔 tocsin node_a: test notice", text: "Somebody ran the command tocsin test.",
 			ends:    "It says nothing about your beats.",
 			details: "Observer: node_a", kind: "test", state: "new", level: "info",
 		},
@@ -101,7 +101,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldPerhaps)})
 			},
-			title: "🕓 knell node_a: beat db_dump outage history", text: "An earlier notice of it failed or may not have arrived",
+			title: "🕓 tocsin node_a: beat db_dump outage history", text: "An earlier notice of it failed or may not have arrived",
 			ends:    "so check the service the notices go to.",
 			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: perhaps\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
@@ -110,7 +110,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldNo)})
 			},
-			title: "🕓 knell node_a: beat db_dump outage history", text: "No notice of it was attempted before this one",
+			title: "🕓 tocsin node_a: beat db_dump outage history", text: "No notice of it was attempted before this one",
 			ends:    "so the service is not the place to look.",
 			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: not attempted\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
@@ -119,7 +119,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldYes)})
 			},
-			title: "🕓 knell node_a: beat db_dump outage history", text: "You were told when it began.",
+			title: "🕓 tocsin node_a: beat db_dump outage history", text: "You were told when it began.",
 			ends:    "You were told when it began.",
 			details: "Was missing for: 26m1s\n" + since + "Recovered at: 2026-01-02 03:30 UTC\nTold before: yes\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
@@ -128,7 +128,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldPerhaps), told(state.ToldNo)})
 			},
-			title: "🕓 knell node_a: beat db_dump outage history", text: "Earlier notices failed or may not have arrived",
+			title: "🕓 tocsin node_a: beat db_dump outage history", text: "Earlier notices failed or may not have arrived",
 			ends:    "so check the service the notices go to.",
 			details: "Outages: 2\nLongest outage: 26m1s\nLast recovered at: 2026-01-02 03:30 UTC\nTold before: 1 perhaps, 1 not attempted\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
@@ -137,7 +137,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 			send: func(ctx context.Context, n *Notifier) error {
 				return n.BeatOutageHistory(ctx, "db_dump", []state.Outage{told(state.ToldYes), told(state.ToldNo), told(state.ToldNo)})
 			},
-			title: "🕓 knell node_a: beat db_dump outage history", text: "Their missing notices did not fail",
+			title: "🕓 tocsin node_a: beat db_dump outage history", text: "Their missing notices did not fail",
 			ends:    "so the service is not the place to look.",
 			details: "Outages: 3\nLongest outage: 26m1s\nLast recovered at: 2026-01-02 03:30 UTC\nTold before: 1 yes, 2 not attempted\nObserver: node_a",
 			kind:    "history", state: "new", level: "important",
@@ -149,7 +149,7 @@ func TestNotifier_words_each_notice(t *testing.T) {
 				t.Fatalf("send = %v, want nil", err)
 			}
 			for field, want := range map[string]string{
-				"app": "knell", "title": tc.title, "details": tc.details, "kind": tc.kind, "state": tc.state, "level": tc.level,
+				"app": "tocsin", "title": tc.title, "details": tc.details, "kind": tc.kind, "state": tc.state, "level": tc.level,
 				"time": "2026-01-02T03:30:06Z",
 			} {
 				if got[field] != want {
@@ -268,7 +268,7 @@ func TestNotifier_failure_tells_the_reason_and_the_wait_and_no_address(t *testin
 		<-r.Context().Done()
 	}, nil)
 	if err := n.BeatMissing(ctx, "api", o); !errors.Is(err, context.Canceled) {
-		t.Errorf("error = %v, want one that is context.Canceled: knell is stopping", err)
+		t.Errorf("error = %v, want one that is context.Canceled: tocsin is stopping", err)
 	}
 }
 
@@ -290,10 +290,10 @@ func TestNotifier_says_when_the_key_is_refused(t *testing.T) {
 	}
 }
 
-func TestRefused_is_no_stop_of_knell(t *testing.T) {
+func TestRefused_is_no_stop_of_tocsin(t *testing.T) {
 	inner := &refused{error: fmt.Errorf("webhook: unreachable: %w", context.Canceled)}
 	if errors.Is(inner, context.Canceled) {
-		t.Error("a send that the transport gave up reads as a stop of knell")
+		t.Error("a send that the transport gave up reads as a stop of tocsin")
 	}
 	if err := (&refused{error: fmt.Errorf("webhook: unreachable: %w", syscall.ECONNREFUSED)}); httpclient.CauseWord(err) != "refused" {
 		t.Errorf("the word of %v = %q, want refused", err, httpclient.CauseWord(err))

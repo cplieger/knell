@@ -12,7 +12,7 @@ import (
 	"github.com/cplieger/go/core/slogx"
 )
 
-// exitCases are the ways knell exits with an error, each a child's
+// exitCases are the ways tocsin exits with an error, each a child's
 // environment and arguments for runMain.
 var exitCases = map[string]struct {
 	env  []string
@@ -36,25 +36,25 @@ func lineWith(out, marker string) (string, bool) {
 	return "", false
 }
 
-// TestKnellExitedWithErrorMatchesEveryExitLine binds KnellExitedWithError to
-// the line knell writes on each way it exits with an error: the rule has no
+// TestTocsinExitedWithErrorMatchesEveryExitLine binds TocsinExitedWithError to
+// the line tocsin writes on each way it exits with an error: the rule has no
 // series to fall back on, so a reworded line silences it.
-func TestKnellExitedWithErrorMatchesEveryExitLine(t *testing.T) {
+func TestTocsinExitedWithErrorMatchesEveryExitLine(t *testing.T) {
 	for name, tc := range exitCases {
 		t.Run(name, func(t *testing.T) {
 			_, out := runMain(t, tc.env, tc.args...)
-			line, ok := lineWith(out, "knell exited with error")
+			line, ok := lineWith(out, "tocsin exited with error")
 			if !ok {
 				t.Fatalf("no exit line in the output:\n%s", out)
 			}
-			if !alertrules.Matches(t, "alerts/logql.yaml", "KnellExitedWithError", line) {
-				t.Errorf("KnellExitedWithError does not select exit line %q", line)
+			if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinExitedWithError", line) {
+				t.Errorf("TocsinExitedWithError does not select exit line %q", line)
 			}
 		})
 	}
 }
 
-// TestLogQLRules checks alerts/logql.yaml against the lines knell writes when
+// TestLogQLRules checks alerts/logql.yaml against the lines tocsin writes when
 // it exits with an error and when it loses a notice for good. Neither
 // condition leaves a series a scrape could see, so these lines are all the
 // rules have.
@@ -80,23 +80,23 @@ func TestLogQLRules(t *testing.T) {
 		t.Fatalf("no abandoned-loop line in the log:\n%s", buf.String())
 	}
 	// CheckLogQL asks only that a rule select some line of the pool.
-	if !alertrules.Matches(t, "alerts/logql.yaml", "KnellNoticeLostForGood", lost) {
-		t.Errorf("KnellNoticeLostForGood does not select abandoned-loop line %q", lost)
+	if !alertrules.Matches(t, "alerts/logql.yaml", "TocsinNoticeLostForGood", lost) {
+		t.Errorf("TocsinNoticeLostForGood does not select abandoned-loop line %q", lost)
 	}
 	lines = append(lines, strings.Split(strings.TrimSpace(buf.String()), "\n")...)
 
 	alertrules.CheckLogQL(t, "alerts", alertrules.LogQL{
 		Lines: lines,
 		Released: map[string]string{
-			"KnellExitedWithError":   "",
-			"KnellNoticeLostForGood": "",
-			"KnellAcceptFailing":     "removed: moved to alerts/promql.yaml, where it reads knell_listener_accept_errors_total",
+			"TocsinExitedWithError":   "",
+			"TocsinNoticeLostForGood": "",
+			"TocsinAcceptFailing":     "removed: moved to alerts/promql.yaml, where it reads tocsin_listener_accept_errors_total",
 		},
 	})
 }
 
 // TestQuorumFixtureIsTheCommentedRule keeps testdata/promql_quorum.yaml, which
-// alerts/promql_test.yaml tests, equal to the commented KnellBeatQuorumLow a
+// alerts/promql_test.yaml tests, equal to the commented TocsinBeatQuorumLow a
 // user uncomments in alerts/promql.yaml.
 func TestQuorumFixtureIsTheCommentedRule(t *testing.T) {
 	shipped, err := os.ReadFile("alerts/promql.yaml")
@@ -107,7 +107,7 @@ func TestQuorumFixtureIsTheCommentedRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the quorum fixture: %v", err)
 	}
-	const start = "# - alert: KnellBeatQuorumLow"
+	const start = "# - alert: TocsinBeatQuorumLow"
 	var commented []string
 	in := false
 	for line := range strings.Lines(string(shipped)) {
@@ -122,13 +122,13 @@ func TestQuorumFixtureIsTheCommentedRule(t *testing.T) {
 		commented = append(commented, strings.Replace(strings.TrimRight(line, "\n"), "# ", "", 1))
 	}
 	if len(commented) == 0 {
-		t.Fatal("alerts/promql.yaml has no commented KnellBeatQuorumLow rule")
+		t.Fatal("alerts/promql.yaml has no commented TocsinBeatQuorumLow rule")
 	}
-	_, rule, found := strings.Cut(string(fixture), "      - alert: KnellBeatQuorumLow")
+	_, rule, found := strings.Cut(string(fixture), "      - alert: TocsinBeatQuorumLow")
 	if !found {
-		t.Fatal("testdata/promql_quorum.yaml has no KnellBeatQuorumLow rule")
+		t.Fatal("testdata/promql_quorum.yaml has no TocsinBeatQuorumLow rule")
 	}
-	want := strings.TrimRight("      - alert: KnellBeatQuorumLow"+rule, "\n")
+	want := strings.TrimRight("      - alert: TocsinBeatQuorumLow"+rule, "\n")
 	if got := strings.Join(commented, "\n"); got != want {
 		t.Errorf("uncommented rule in alerts/promql.yaml:\n%s\nwant the tested fixture:\n%s", got, want)
 	}

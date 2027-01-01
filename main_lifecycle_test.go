@@ -23,10 +23,10 @@ import (
 
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // stillRunningWarn is the message awaitWatchLoop logs when the watch loop
@@ -168,11 +168,11 @@ func (r *lifecycleRun) waitForReturn(t *testing.T, timeout time.Duration, after 
 // completes or the read timeout ends it.
 func startHeldBeatRequest(t *testing.T, addr, beat string) net.Conn {
 	t.Helper()
-	received := `knell_beats_received_total{beat="` + beat + `"}`
+	received := `tocsin_beats_received_total{beat="` + beat + `"}`
 	before := scrapeCounter(t, received)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
-		t.Fatalf("dial serving knell: %v", err)
+		t.Fatalf("dial serving tocsin: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	request := "POST /api/beats/" + beat + "/ping HTTP/1.1\r\nHost: " + addr +
@@ -192,7 +192,7 @@ func startHeldBeatRequest(t *testing.T, addr, beat string) net.Conn {
 }
 
 // TestRunTracksHealthAcrossServeAndDrain pins the verdict /healthz reports to
-// `knell health` across a run: healthy once the listener is serving (a dropped
+// `tocsin health` across a run: healthy once the listener is serving (a dropped
 // Set(true) would leave the container unhealthy forever while serving
 // correctly), unhealthy while run() is still draining a real in-flight ping
 // request (a missing or post-Shutdown BeginDrain would call a draining
@@ -206,7 +206,7 @@ func TestRunTracksHealthAcrossServeAndDrain(t *testing.T) {
 
 	r := startLifecycleRun(t, logs)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
-	// A 503 here would make an orchestrator hold back the pings knell accepts.
+	// A 503 here would make an orchestrator hold back the pings tocsin accepts.
 	checkProbe(t, "/readyz on a serving switch", opsAddr, "/readyz")
 
 	// Hold one real request open across the shutdown so the interval between
@@ -297,7 +297,7 @@ func TestRunPublishesTheBootArmedBaselineFromProcessStart(t *testing.T) {
 		t.Fatalf("close /metrics body: %v", err)
 	}
 
-	const series = `knell_beat_last_seen_timestamp_seconds{beat="api"}`
+	const series = `tocsin_beat_last_seen_timestamp_seconds{beat="api"}`
 	baseline, found := sampleValue(t, string(body), series)
 	if !found {
 		t.Fatalf("%s missing from /metrics; a beat with no published baseline has no quorum signal at all:\n%s", series, body)
@@ -420,7 +420,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	// Every other lifecycle boot leaves ALLOWED_HOSTS unset (the policy then
 	// lists no host and admits only loopback, IP-address and localhost Hosts),
 	// so this is the variable under test.
-	t.Setenv("ALLOWED_HOSTS", "knell.internal")
+	t.Setenv("ALLOWED_HOSTS", "tocsin.internal")
 
 	r := startLifecycleRun(t, os.Stderr)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
@@ -433,10 +433,10 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 		t.Errorf("blocked-host body = %s, want the host_not_allowed code", blockedBody)
 	}
 
-	if allowedStatus, allowedBody := getHealthzAsHost(t, opsAddr, "knell.internal"); allowedStatus != http.StatusOK {
+	if allowedStatus, allowedBody := getHealthzAsHost(t, opsAddr, "tocsin.internal"); allowedStatus != http.StatusOK {
 		t.Errorf("request with the configured Host = %d, want 200: the allowlist must admit the hostname the operator configured (body %s)", allowedStatus, allowedBody)
 	}
-	if status := pingAsHost(t, addr, "knell.internal"); status != http.StatusNoContent {
+	if status := pingAsHost(t, addr, "tocsin.internal"); status != http.StatusNoContent {
 		t.Errorf("ping with the configured Host = %d, want 204: run() must hand cfg.AllowedHosts to the ping listener, or every sender using that name is locked out", status)
 	}
 	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:9191"); status != http.StatusOK {
@@ -465,7 +465,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	r.waitForReturn(t, 10*time.Second, "after a shutdown signal")
 }
 
-// TestRunWarnsOfAServiceThatRefusesEveryNotice gives knell an address it never
+// TestRunWarnsOfAServiceThatRefusesEveryNotice gives tocsin an address it never
 // sends to: it starts, stays healthy and says so.
 func TestRunWarnsOfAServiceThatRefusesEveryNotice(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv, a process-global slog default, a
@@ -495,7 +495,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 		wantPosition string
 		listed       string
 	}{
-		"the other entries still apply":   {raw: "knell.internal,,http://x/y", wantPosition: "positions=[3]", listed: "knell.internal"},
+		"the other entries still apply":   {raw: "tocsin.internal,,http://x/y", wantPosition: "positions=[3]", listed: "tocsin.internal"},
 		"an all-unusable list lists none": {raw: "http://x/y", wantPosition: "positions=[1]"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -930,7 +930,7 @@ func TestWithWatchResultAddsOnlyAWatchLoopFailure(t *testing.T) {
 // TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog pins
 // server wiring that is silent when dropped: the read and write bounds (else a
 // trickled body holds a goroutine), the MaxHeaderBytes cap (else one caller
-// makes knell read 1 MiB of headers per connection) and WithSlogErrorLog (else
+// makes tocsin read 1 MiB of headers per connection) and WithSlogErrorLog (else
 // "Accept error" lines lose their level). The header cap is read from
 // config.MaxRequestHeaderBytes so the two cannot drift. The grace half pins
 // that max(read, header + write) leaves awaitWatchLoop its reserve.
@@ -972,7 +972,7 @@ func TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog(t *tes
 	srv.ErrorLog.Print("http: Accept error: httpserver: the listener could not accept a connection: too many open files; retrying in 5ms")
 
 	if n := rec.CountLevel(slog.LevelError, "Accept error"); n != 1 {
-		t.Errorf("accept-error lines at ERROR = %d, want 1: knell's only job is answering pings, so an accept failure is an outage rather than a degradation; records = %v", n, rec.Records())
+		t.Errorf("accept-error lines at ERROR = %d, want 1: tocsin's only job is answering pings, so an accept failure is an outage rather than a degradation; records = %v", n, rec.Records())
 	}
 }
 
@@ -980,7 +980,7 @@ func TestNewServerBoundsWholeRequestsAndRoutesConnectionErrorsThroughSlog(t *tes
 // wiring: the webapi tests inject a fixed verdict, so only this test sees that
 // run() puts the health handler in that slot. With obs.Handler there /healthz
 // answers 200 with the wrong body, and an unwired route answers 404. It also
-// pins that run() publishes knell_build_info, which KnellRestartChurn joins on.
+// pins that run() publishes tocsin_build_info, which TocsinRestartChurn joins on.
 func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 	// Serial (no t.Parallel): t.Setenv, a process-global slog default, a
 	// process-wide signal.
@@ -996,8 +996,8 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 		t.Errorf("GET /healthz on the ping port = %d, want 404: /healthz and /metrics are served only on OPS_LISTEN_ADDR", status)
 	}
 	checkProbe(t, "/healthz on a serving switch", opsAddr, "/healthz")
-	if got := scrapeCounter(t, `knell_build_info{version="`+version+`"}`); got != 1 {
-		t.Errorf("knell_build_info{version=%q} = %v, want 1: a rule joining on it drops a running knell", version, got)
+	if got := scrapeCounter(t, `tocsin_build_info{version="`+version+`"}`); got != 1 {
+		t.Errorf("tocsin_build_info{version=%q} = %v, want 1: a rule joining on it drops a running tocsin", version, got)
 	}
 
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
@@ -1009,11 +1009,11 @@ func TestRunServesTheHealthVerdictOnHealthz(t *testing.T) {
 // The reasons as an operator reads them in a probe body, written out here so a
 // changed constant fails these tests.
 const (
-	wantNotServing   = "knell is starting, shutting down or not running all its loops"
-	wantStaleVerdict = "knell's health verdict has stopped refreshing"
+	wantNotServing   = "tocsin is starting, shutting down or not running all its loops"
+	wantStaleVerdict = "tocsin's health verdict has stopped refreshing"
 	wantSenderStop   = "a loop that sends notices has stopped"
 	wantObserverStop = "the loop that judges beats has stopped"
-	wantUnkept       = "knell cannot save its state to /data"
+	wantUnkept       = "tocsin cannot save its state to /data"
 )
 
 type gatedNotifier struct {
@@ -1198,8 +1198,8 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 }
 
 // TestHealthzNamesAFolderNobodyCanWrite pins that /healthz alone fails, with its
-// reason, when knell started without a usable folder and when two saves have
-// failed: knell still records pings, which is what /readyz says.
+// reason, when tocsin started without a usable folder and when two saves have
+// failed: tocsin still records pings, which is what /readyz says.
 func TestHealthzNamesAFolderNobodyCanWrite(t *testing.T) {
 	t.Parallel()
 	full := func(map[string]state.Beat, time.Time) error { return errors.New("no space") }
@@ -1258,7 +1258,7 @@ func TestHealthProbesNameAStoppedVerdictOwner(t *testing.T) {
 	})
 }
 
-// getOps GETs path on a serving knell's ops listener, with host as the Host
+// getOps GETs path on a serving tocsin's ops listener, with host as the Host
 // header unless it is empty, and returns the status, the body and the
 // Cache-Control header.
 func getOps(t *testing.T, addr, path, host string) (status int, body, cacheControl string) {

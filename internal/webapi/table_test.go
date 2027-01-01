@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire/httpwiretest"
-	"github.com/cplieger/knell/docs"
+	"go.escarcelle.dev/tocsin/docs"
 )
 
 func TestContract(t *testing.T) {

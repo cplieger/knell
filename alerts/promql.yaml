@@ -1,81 +1,81 @@
-# Recommended alert rules for knell, the PromQL half: nine rules for
+# Recommended alert rules for tocsin, the PromQL half: nine rules for
 # Prometheus, or any ruler that reads Prometheus rules, and one commented rule
 # for several instances. alerts/logql.yaml is complementary: load both, each
 # into its own ruler.
 #
-# These rules watch knell itself, so evaluate them from a second vantage point.
+# These rules watch tocsin itself, so evaluate them from a second vantage point.
 # Every series they read is registered at startup and every counter starts at
 # zero, so no rule needs an option set first. Thresholds, windows and severity
 # labels are starting points. Match the `job` selector to your scrape config.
 # docs/monitoring.md lists each rule and docs/alerts.md explains it.
 groups:
-  - name: knell
+  - name: tocsin
     rules:
       # Two arms, because neither covers the other. `up == 0` catches a failing
       # target and keeps its labels. `absent(up{...})` catches a target that is
       # gone. Use an exact job matcher, never a regex. docs/monitoring.md says
       # why.
-      - alert: KnellTargetDown
-        expr: up{job="knell"} == 0
+      - alert: TocsinTargetDown
+        expr: up{job="tocsin"} == 0
         for: 15m
         labels:
           severity: critical
         annotations:
-          summary: "knell is not being scraped successfully"
+          summary: "tocsin is not being scraped successfully"
           description: >
-            No successful scrape of knell for 15m, so every beat it watches is
+            No successful scrape of tocsin for 15m, so every beat it watches is
             unmonitored. Check whether the container is running, the port is
             right and the network reaches it.
 
-      - alert: KnellTargetAbsent
-        expr: absent(up{job="knell"})
+      - alert: TocsinTargetAbsent
+        expr: absent(up{job="tocsin"})
         for: 15m
         labels:
           severity: critical
         annotations:
-          summary: "knell has no scrape target at all"
+          summary: "tocsin has no scrape target at all"
           description: >
-            There is no up{job="knell"} series, so knell is no longer a
+            There is no up{job="tocsin"} series, so tocsin is no longer a
             configured target and every other rule here is blind. Check for a
             dropped scrape target or config, or a deleted pod or
             ServiceMonitor.
 
       # A beat is overdue but its missing notice may not have reached you, for
       # example while the service is down. The metric is the ground truth.
-      - alert: KnellBeatOverdue
-        expr: knell_beat_fresh == 0
+      - alert: TocsinBeatOverdue
+        expr: tocsin_beat_fresh == 0
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "beat {{ $labels.beat }} is overdue on {{ $labels.instance }}"
           description: >
-            In the healthy case this repeats knell's own notice. It exists for a
+            In the healthy case this repeats tocsin's own notice. It exists for a
             wedged sender or a service that is down, so route it to a different
             receiver or drop it.
 
-      # With several knell instances, use this rule in place of
-      # KnellBeatOverdue: it pages when fewer than 2 instances still see a beat
+      # With several tocsin instances, use this rule in place of
+      # TocsinBeatOverdue: it pages when fewer than 2 instances still see a beat
       # on time. Set 2 to the number of instances you require. One instance can
       # be down or overdue without a page only when you run more instances than
       # that count.
-      # - alert: KnellBeatQuorumLow
-      #   expr: sum by (beat) (knell_beat_fresh) < 2
+      # - alert: TocsinBeatQuorumLow
+      #   expr: sum by (beat) (tocsin_beat_fresh) < 2
       #   for: 5m
       #   labels:
       #     severity: warning
       #   annotations:
-      #     summary: "fewer than 2 knell instances see beat {{ $labels.beat }} on time"
+      #     summary: "fewer than 2 tocsin instances see beat {{ $labels.beat }} on time"
 
       # Scrapes reach the operations port, so `up` can stay 1 while the ping
       # port fails to accept. The counter sees every ping-port failure.
-      - alert: KnellAcceptFailing
-        expr: increase(knell_listener_accept_errors_total[15m]) > 0
+      - alert: TocsinAcceptFailing
+        expr: increase(tocsin_listener_accept_errors_total[15m]) > 0
         for: 0m
         labels:
           severity: critical
         annotations:
-          summary: "knell on {{ $labels.instance }}: the ping port cannot accept connections"
+          summary: "tocsin on {{ $labels.instance }}: the ping port cannot accept connections"
           description: >
             The ping listener failed to accept a connection, so pings stop landing
             while the process stays up. Beats will report overdue while this
@@ -85,68 +85,68 @@ groups:
       # The first arm: a notice has waited for more than two minutes, whatever else
       # gets through, also for a service left out because of a wrong setting. Failed attempts that the next one makes good stay quiet. The
       # second arm: the end of an outage is never told.
-      - alert: KnellNotifyFailing
+      - alert: TocsinNotifyFailing
         expr: >
-          knell_notifications_oldest_wait_seconds > 120
-          or increase(knell_outage_records_dropped_total[15m]) > 0
+          tocsin_notifications_oldest_wait_seconds > 120
+          or increase(tocsin_outage_records_dropped_total[15m]) > 0
         for: 1m
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} cannot reach {{ $labels.service }} or dropped a notice"
+          summary: "tocsin on {{ $labels.instance }} cannot reach {{ $labels.service }} or dropped a notice"
 
-      # knell writes at least once a minute. Counting changes needs no clock on
-      # knell's side.
-      - alert: KnellStateNotSaved
-        expr: changes(knell_state_saved_timestamp_seconds[10m]) == 0
+      # tocsin writes at least once a minute. Counting changes needs no clock on
+      # tocsin's side.
+      - alert: TocsinStateNotSaved
+        expr: changes(tocsin_state_saved_timestamp_seconds[10m]) == 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} cannot write its state file"
+          summary: "tocsin on {{ $labels.instance }} cannot write its state file"
           description: >
-            knell still watches its beats, but a restart now would take it back
+            tocsin still watches its beats, but a restart now would take it back
             to the last state it saved, or to none. Read its log for the cause,
             and check the owner, the free space and the mount of /data.
 
       # Set the window to your longest beat deadline (26h here).
-      - alert: KnellRestartChurn
+      - alert: TocsinRestartChurn
         expr: >
           changes(process_start_time_seconds[26h]) > 1
-          and on (job, instance) knell_build_info
+          and on (job, instance) tocsin_build_info
         for: 0m
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} keeps restarting inside a beat deadline"
+          summary: "tocsin on {{ $labels.instance }} keeps restarting inside a beat deadline"
 
-      # Counts tokens knell checked and refused. A throttled 429 was charged to
+      # Counts tokens tocsin checked and refused. A throttled 429 was charged to
       # no window, so it counts only past a rate no retrying job reaches: a
       # throttled request is still checked, and a guessing run replays there.
-      - alert: KnellAuthFailures
+      - alert: TocsinAuthFailures
         expr: >
-          sum without (reason) (increase(knell_auth_failures_total{reason=~"invalid_token|beat_not_allowed"}[15m])) > 15
-          or sum without (reason) (increase(knell_auth_failures_total{reason="throttled"}[15m])) > 1000
+          sum without (reason) (increase(tocsin_auth_failures_total{reason=~"invalid_token|beat_not_allowed"}[15m])) > 15
+          or sum without (reason) (increase(tocsin_auth_failures_total{reason="throttled"}[15m])) > 1000
         for: 0m
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} refused over 15 ping tokens in 15 minutes"
+          summary: "tocsin on {{ $labels.instance }} refused over 15 ping tokens in 15 minutes"
           description: >
-            Several addresses are sending tokens knell does not have, or one
+            Several addresses are sending tokens tocsin does not have, or one
             throttled address keeps sending them: guessing, a leaked token
             trying other beats, or jobs on an old token.
 
       # A valid ping answered 429 because its sender's address was throttled.
-      - alert: KnellPingsThrottled
+      - alert: TocsinPingsThrottled
         expr: >
-          sum without (beat) (increase(knell_beats_recorded_while_throttled_total[15m])) > 0
+          sum without (beat) (increase(tocsin_beats_recorded_while_throttled_total[15m])) > 0
         for: 0m
         labels:
           severity: warning
         annotations:
-          summary: "knell on {{ $labels.instance }} answered valid pings with 429"
+          summary: "tocsin on {{ $labels.instance }} answered valid pings with 429"
           description: >
-            knell recorded these pings, but each sender saw a failure. Its
+            tocsin recorded these pings, but each sender saw a failure. Its
             address shares failures with another client, a spray filled the
             global limit, or someone guessed a token.
