@@ -374,7 +374,7 @@
         "spec": {
           "id": 10,
           "title": "tocsin scrape",
-          "description": "Shows while the TocsinDown alert fires: no scrape of tocsin has succeeded for 5 minutes, or no scrape target exists at all, so nothing shows whether it still watches your jobs and the other rules are blind. A target that is gone has no instance, so the tile also shows for an alert without one. Check the container, the port, the network and the scrape job. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinDown alert fires: no scrape of tocsin has succeeded for 5 minutes, or no scrape target exists at all. Nothing shows then whether it still watches your jobs, and the other rules are blind. A target that is gone has no instance, so the tile also shows for an alert without one. Check the container, the port, the network and the scrape job. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -470,7 +470,7 @@
         "spec": {
           "id": 11,
           "title": "Errors in the log",
-          "description": "Shows while the TocsinErrorLogged alert fires: tocsin logged a line at ERROR in the last 15 minutes that no other rule names. The event label of the alert is the name of that line. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
+          "description": "Shows while the TocsinErrorLogged alert fires: tocsin logged a line at the level error in the last 15 minutes that no other rule names. The event label of the alert is the name of that line. Needs the rules from alerts/promql.yaml in a ruler that stores its `ALERTS` series beside the metrics, as Prometheus and Mimir do.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
