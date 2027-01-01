@@ -57,7 +57,7 @@ func TestOpenMemory(t *testing.T) {
 		restored int
 		saves    bool
 	}{
-		"good":     {dir: good, log: "level=INFO msg=state.restored", restored: 1, saves: true},
+		"good":     {dir: good, log: "level=INFO msg=state.file.restored", restored: 1, saves: true},
 		"unusable": {dir: newer, log: "level=ERROR msg=state.folder.unusable"},
 	} {
 		t.Run(name, func(t *testing.T) {

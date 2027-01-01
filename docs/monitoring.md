@@ -87,7 +87,7 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `watch.loop.stopped` | info | The watch loop ended in a stop. `owed_outages` counts what was still to be told |
 | `watch.loop.unfinished` | warn | The watch loop did not end within the time for a stop |
 | `proxy.peer.untrusted` | warn | A ping came through a proxy that `TRUSTED_PROXIES` does not list. `peer` is its address |
-| `state.restored` | info | tocsin read its state folder. `beats` counts what it remembers |
+| `state.file.restored` | info | tocsin read its state folder. `beats` counts what it remembers |
 | `state.folder.unusable` | error | tocsin cannot use its state folder and runs without a memory |
 | `state.folder.reach_wide` | warn | Other users can reach the state folder |
 | `state.file.unreadable` | error | The state file was damaged. It was put aside and a new one begins |
@@ -104,6 +104,8 @@ Every line about a notice that failed or was lost carries a `retryable` field. W
 
 The LogQL rules read two things in the log. One is `app.start.failed` or `app.run.failed`, of which tocsin writes one when it exits with an error. The commands `tocsin health` and `tocsin test` never write them. The other is a `retryable` field that is `false`. Keep `LOG_LEVEL` at `info` for those rules.
 
+tocsin reads the memory limit of its container when it starts, and keeps to most of it. Below 64 MiB it does not, because too little would be left. A `memlimit.limit.near` warning in the log means that the container needs more memory. The variable `GOMEMLIMIT` sets a limit of your own in its place, such as `GOMEMLIMIT=100MiB`.
+
 ### The label `service_name`
 
 The LogQL rules select `{service_name="tocsin"}`, and `tocsin` is the image's title, its label `org.opencontainers.image.title`. Your log collector has to copy that title into the label `service_name`. In Grafana Alloy, add this rule to the `discovery.relabel` block of your Docker containers:
@@ -117,8 +119,6 @@ rule {
 ```
 
 A container whose image has no title keeps the name it had. With another collector, set the same label for tocsin's container. Without it, neither rule finds a line.
-
-tocsin reads the memory limit of its container when it starts, and keeps to most of it. Below 64 MiB it does not, because too little would be left. A `memlimit.limit.near` warning in the log means that the container needs more memory. The variable `GOMEMLIMIT` sets a limit of your own in its place, such as `GOMEMLIMIT=100MiB`.
 
 ## Alerting
 

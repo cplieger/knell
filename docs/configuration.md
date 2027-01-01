@@ -190,7 +190,7 @@ Both ports answer a request that calls them by an IP address or `localhost`, suc
 
 ## The state folder
 
-tocsin keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65532 without it. `mkdir -p -m 700 data && sudo chown 1000:1000 data` prepares it for the shipped compose file, also when Docker has created it already. `state.restored` in the log says that tocsin uses it. Use a folder on a local disk: tocsin reads it before it opens its ports, so a network share that hangs would keep it from starting. One folder serves one tocsin.
+tocsin keeps its memory in the file `state.json` in the folder `/data`. Mount a folder of the host there that belongs to the user the container runs as: the one `user:` names, or 65532 without it. `mkdir -p -m 700 data && sudo chown 1000:1000 data` prepares it for the shipped compose file, also when Docker has created it already. `state.file.restored` in the log says that tocsin uses it. Use a folder on a local disk: tocsin reads it before it opens its ports, so a network share that hangs would keep it from starting. One folder serves one tocsin.
 
 | At the start tocsin finds | It does |
 | --- | --- |

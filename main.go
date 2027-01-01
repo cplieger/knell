@@ -371,7 +371,7 @@ func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), e
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "tocsin watches but forgets everything at a restart", "error", err)
 		return watch.Memory{}, file.Close, nil
 	}
-	slog.Info("state.restored", "folder", stateDir, "beats", len(restored))
+	slog.Info("state.file.restored", "folder", stateDir, "beats", len(restored))
 	return watch.Memory{Restored: restored, Save: file.Save}, file.Close, nil
 }
 
