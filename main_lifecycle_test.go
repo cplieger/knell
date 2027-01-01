@@ -538,7 +538,7 @@ func TestRunStartsPastAnUnusableAllowedHostsEntry(t *testing.T) {
 				t.Errorf("ping with an unlisted Host = %d, want 403: the ping listener applies the same policy", resp.StatusCode)
 			}
 
-			waitForLogWithin(t, logs, "dropped the ops host entries no Host can match", 3*time.Second)
+			waitForLogWithin(t, logs, "httpserver.ops_hosts.dropped", 3*time.Second)
 			if got := logs.String(); !strings.Contains(got, "setting=ALLOWED_HOSTS "+tt.wantPosition) || strings.Contains(got, "x/y") {
 				t.Errorf("run log = %q, want the dropped entry named by its setting and %s and never by its text, which can hold a credential", got, tt.wantPosition)
 			}
@@ -1298,7 +1298,7 @@ func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
 	r.waitForReturn(t, 5*time.Second, "after a signal that landed before serving")
 	// The first line proves the signal hit the pre-serve window; without it a
 	// run that served anyway would pass too.
-	for _, want := range []string{"the ops listener closed before it was served", `msg="shutting down"`, `msg="watch loop stopped"`} {
+	for _, want := range []string{"httpserver.ops_listener.unserved", `msg="shutting down"`, `msg="watch loop stopped"`} {
 		waitForLogWithin(t, logs, want, 2*time.Second)
 	}
 }

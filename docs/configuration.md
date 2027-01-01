@@ -175,7 +175,7 @@ knell opens two listeners, so the port you publish for pings never serves `/metr
 Both ports answer a request that calls them by an IP address or `localhost`, such as `http://192.0.2.10:9190/api/beats/backup/ping`. A name in the URL, such as `knell` in `http://knell:9191/metrics`, has to be listed in `ALLOWED_HOSTS`, a comma-separated list such as `knell,knell.example.com`. Any other name gets `403 host_not_allowed`. This is what blocks DNS rebinding from a browser inside your network.
 
 - List every name your jobs, your probes and your Prometheus scraper use, such as the compose service name `knell`. A port after a name needs no entry of its own.
-- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. The start logs `httpserver: dropped the ops host entries no Host can match` with their `positions`, counted from 1, and never their text.
+- An entry no `Host` could ever match, such as one with a scheme, a path or a CIDR, is dropped, and the other entries still apply. The start logs `httpserver.ops_hosts.dropped` with their `positions`, counted from 1, and never their text.
 - `OPS_LISTEN_ADDR` may name a host, such as `knell.lan:9191`. The built-in `knell health` check then calls knell by that name, so list it.
 
 ## Trusted proxies
