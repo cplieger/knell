@@ -1917,7 +1917,7 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 			t.Fatalf("attempt %d = %d, want 401", i+1, got)
 		}
 	}
-	if got := logs.CountLevel(slog.LevelInfo, "http"); got != failuresPerKey {
+	if got := logs.CountLevel(slog.LevelInfo, "httpserver.request.answered"); got != failuresPerKey {
 		t.Fatalf("Info access lines after %d unthrottled 401s = %d, want %d: a refused ping must still be greppable",
 			failuresPerKey, got, failuresPerKey)
 	}
@@ -1928,11 +1928,11 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 			t.Fatalf("throttled attempt %d = %d, want 429", i+1, got)
 		}
 	}
-	if got := logs.CountLevel(slog.LevelInfo, "http"); got != failuresPerKey {
+	if got := logs.CountLevel(slog.LevelInfo, "httpserver.request.answered"); got != failuresPerKey {
 		t.Errorf("%d throttled attempts added %d Info access lines, want 0: a guessing run past its limit must not write knell's log at wire speed",
 			flood, got-failuresPerKey)
 	}
-	if got := logs.CountLevel(slog.LevelDebug, "http"); got != flood {
+	if got := logs.CountLevel(slog.LevelDebug, "httpserver.request.answered"); got != flood {
 		t.Errorf("Debug access lines = %d, want %d: a throttled attempt stays visible at Debug", got, flood)
 	}
 }
