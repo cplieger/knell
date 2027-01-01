@@ -52,7 +52,7 @@ One refusal is missing from it by design. A request whose headers exceed the 870
 
 tocsin writes one JSON object per line to standard error, so `docker logs tocsin` and any Docker log collector read it with no configuration. Times are in UTC and the level is in capitals, such as `"level":"ERROR"`. Set `LOG_FORMAT=text` for plain `key=value` lines. The shipped rules read both forms.
 
-The field `msg` is the name of the line, which stays the same in every case, so a search or an alert can rely on it. Everything else is a field. Where the name does not say enough, `detail` has a sentence on what it means or what to do. At startup tocsin logs one `watch.beat.loaded` line per beat, one `settings.values.loaded` line with the settings it runs with and then `app.server.started`.
+In each line of tocsin itself, `msg` is the name of the line, which stays the same in every case, so a search or an alert can rely on it. Everything else is a field. Where the name does not say enough, `detail` has a sentence on what it means or what to do. At startup tocsin logs one `watch.beat.loaded` line per beat, one `settings.values.loaded` line with the settings it runs with and then `app.server.started`.
 
 These are the lines of tocsin itself. The level is the one the line is written at.
 

@@ -8,7 +8,7 @@ In the healthy case `TocsinBeatOverdue` repeats tocsin's own notice. It exists f
 
 ## `TocsinAcceptFailing`
 
-`TocsinAcceptFailing` reads `tocsin_listener_accept_errors_total`. A refused connection produces no request and moves no request series, and the usual cause is an exhausted file-descriptor budget. Every beat then crosses its deadline, and a sender seeing a refused connection has no way to report it. The counter sees what `up` misses. Scrapes reach port `29331`, and the server retries each failed accept, so `up{job="tocsin"}` may never hold 0 for 15 minutes.
+`TocsinAcceptFailing` reads `tocsin_listener_accept_errors_total`. A refused connection produces no request and moves no request series, and the usual cause is an exhausted file-descriptor budget. Every beat then crosses its deadline, and a sender seeing a refused connection has no way to report it. The counter sees what `up` misses. Scrapes reach port `29331`, and the server retries each failed accept, so `up{job="tocsin"}` may never hold 0 for 5 minutes.
 
 ## `TocsinNotifyFailing`
 

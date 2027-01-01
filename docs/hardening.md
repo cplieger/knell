@@ -80,4 +80,4 @@ Add these lines to the `tocsin` service to run it with a read-only root filesyst
       - no-new-privileges:true
 ```
 
-[The hardened example](https://github.com/cplieger/docs/blob/main/docs/hardening.md#the-hardened-example) runs knell, as tocsin was called before, with every setting, including secret files and resource limits.
+[The hardened example](https://github.com/cplieger/docs/blob/main/docs/hardening.md#the-hardened-example) runs knell, as tocsin was called before, with every setting, including secret files and resource limits. Its ports, its user and the names of its settings are the old ones, so take yours from this page and from [`compose.yaml`](../compose.yaml).
