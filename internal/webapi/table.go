@@ -9,7 +9,7 @@ import (
 	"go.escarcelle.dev/tocsin/internal/config"
 )
 
-// schemeBeatToken is the table's one scheme: a beat token from BEAT_TOKENS
+// schemeBeatToken is the table's one scheme: a beat token from TOCSIN_BEAT_TOKENS
 // sent as a bearer token.
 const schemeBeatToken = "beat_token"
 
@@ -46,7 +46,7 @@ func Table() *httpwire.Table {
 			Summary: "Record a ping",
 			Description: "Records that the beat's job ran, which re-arms its deadline. " +
 				"A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. " +
-				"Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. " +
+				"Send a token from `TOCSIN_BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. " +
 				"The body is ignored and never read. " +
 				"A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. " +
 				"A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; " +

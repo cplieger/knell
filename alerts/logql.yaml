@@ -4,10 +4,9 @@
 #
 # These rules read the container log, because their conditions leave no series.
 # Evaluate them from a second vantage point. Keep LOG_LEVEL at its info default.
-# The level renders UPPERCASE, so matchers read `level=ERROR`. Thresholds,
-# windows and severity labels are starting points. Set the `container` selector
-# to the label your collector sets. docs/monitoring.md lists each rule and
-# docs/alerts.md explains it.
+# They read both forms of LOG_FORMAT. Thresholds, windows and severity labels are
+# starting points. docs/monitoring.md lists each rule, docs/alerts.md explains it,
+# and "The label service_name" in the first says how your collector sets it.
 groups:
   - name: tocsin
     rules:
@@ -15,9 +14,8 @@ groups:
       # this.
       - alert: TocsinExitedWithError
         expr: |
-          sum by (container) (count_over_time(
-            {container="tocsin"} |= `level=ERROR`
-            |= `msg="tocsin exited with error"` [15m]
+          sum by (service_name) (count_over_time(
+            {service_name="tocsin"} |~ `msg(":"|=)app\.(start|run)\.failed` [15m]
           )) > 0
         for: 0m
         labels:
@@ -27,14 +25,14 @@ groups:
           description: >
             tocsin logged its own exit, so no beat is watched until it starts
             again. If it cannot read its state folder then, each deadline starts
-            anew. Read the line's `error` attribute for the cause.
+            anew. Read the line's `stage` and `error` for the cause.
 
       # Reads the consequence, not the level. Every notice-loss line carries
       # `retryable`, and false means nothing will retry it.
       - alert: TocsinNoticeLostForGood
         expr: |
-          sum by (container) (count_over_time(
-            {container="tocsin"} |= `retryable=false` [15m]
+          sum by (service_name) (count_over_time(
+            {service_name="tocsin"} |~ `retryable(":|=)false` [15m]
           )) > 0
         for: 0m
         labels:

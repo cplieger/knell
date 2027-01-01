@@ -20,9 +20,9 @@ A live outage and one that is already over are reported differently. No notice a
 
 ### Missing
 
-tocsin sends a missing notice when a beat passes its deadline. With `MISSING_REPEAT` unset, blank or 0, that is the only notice for the live outage. With a positive duration, the notice repeats as described below.
+tocsin sends a missing notice when a beat passes its deadline. With `MISSING_REPEAT_INTERVAL` unset, blank or 0, that is the only notice for the live outage. With a positive duration, the notice repeats as described below.
 
-With `MISSING_REPEAT` set to a positive duration, tocsin sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far.
+With `MISSING_REPEAT_INTERVAL` set to a positive duration, tocsin sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far.
 
 ### Recovered
 
@@ -44,7 +44,7 @@ Each attempt has 10 seconds. After a failure tocsin waits 2 seconds, then 4, the
 
 Each service has a sender of its own, so all of this happens for each one apart.
 
-The log line `notice failed, it will be tried again` names the service, and its `error` field says why:
+The log line `notice.message.failed` names the service, and its `error` field says why:
 
 | The error says | What to do |
 | --- | --- |
@@ -68,7 +68,7 @@ In its state folder, tocsin keeps for each beat how long it has been silent, the
 
 tocsin writes the file at once when something was told, within 5 seconds of a ping, once a minute anyway, and when it stops. If tocsin is killed, it can forget the pings of the last 5 seconds. A slow or full disk holds up no ping and no notice for longer than 2 seconds.
 
-When tocsin could not use its state folder at its start, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. tocsin logs each such beat with `retryable=false`, which the `TocsinNoticeLostForGood` rule reads.
+When tocsin could not use its state folder at its start, a stop forgets what still waits, and also which outages you were told of. Their end is then never told. tocsin logs each such beat with `retryable` set to `false`, which the `TocsinNoticeLostForGood` rule reads.
 
 ### Addresses and keys stay secret
 
@@ -78,14 +78,14 @@ An address can hold a key, as Discord's does. tocsin writes the server's name in
 
 | Endpoint | Port | Purpose |
 | --- | --- | --- |
-| `POST /api/beats/{id}/ping` | `9190` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `BEAT_TOKENS` line names the beat, and answers `204` with no body |
-| `GET /api/version` | `9190` | The version of the API, with no token |
-| `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
-| `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
-| `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
-| `GET /healthz` | `9191` | Health, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
-| `GET /readyz` | `9191` | Readiness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
-| `GET /metrics` | `9191` | Prometheus metrics |
+| `POST /api/beats/{id}/ping` | `29330` | Records a ping when it carries `Authorization: Bearer <token>` with a token whose `TOCSIN_BEAT_TOKENS` line names the beat, and answers `204` with no body |
+| `GET /api/version` | `29330` | The version of the API, with no token |
+| `GET /api/openapi.json` | `29330` | The API's OpenAPI document, with no token |
+| `GET /api/reference` | `29330` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
+| `GET /.well-known/api-catalog` | `29330` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
+| `GET /healthz` | `29331` | Health, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
+| `GET /readyz` | `29331` | Readiness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
+| `GET /metrics` | `29331` | Prometheus metrics |
 
 ### Answers a ping can get
 
@@ -93,7 +93,7 @@ An address can hold a key, as Discord's does. tocsin writes the server's name in
 | --- | --- |
 | `204` | The ping was recorded |
 | `400` | `non_canonical_path`: the URL has a repeated slash, a `.` or `..` segment written plain or percent-encoded, a `\` written plain or percent-encoded, or a segment holding a percent-encoded `/`. `idempotency_key_unsupported`: the ping carries an `Idempotency-Key` header, and nothing is recorded |
-| `401` | `unauthorized`: the token is missing or matches no line of `BEAT_TOKENS` that tocsin kept, or the ping carries more than one `Authorization` header. The `BEAT_TOKENS lines dropped` warning at the start names each line tocsin could not use |
+| `401` | `unauthorized`: the token is missing or matches no line of `TOCSIN_BEAT_TOKENS` that tocsin kept, or the ping carries more than one `Authorization` header. The `settings.beat_tokens.dropped` warning at the start names each line tocsin could not use |
 | `403` | `beat_not_allowed`: the token is valid, but its line does not name this beat. `host_not_allowed`: the `Host` is a name `ALLOWED_HOSTS` does not list |
 | `404` | `unknown_beat`: the token is valid and the id is not in `BEATS`. `not_found`: the URL is not `/api/beats/<id>/ping`, such as an extra path segment or the `/beat/<id>` of knell 4.0 and earlier |
 | `405` | `method_not_allowed`: any method other than `POST`, with `Allow: POST` |

@@ -14,7 +14,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 )
 
-// MaxBeatTokenEntries bounds BEAT_TOKENS: two entries per beat at the
+// MaxBeatTokenEntries bounds TOCSIN_BEAT_TOKENS: two entries per beat at the
 // maxBeats cap, so every beat can overlap an old and a new token during a
 // rotation. It also bounds the comparisons TokenSet.Match makes per ping.
 const MaxBeatTokenEntries = 2 * maxBeats
@@ -22,7 +22,7 @@ const MaxBeatTokenEntries = 2 * maxBeats
 // beatSetSeparator joins the beat ids one entry covers.
 const beatSetSeparator = "+"
 
-// BeatTokens is the parsed BEAT_TOKENS: the token set every ping is matched
+// BeatTokens is the parsed TOCSIN_BEAT_TOKENS: the token set every ping is matched
 // against, and for each token NewTokenSet was given, in that order, the beat
 // ids it may ping. Covers stays aligned with those tokens, dropped ones
 // included, because Match answers an index into them and never a dropped one.
@@ -32,7 +32,7 @@ type BeatTokens struct {
 	Covers [][]string
 }
 
-// tokenDrops is what parseBeatTokens left out: the BEAT_TOKENS line numbers it
+// tokenDrops is what parseBeatTokens left out: the TOCSIN_BEAT_TOKENS line numbers it
 // dropped, ascending, and the beats from BEATS no kept line covers.
 type tokenDrops struct {
 	lines     []int
@@ -40,13 +40,13 @@ type tokenDrops struct {
 }
 
 // errBeatTokensBlank and errBeatTokensRequired are the two diagnoses for a
-// BEAT_TOKENS that envx reports blank (envx.ErrBlankSecret) or finds unset,
+// TOCSIN_BEAT_TOKENS that envx reports blank (envx.ErrBlankSecret) or finds unset,
 // kept apart because the operator's next move differs: a blank value, empty
 // included, came from somewhere; an unset one did not. A value that is not
 // blank but parses to no token gets warnBeatTokenDrops' WARN instead.
 var (
-	errBeatTokensBlank    = errors.New("BEAT_TOKENS is blank. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
-	errBeatTokensRequired = errors.New("BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point BEAT_TOKENS_FILE at a file holding them")
+	errBeatTokensBlank    = errors.New("TOCSIN_BEAT_TOKENS is blank. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point TOCSIN_BEAT_TOKENS_FILE at a file holding them")
+	errBeatTokensRequired = errors.New("TOCSIN_BEAT_TOKENS is required. Give each beat its own token, one <beats>:<token> entry per line, such as backup:<the output of `openssl rand -hex 16`>, or point TOCSIN_BEAT_TOKENS_FILE at a file holding them")
 )
 
 // removedBeatTokenVars are v3's shared-token settings, which v4 no longer
@@ -62,9 +62,9 @@ func removedBeatTokenSet() bool {
 	})
 }
 
-var beatTokensKey = envx.K("BEAT_TOKENS")
+var beatTokensKey = envx.K("TOCSIN_BEAT_TOKENS")
 
-// loadBeatTokens reads the required BEAT_TOKENS, or its _FILE form, and
+// loadBeatTokens reads the required TOCSIN_BEAT_TOKENS, or its _FILE form, and
 // parses it against the configured beats. Without beats, because BEATS is wrong
 // itself, it only sees whether there is something to read: each line would name
 // an unknown beat.
@@ -73,7 +73,7 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	if err != nil {
 		// A diagnostic for the v3 upgrade, not an accepted spelling.
 		if (errors.Is(err, errBeatTokensRequired) || errors.Is(err, errBeatTokensBlank)) && removedBeatTokenSet() {
-			err = fmt.Errorf("%w. BEAT_TOKEN was removed in knell 4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
+			err = fmt.Errorf("%w. BEAT_TOKEN was removed in knell 4: move its token into TOCSIN_BEAT_TOKENS as <beat>+<beat>:<token>, listing every beat it pinged", err)
 		}
 		return BeatTokens{}, src, err
 	}
@@ -83,8 +83,8 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 	tokens, drops := parseBeatTokens(raw, beats)
 	warnBeatTokenDrops(tokens, drops, src)
 	if removedBeatTokenSet() {
-		slog.Warn("BEAT_TOKEN was removed in knell 4 and is ignored. Unset it to keep the old credential out of the process environment",
-			"variables", strings.Join(removedBeatTokenVars, ","))
+		slog.Warn("settings.beat_token.ignored", "variables", strings.Join(removedBeatTokenVars, ","),
+			"detail", "knell 4 removed BEAT_TOKEN. Unset it to keep the old credential out of the process environment")
 	}
 	return tokens, src, nil
 }
@@ -94,21 +94,21 @@ func loadBeatTokens(beats []Beat) (BeatTokens, envx.SecretSource, error) {
 // what the senders lose.
 func warnBeatTokenDrops(tokens BeatTokens, drops tokenDrops, src envx.SecretSource) {
 	if len(drops.lines) > 0 {
-		slog.Warn("BEAT_TOKENS lines dropped. A dropped line grants none of the beats it names. Each line is <beats>:<token>, with beat ids from BEATS joined by +. A token is one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs. It is 16 to 512 characters long, its = signs included. The configuration guide lists every drop rule",
+		slog.Warn("settings.beat_tokens.dropped", "detail", "A dropped line grants none of the beats it names. Each line is <beats>:<token>, with beat ids from BEATS joined by +. A token is one or more ASCII letters, digits or - . _ ~ + / followed by any number of = signs. It is 16 to 512 characters long, its = signs included. The configuration guide lists every drop rule",
 			"setting", beatTokensKey.String(), "lines", drops.lines[:min(len(drops.lines), 4)],
 			"dropped_count", len(drops.lines), "source", string(src))
 	}
 	switch {
 	case tokens.Set.Len() == 0:
-		slog.Warn("BEAT_TOKENS kept no token, so tocsin refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names",
-			"setting", beatTokensKey.String())
+		slog.Warn("settings.beat_tokens.empty", "setting", beatTokensKey.String(),
+			"detail", "No token is left, so tocsin refuses every ping and reports every beat missing at its deadline. Fix the lines the warning above names")
 	case len(drops.uncovered) > 0:
-		slog.Warn("BEAT_TOKENS gives these beats no usable token, so no job can ping them and each is reported missing at its deadline. Add a line for each",
-			"setting", beatTokensKey.String(), "beats", strings.Join(drops.uncovered, ","))
+		slog.Warn("settings.beat_tokens.missing", "setting", beatTokensKey.String(), "beats", strings.Join(drops.uncovered, ","),
+			"detail", "These beats have no usable token, so no job can ping them and each is reported missing at its deadline. Add a line for each")
 	}
 }
 
-// parseBeatTokens parses BEAT_TOKENS: one <beats>:<token> entry per line,
+// parseBeatTokens parses TOCSIN_BEAT_TOKENS: one <beats>:<token> entry per line,
 // split at the first colon, where <beats> is one beat id or several joined
 // with "+". It reports each line it drops by number, never by a byte, since a
 // line written token-first puts the secret where the beat ids belong.

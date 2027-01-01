@@ -18,9 +18,9 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 )
 
-// plainWebhookKey matches DISCORD_WEBHOOK_URL as a word of its own, never as
-// the prefix of DISCORD_WEBHOOK_URL_FILE.
-var plainWebhookKey = regexp.MustCompile(`\bDISCORD_WEBHOOK_URL\b`)
+// plainWebhookKey matches NOTIFY_DISCORD_ADDRESS as a word of its own, never as
+// the prefix of NOTIFY_DISCORD_ADDRESS_FILE.
+var plainWebhookKey = regexp.MustCompile(`\bNOTIFY_DISCORD_ADDRESS\b`)
 
 // fakeSecretFile is an fs.File whose Stat reports size while Read serves r,
 // so the size and grew-mid-read classes can be staged without a writer race.
@@ -42,20 +42,20 @@ func (fakeSecretInfo) ModTime() time.Time { return time.Time{} }
 func (fakeSecretInfo) IsDir() bool        { return false }
 func (fakeSecretInfo) Sys() any           { return nil }
 
-// envxSecretFileError returns the real error envx gives DISCORD_WEBHOOK_URL
-// when DISCORD_WEBHOOK_URL_FILE holds filePath and open answers the open.
+// envxSecretFileError returns the real error envx gives NOTIFY_DISCORD_ADDRESS
+// when NOTIFY_DISCORD_ADDRESS_FILE holds filePath and open answers the open.
 func envxSecretFileError(t *testing.T, filePath string, open func(string) (fs.File, error)) error {
 	t.Helper()
 	src := envx.Source{
 		Lookup: func(k string) (string, bool) {
-			if k == discordKey.String()+"_FILE" {
+			if k == "NOTIFY_DISCORD_ADDRESS_FILE" {
 				return filePath, true
 			}
 			return "", false
 		},
 		Open: open,
 	}
-	_, _, err := src.SecretWithSource(discordKey)
+	_, _, err := src.SecretWithSource(envx.K("NOTIFY_DISCORD_ADDRESS"))
 	if err == nil {
 		t.Fatal("envx accepted the staged secret file; the fixture no longer reaches the class it names")
 	}
@@ -146,7 +146,7 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		},
 		"unreadable for another reason": {
 			err:       envxSecretFileError(t, cleanPath, openErr(syscall.ENOTDIR)),
-			wantText:  "could not be read (secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE: secret file could not be read: open: " + syscall.ENOTDIR.Error(),
+			wantText:  "could not be read (secret NOTIFY_DISCORD_ADDRESS from NOTIFY_DISCORD_ADDRESS_FILE: secret file could not be read: open: " + syscall.ENOTDIR.Error(),
 			wantIs:    []error{envx.ErrSecretFileUnreadable},
 			wantErrno: syscall.ENOTDIR,
 		},
@@ -161,18 +161,18 @@ func TestSecretFileErrorNamesEveryFailureClass(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := secretFileError("DISCORD_WEBHOOK_URL", tt.err)
+			got := secretFileError("NOTIFY_DISCORD_ADDRESS", tt.err)
 			if got == nil {
 				t.Fatal("secretFileError returned nil: every envx secret-file failure must fail startup with a message of its own, or the operator is left with no diagnosis at all")
 			}
 			if !strings.Contains(got.Error(), tt.wantText) {
 				t.Errorf("secretFileError = %q, want it to name this class by saying %q: a branch wired to the wrong sentinel sends the operator to the wrong remedy, and nothing else in the process contradicts it", got, tt.wantText)
 			}
-			if !strings.Contains(got.Error(), "DISCORD_WEBHOOK_URL_FILE") || !plainWebhookKey.MatchString(got.Error()) {
-				t.Errorf("secretFileError = %q, want it to name DISCORD_WEBHOOK_URL_FILE and, as a separate word, DISCORD_WEBHOOK_URL, so the operator knows which variable is broken and which setting it feeds", got)
+			if !strings.Contains(got.Error(), "NOTIFY_DISCORD_ADDRESS_FILE") || !plainWebhookKey.MatchString(got.Error()) {
+				t.Errorf("secretFileError = %q, want it to name NOTIFY_DISCORD_ADDRESS_FILE and, as a separate word, NOTIFY_DISCORD_ADDRESS, so the operator knows which variable is broken and which setting it feeds", got)
 			}
-			if !tt.unwrapped && !strings.Contains(got.Error(), "secret DISCORD_WEBHOOK_URL from DISCORD_WEBHOOK_URL_FILE") {
-				t.Errorf("secretFileError = %q, want envx's own text naming both DISCORD_WEBHOOK_URL and DISCORD_WEBHOOK_URL_FILE", got)
+			if !tt.unwrapped && !strings.Contains(got.Error(), "secret NOTIFY_DISCORD_ADDRESS from NOTIFY_DISCORD_ADDRESS_FILE") {
+				t.Errorf("secretFileError = %q, want envx's own text naming both NOTIFY_DISCORD_ADDRESS and NOTIFY_DISCORD_ADDRESS_FILE", got)
 			}
 			for _, want := range tt.wantIs {
 				if !errors.Is(got, want) {
@@ -220,13 +220,13 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	unsetEnv(t, "BEAT_TOKENS")
-	t.Setenv("BEAT_TOKENS_FILE", tokenFile)
+	unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", tokenFile)
 	rec := capture.Default(t)
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with an oversized BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before tocsin runs with a token set that refuses every ping")
+		t.Fatal("Load() with an oversized TOCSIN_BEAT_TOKENS_FILE = nil, want error: an unread secret file must fail startup before tocsin runs with a token set that refuses every ping")
 	}
 	if !strings.Contains(err.Error(), "larger than the 1 MiB secret-file limit") {
 		t.Errorf("error = %q, want the too-large diagnosis: it is the only one whose remedy is the mount rather than the file's content", err)
@@ -234,15 +234,15 @@ func TestLoadRejectsAnOversizedSecretFile(t *testing.T) {
 	if !errors.Is(err, envx.ErrSecretFileTooLarge) {
 		t.Errorf("errors.Is(err, envx.ErrSecretFileTooLarge) = false for %q", err)
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE") {
-		t.Errorf("error = %q, want BEAT_TOKENS_FILE named so the operator knows which mount to fix", err)
+	if !strings.Contains(err.Error(), "TOCSIN_BEAT_TOKENS_FILE") {
+		t.Errorf("error = %q, want TOCSIN_BEAT_TOKENS_FILE named so the operator knows which mount to fix", err)
 	}
 	for _, marker := range []string{dirMarker, fileMarker} {
 		if strings.Contains(err.Error(), marker) {
-			t.Errorf("error = %q contains %q from the BEAT_TOKENS_FILE path; that value is the bearer token itself whenever the operator pasted the credential into the file variable, and startup errors are shipped to the log store", err, marker)
+			t.Errorf("error = %q contains %q from the TOCSIN_BEAT_TOKENS_FILE path; that value is the bearer token itself whenever the operator pasted the credential into the file variable, and startup errors are shipped to the log store", err, marker)
 		}
 		if rec.Contains(marker) || rec.AttrContains("", "", marker) {
-			t.Errorf("log %v carries %q from the BEAT_TOKENS_FILE path", rec.Messages(), marker)
+			t.Errorf("log %v carries %q from the TOCSIN_BEAT_TOKENS_FILE path", rec.Messages(), marker)
 		}
 	}
 }
@@ -258,26 +258,26 @@ func TestLoadShowsWhyAnUnreadableSecretFileFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	setValidLoadEnv(t)
-	unsetEnv(t, "BEAT_TOKENS")
-	t.Setenv("BEAT_TOKENS_FILE", dir)
+	unsetEnv(t, "TOCSIN_BEAT_TOKENS")
+	t.Setenv("TOCSIN_BEAT_TOKENS_FILE", dir)
 	rec := capture.Default(t)
 
 	_, err := Load(t.Context(), "")
 	if err == nil {
-		t.Fatal("Load() with BEAT_TOKENS_FILE naming a directory = nil, want error: an unread secret file must fail startup")
+		t.Fatal("Load() with TOCSIN_BEAT_TOKENS_FILE naming a directory = nil, want error: an unread secret file must fail startup")
 	}
-	if !strings.Contains(err.Error(), "BEAT_TOKENS_FILE could not be read (") || !strings.Contains(err.Error(), "not a regular file") {
-		t.Errorf("error = %q, want BEAT_TOKENS_FILE named with envx's not-a-regular-file reason", err)
+	if !strings.Contains(err.Error(), "TOCSIN_BEAT_TOKENS_FILE could not be read (") || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("error = %q, want TOCSIN_BEAT_TOKENS_FILE named with envx's not-a-regular-file reason", err)
 	}
 	if !errors.Is(err, envx.ErrSecretFileUnreadable) {
 		t.Errorf("errors.Is(err, envx.ErrSecretFileUnreadable) = false for %q", err)
 	}
 	for _, marker := range []string{parentMarker, dirMarker} {
 		if strings.Contains(err.Error(), marker) {
-			t.Errorf("error = %q contains %q from the BEAT_TOKENS_FILE path", err, marker)
+			t.Errorf("error = %q contains %q from the TOCSIN_BEAT_TOKENS_FILE path", err, marker)
 		}
 		if rec.Contains(marker) || rec.AttrContains("", "", marker) {
-			t.Errorf("log %v carries %q from the BEAT_TOKENS_FILE path", rec.Messages(), marker)
+			t.Errorf("log %v carries %q from the TOCSIN_BEAT_TOKENS_FILE path", rec.Messages(), marker)
 		}
 	}
 }

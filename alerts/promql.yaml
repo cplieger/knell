@@ -6,7 +6,7 @@
 # These rules watch tocsin itself, so evaluate them from a second vantage point.
 # Every series they read is registered at startup and every counter starts at
 # zero, so no rule needs an option set first. Thresholds, windows and severity
-# labels are starting points. Match the `job` selector to your scrape config.
+# labels are starting points. Scrape tocsin as job `tocsin`, the name TocsinDown reads.
 # docs/monitoring.md lists each rule and docs/alerts.md explains it.
 groups:
   - name: tocsin
@@ -15,30 +15,34 @@ groups:
       # target and keeps its labels. `absent(up{...})` catches a target that is
       # gone. Use an exact job matcher, never a regex. docs/monitoring.md says
       # why.
-      - alert: TocsinTargetDown
-        expr: up{job="tocsin"} == 0
+      - alert: TocsinDown
+        expr: up{job="tocsin"} == 0 or absent(up{job="tocsin"})
         for: 15m
         labels:
           severity: critical
         annotations:
-          summary: "tocsin is not being scraped successfully"
+          summary: "tocsin is not being scraped"
           description: >
-            No successful scrape of tocsin for 15m, so every beat it watches is
-            unmonitored. Check whether the container is running, the port is
-            right and the network reaches it.
+            No scrape of tocsin has succeeded for 15m, so every beat it watches
+            is unmonitored. Check whether the container runs, the port is right,
+            the network reaches it, and a scrape job named tocsin still exists.
 
-      - alert: TocsinTargetAbsent
-        expr: absent(up{job="tocsin"})
-        for: 15m
+      # tocsin counts each line it logs at ERROR by its name. The names left out
+      # here have a rule of their own, in this file or in alerts/logql.yaml.
+      - alert: TocsinErrorLogged
+        expr: |
+          increase(tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"}[15m]) > 0
+          or (tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} unless tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} offset 15m) > 0 and on (job, instance) tocsin_errors_logged_total{event="other"} offset 15m
+          or tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
+        for: 0m
         labels:
-          severity: critical
+          severity: warning
         annotations:
-          summary: "tocsin has no scrape target at all"
+          summary: "tocsin on {{ $labels.instance }} logged {{ $labels.event }} as an error"
           description: >
-            There is no up{job="tocsin"} series, so tocsin is no longer a
-            configured target and every other rule here is blind. Check for a
-            dropped scrape target or config, or a deleted pod or
-            ServiceMonitor.
+            Something failed that no other rule names. Search the log of tocsin
+            for the name in the event label: the fields of that line say what
+            happened.
 
       # A beat is overdue but its missing notice may not have reached you, for
       # example while the service is down. The metric is the ground truth.

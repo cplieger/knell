@@ -17,7 +17,7 @@ import (
 func setService(t *testing.T, env map[string]string) {
 	t.Helper()
 	setValidLoadEnv(t)
-	unsetEnv(t, "DISCORD_WEBHOOK_URL")
+	unsetEnv(t, "NOTIFY_DISCORD_ADDRESS")
 	for name, value := range env {
 		t.Setenv(name, value)
 	}
@@ -34,8 +34,8 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 		values  map[string]string
 		servers []string
 	}{
-		"Discord by its own name": {
-			env:     map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/api/webhooks/1/a?thread_id=2"},
+		"Discord": {
+			env:     map[string]string{"NOTIFY_DISCORD_ADDRESS": "https://discord.example/api/webhooks/1/a?thread_id=2"},
 			service: "discord",
 			values:  map[string]string{"address": "https://discord.example/api/webhooks/1/a?thread_id=2"},
 			servers: []string{"https://discord.example"},
@@ -49,7 +49,7 @@ func TestLoad_reads_the_service_its_variables_name(t *testing.T) {
 			servers: []string{"http://127.0.0.1:8080"},
 		},
 		"signs nobody sees at the ends": {
-			env:     map[string]string{"DISCORD_WEBHOOK_URL": "\ufeff https://discord.example/a\u200b\n"},
+			env:     map[string]string{"NOTIFY_DISCORD_ADDRESS": "\ufeff https://discord.example/a\u200b\n"},
 			service: "discord",
 			values:  map[string]string{"address": "https://discord.example/a"},
 			servers: []string{"https://discord.example"},
@@ -95,10 +95,10 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 		services []string
 	}{
 		"no service":    {nil, "", nil},
-		"two services":  {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_TOPIC": secret}, "", []string{"discord", "ntfy"}},
-		"mistyped name": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_TOPC": secret}, "name=NOTIFY_NTFY_TOPC", []string{"discord"}},
+		"two services":  {map[string]string{"NOTIFY_DISCORD_ADDRESS": hook, "NOTIFY_NTFY_TOPIC": secret}, "", []string{"discord", "ntfy"}},
+		"mistyped name": {map[string]string{"NOTIFY_DISCORD_ADDRESS": hook, "NOTIFY_NTFY_TOPC": secret}, "name=NOTIFY_NTFY_TOPC", []string{"discord"}},
 		"needed field missing": {
-			map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_NTFY_KEY": secret}, "NOTIFY_NTFY_TOPIC is needed", []string{"discord"},
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": hook, "NOTIFY_NTFY_KEY": secret}, "NOTIFY_NTFY_TOPIC is needed", []string{"discord"},
 		},
 		"blank value": {
 			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY": " "}, "NOTIFY_NTFY_KEY is blank", nil,
@@ -106,15 +106,15 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 		"secret file missing": {
 			map[string]string{"NOTIFY_NTFY_TOPIC": secret, "NOTIFY_NTFY_KEY_FILE": "/" + secret}, "NOTIFY_NTFY_KEY_FILE could not be read", nil,
 		},
-		"no address":           {map[string]string{"DISCORD_WEBHOOK_URL": secret}, "DISCORD_WEBHOOK_URL is malformed", nil},
-		"no path":              {map[string]string{"DISCORD_WEBHOOK_URL": "https://" + secret + ".example/"}, "DISCORD_WEBHOOK_URL has no path", nil},
-		"login in the address": {map[string]string{"DISCORD_WEBHOOK_URL": "https://bob:" + secret + "@d.example/a"}, "DISCORD_WEBHOOK_URL is malformed", nil},
+		"no address":           {map[string]string{"NOTIFY_DISCORD_ADDRESS": secret}, "NOTIFY_DISCORD_ADDRESS is malformed", nil},
+		"no path":              {map[string]string{"NOTIFY_DISCORD_ADDRESS": "https://" + secret + ".example/"}, "NOTIFY_DISCORD_ADDRESS has no path", nil},
+		"login in the address": {map[string]string{"NOTIFY_DISCORD_ADDRESS": "https://bob:" + secret + "@d.example/a"}, "NOTIFY_DISCORD_ADDRESS is malformed", nil},
 		"http to Discord": {
-			map[string]string{"DISCORD_WEBHOOK_URL": "http://discord.com/api/webhooks/1/" + secret}, "DISCORD_WEBHOOK_URL begins with http://", nil,
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": "http://discord.com/api/webhooks/1/" + secret}, "NOTIFY_DISCORD_ADDRESS begins with http://", nil,
 		},
 		"http to Discord's test version, beside a service that works": {
-			map[string]string{"DISCORD_WEBHOOK_URL": "http://Canary.Discord.com./api/webhooks/1/" + secret, "NOTIFY_NTFY_TOPIC": secret},
-			"DISCORD_WEBHOOK_URL begins with http://",
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": "http://Canary.Discord.com./api/webhooks/1/" + secret, "NOTIFY_NTFY_TOPIC": secret},
+			"NOTIFY_DISCORD_ADDRESS begins with http://",
 			[]string{"ntfy"},
 		},
 		"http to Slack": {
@@ -127,16 +127,16 @@ func TestLoad_leaves_out_what_cannot_work_and_never_quotes_a_value(t *testing.T)
 			map[string]string{"NOTIFY_GENERIC_ADDRESS": "http://[2606:4700:4700::1111]:8080/" + secret}, "NOTIFY_GENERIC_ADDRESS begins with http://", nil,
 		},
 		"sign that shows as nothing in the address": {
-			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\ufe0f/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": hook + "\ufe0f/" + secret}, "NOTIFY_DISCORD_ADDRESS holds a space or a sign that does not show", nil,
 		},
 		"sign that does not show before the address": {
-			map[string]string{"DISCORD_WEBHOOK_URL": "\u3164" + hook + "/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": "\u3164" + hook + "/" + secret}, "NOTIFY_DISCORD_ADDRESS holds a space or a sign that does not show", nil,
 		},
 		"sign that does not show in the address": {
-			map[string]string{"DISCORD_WEBHOOK_URL": hook + "\u200b/" + secret}, "DISCORD_WEBHOOK_URL holds a space or a sign that does not show", nil,
+			map[string]string{"NOTIFY_DISCORD_ADDRESS": hook + "\u200b/" + secret}, "NOTIFY_DISCORD_ADDRESS holds a space or a sign that does not show", nil,
 		},
-		"number that is none":     {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_THREAD": secret}, "NOTIFY_DISCORD_THREAD is refused (pattern)", nil},
-		"unknown name in a title": {map[string]string{"DISCORD_WEBHOOK_URL": hook, "NOTIFY_DISCORD_TITLE": "{{" + secret + "}}"}, "NOTIFY_DISCORD_TITLE holds a name in braces", nil},
+		"number that is none":     {map[string]string{"NOTIFY_DISCORD_ADDRESS": hook, "NOTIFY_DISCORD_THREAD": secret}, "NOTIFY_DISCORD_THREAD is refused (pattern)", nil},
+		"unknown name in a title": {map[string]string{"NOTIFY_DISCORD_ADDRESS": hook, "NOTIFY_DISCORD_TITLE": "{{" + secret + "}}"}, "NOTIFY_DISCORD_TITLE holds a name in braces", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setService(t, tc.env)
@@ -191,7 +191,7 @@ func TestLoad_goes_on_without_a_folder_it_cannot_read(t *testing.T) {
 	if err := os.WriteFile(folder, nil, 0o600); err != nil { // no folder, also for root
 		t.Fatal(err)
 	}
-	setService(t, map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/hook"})
+	setService(t, map[string]string{"NOTIFY_DISCORD_ADDRESS": "https://discord.example/hook"})
 	rec := capture.Default(t)
 	cfg, err := Load(t.Context(), folder)
 	if got := serviceNames(cfg.Services); err != nil || !slices.Equal(got, []string{"discord"}) {
@@ -217,9 +217,9 @@ func TestLoad_keeps_a_key_as_it_is_and_names_its_file(t *testing.T) {
 	}
 	unsetEnv(t, "NOTIFY_GOTIFY_ADDRESS")
 	unsetEnv(t, "NOTIFY_GOTIFY_KEY")
-	setService(t, map[string]string{"DISCORD_WEBHOOK_URL_FILE": file})
+	setService(t, map[string]string{"NOTIFY_DISCORD_ADDRESS_FILE": file})
 	rec := capture.Default(t)
-	if _, err := Load(t.Context(), ""); err == nil || !rec.AttrContains("notify.service.left_out", "reason", "DISCORD_WEBHOOK_URL_FILE is malformed") {
+	if _, err := Load(t.Context(), ""); err == nil || !rec.AttrContains("notify.service.left_out", "reason", "NOTIFY_DISCORD_ADDRESS_FILE is malformed") {
 		t.Errorf("Load() = %v, log = %v, want the file's variable named", err, rec.Messages())
 	}
 }
@@ -257,7 +257,7 @@ func TestLoad_takes_the_operators_own_templates(t *testing.T) {
 
 	// A broken file takes the template it replaces away, and the log names it.
 	unsetEnv(t, "NOTIFY_MY_CHAT_ADDRESS")
-	setService(t, map[string]string{"DISCORD_WEBHOOK_URL": "https://discord.example/hook"})
+	setService(t, map[string]string{"NOTIFY_DISCORD_ADDRESS": "https://discord.example/hook"})
 	rec := capture.Default(t)
 	cfg, err = Load(t.Context(), folder)
 	if err == nil || !strings.Contains(err.Error(), "no service for the notices is left") {

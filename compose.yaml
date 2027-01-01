@@ -10,8 +10,8 @@ services:
 
     environment:
       BEATS: "cron-backup:26h,pipeline-watchdog:20m"  # one id:deadline pair per job you watch
-      DISCORD_WEBHOOK_URL:  # from .env, the webhook URL of your channel. ntfy, Telegram and others: see README "Where the notices go"
-      BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; tocsin drops a line it cannot use, such as a placeholder, and logs its number
+      NOTIFY_DISCORD_ADDRESS:  # from .env, the webhook URL of your channel. ntfy, Telegram and others: see README "Where the notices go"
+      TOCSIN_BEAT_TOKENS: |  # one <beat>:<token> line per job, each token from "openssl rand -hex 16"; tocsin drops a line it cannot use, such as a placeholder, and logs its number
         cron-backup:CHANGEME
         pipeline-watchdog:CHANGEME-TOO
       NODE_NAME: "server-1"  # names this instance in every notice
@@ -19,8 +19,8 @@ services:
 
     ports:
       # Pings. Publish this port only to a network you trust, see README "Security".
-      # /healthz, /readyz and /metrics stay unpublished on 9191: a scraper on this network reaches tocsin:9191.
-      - "9190:9190"
+      # /healthz, /readyz and /metrics stay unpublished on 29331: a scraper on this network reaches tocsin:29331.
+      - "29330:29330"
 
     volumes:
       - "./data:/data"  # what tocsin remembers over a restart

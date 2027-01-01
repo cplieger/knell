@@ -154,7 +154,7 @@ func mustNew(b Beater, d *Deps) http.Handler {
 // beatPath is the beats.ping path for id.
 func beatPath(id string) string { return "/api/beats/" + id + "/ping" }
 
-// testBeatToken is the credential every test handler is built with. BEAT_TOKENS
+// testBeatToken is the credential every test handler is built with. TOCSIN_BEAT_TOKENS
 // is required in production (internal/config refuses to start without it), so
 // there is no ungated handler to test against: a test that is not about the gate
 // itself presents this token and gets the endpoint's real behaviour.
@@ -1741,7 +1741,7 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		wantSeen   int
 	}{
 		"allowed host records a beat":   {host: "tocsin.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"allowed host with port":        {host: "tocsin.example:9190", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host with port":        {host: "tocsin.example:29330", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"allowed host case-insensitive": {host: "TOCSIN.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"foreign host refused on beat":  {host: "attacker.example", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
@@ -1753,9 +1753,9 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		// The ping port admits an IP-address or localhost Host (WithDirectHosts),
 		// so a job that pings tocsin directly needs no entry; any other name stays
 		// under the list.
-		"address host records a beat":   {host: "192.0.2.10:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"localhost host records a beat": {host: "localhost:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"address host records a beat":   {host: "192.0.2.10:29330", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"localhost host records a beat": {host: "localhost:29330", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"loopback host records a beat":  {host: "127.0.0.1:29330", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"malformed host cannot match":   {host: "tocsin.example:notaport", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		"bracketed hostname is refused": {host: "[tocsin.example]", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 	}
@@ -1798,11 +1798,11 @@ func TestUnsetAllowedHostsAnswersDirectHosts(t *testing.T) {
 		host, peer string
 		want       int
 	}{
-		{"192.0.2.10:9190", "203.0.113.7:44444", http.StatusNoContent},
-		{"[2001:db8::1]:9190", "203.0.113.7:44444", http.StatusNoContent},
-		{"localhost:9190", "127.0.0.1:44444", http.StatusNoContent},
-		{"localhost:9190", "203.0.113.7:44444", http.StatusNoContent},
-		{"tocsin:9190", "203.0.113.7:44444", http.StatusForbidden},
+		{"192.0.2.10:29330", "203.0.113.7:44444", http.StatusNoContent},
+		{"[2001:db8::1]:29330", "203.0.113.7:44444", http.StatusNoContent},
+		{"localhost:29330", "127.0.0.1:44444", http.StatusNoContent},
+		{"localhost:29330", "203.0.113.7:44444", http.StatusNoContent},
+		{"tocsin:29330", "203.0.113.7:44444", http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", nil)

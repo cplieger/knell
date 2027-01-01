@@ -457,10 +457,10 @@ func (w *Watcher) logDropped() {
 	w.dropped = nil
 	w.mu.Unlock()
 	for i := range dropped {
-		slog.Warn("too many ended outages waiting, the newest is dropped and its end will never be told",
+		slog.Warn("outage.record.dropped",
 			"beat", dropped[i].id, "service", dropped[i].service, "waiting", state.MaxEnded, "silence", dropped[i].Silence.String(),
 			"since", dropped[i].Started.UTC(), "recovered", dropped[i].Observed.UTC(),
-			"retryable", false)
+			"retryable", false, "detail", "Too many ended outages wait for this service, so the end of the newest is never told")
 	}
 }
 
@@ -489,17 +489,17 @@ func (w *Watcher) logStopped(stored bool) {
 		}
 	}
 	w.mu.Unlock()
-	slog.Info("watch loop stopped", "owed_outages", total, "stored", stored)
+	slog.Info("watch.loop.stopped", "owed_outages", total, "stored", stored)
 	if stored {
 		return
 	}
 	for _, d := range owed {
 		if w.keeper != nil {
-			slog.Warn("shutting down after a failed save, tocsin may have forgotten these outages at its next start",
-				"beat", d.beat, "service", d.service, "outages", d.outages)
+			slog.Warn("outage.records.unsaved", "beat", d.beat, "service", d.service, "outages", d.outages,
+				"detail", "The last save failed, so tocsin may have forgotten these outages at its next start")
 			continue
 		}
-		slog.Warn("shutting down without a memory, the end of these outages will never be told",
-			"beat", d.beat, "service", d.service, "outages", d.outages, "retryable", false)
+		slog.Warn("outage.records.lost", "beat", d.beat, "service", d.service, "outages", d.outages, "retryable", false,
+			"detail", "tocsin has no memory, so the end of these outages is never told")
 	}
 }

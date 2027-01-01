@@ -234,7 +234,7 @@ func TestAMissingNoticeRepeatsWhileTheBeatStaysMissing(t *testing.T) {
 	_ = w.senders[0].sendDue(t.Context())
 	n.setAnswer(func(sent) error { return context.Canceled })
 	_ = w.senders[0].sendDue(t.Context())
-	if got := logs.Text(); !strings.Contains(got, `msg="notice abandoned, shutting down" beat=a service=chat kind=missing reminder=true outages=1 silence=1h11m0s retryable=true`) {
+	if got := logs.Text(); !strings.Contains(got, `msg=notice.message.abandoned beat=a service=chat kind=missing reminder=true outages=1 silence=1h11m0s retryable=true`) {
 		t.Errorf("log = %s\nwant an abandoned reminder that is no lost notice", got)
 	}
 	n.setAnswer(nil)
@@ -276,12 +276,12 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	if got := outages(); got != state.MaxEnded+1 {
 		t.Errorf("beat_outages_total = %v, want %d: a lost outage still counts", got, state.MaxEnded+1)
 	}
-	if got := logs.Text(); strings.Contains(got, "dropped") {
+	if got := logs.Text(); strings.Contains(got, "outage.record.dropped") {
 		t.Errorf("the ping itself logged the loss, so a stalled log driver would hold it up: %s", got)
 	}
 	slog.SetDefault(slog.New(pingingLog{Handler: slog.Default().Handler(), ping: func() { w.Beat("full-list") }}))
 	w.observeBeats()
-	if got := logs.Text(); !strings.Contains(got, "the newest is dropped") ||
+	if got := logs.Text(); !strings.Contains(got, "outage.record.dropped") ||
 		!strings.Contains(got, "silence=19m0s since=2026-07-23T13:56:00.000Z recovered=2026-07-23T14:15:00.000Z retryable=false") {
 		t.Errorf("log of a lost outage = %q, want the newest outage's silence, its two times and retryable=false", got)
 	}
@@ -292,7 +292,7 @@ func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	if err := w.Run(stopped); err != nil {
 		t.Errorf("Run = %v, want nil", err)
 	}
-	if got := strings.Count(logs.Text(), "the newest is dropped"); got != 2 {
+	if got := strings.Count(logs.Text(), "outage.record.dropped"); got != 2 {
 		t.Errorf("%d lines of lost outages after a stop, want 2: the last one was lost right before it", got)
 	}
 	n.setAnswer(nil)
@@ -372,9 +372,9 @@ func TestAttemptsAreCountedAndLoggedByTheirOutcome(t *testing.T) {
 	}
 	text := logs.Text()
 	for _, want := range []string{
-		`level=ERROR msg="notice failed, it will be tried again" beat=a service=chat kind=missing reminder=false outages=1 silence=11m0s error="discord down" retryable=true`,
-		`level=INFO msg="notice abandoned, shutting down" beat=a service=chat kind=recovered reminder=false outages=1 silence=11m0s retryable=false`,
-		`level=INFO msg="notice delivered" beat=a service=chat kind=recovered`,
+		`level=ERROR msg=notice.message.failed beat=a service=chat kind=missing reminder=false outages=1 silence=11m0s error="discord down" retryable=true detail="tocsin tries again"`,
+		`level=INFO msg=notice.message.abandoned beat=a service=chat kind=recovered reminder=false outages=1 silence=11m0s retryable=false`,
+		`level=INFO msg=notice.message.delivered beat=a service=chat kind=recovered`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("log lacks %q in:\n%s", want, text)
@@ -584,8 +584,8 @@ func TestAStopWithoutAMemoryNamesWhatIsLost(t *testing.T) {
 		time.Sleep(time.Second)
 		stop()
 		text := logs.Text()
-		if !strings.Contains(text, `msg="watch loop stopped" owed_outages=2 stored=false`) ||
-			!strings.Contains(text, `the end of these outages will never be told" beat=lost service=chat outages=1 retryable=false`) ||
+		if !strings.Contains(text, `msg=watch.loop.stopped owed_outages=2 stored=false`) ||
+			!strings.Contains(text, `msg=outage.records.lost beat=lost service=chat outages=1 retryable=false`) ||
 			!strings.Contains(text, "beat=told service=chat outages=1") || strings.Contains(text, "beat=fine") {
 			t.Errorf("log of the stop:\n%s", text)
 		}

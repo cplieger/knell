@@ -26,7 +26,7 @@ const loggedPathCap = 128
 const beatsNamespace = "/api/beats"
 
 // The per-token request rate: far above any sender, so only a runaway or a
-// leaked token meets it. One bucket per BEAT_TOKENS entry.
+// leaked token meets it. One bucket per TOCSIN_BEAT_TOKENS entry.
 const (
 	keyRateBurst    = 600
 	keyRateInterval = 100 * time.Millisecond

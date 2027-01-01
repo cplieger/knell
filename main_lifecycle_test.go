@@ -32,7 +32,7 @@ import (
 // stillRunningWarn is the message awaitWatchLoop logs when the watch loop
 // outlives the shutdown grace, spelled out here so a reworded production line
 // fails the tests that assert on it rather than silently matching nothing.
-const stillRunningWarn = "watch loop still running at the end of the shutdown grace"
+const stillRunningWarn = "watch.loop.unfinished"
 
 // opsShutdownGrace is the grace httpserver gives the operations listener once
 // the ping listener has drained, so it adds to shutdownGrace.
@@ -373,7 +373,7 @@ func TestRunGatesTheBeatEndpointWithTheConfiguredToken(t *testing.T) {
 	addr, opsAddr := prepareLifecycleRun(t, beat)
 	// prepareLifecycleRun installs the shared testBeatToken; this overrides it
 	// with the value under test.
-	t.Setenv("BEAT_TOKENS", beat+":"+token)
+	t.Setenv("TOCSIN_BEAT_TOKENS", beat+":"+token)
 
 	r := startLifecycleRun(t, os.Stderr)
 	waitForHealthyWithin(t, opsAddr, 10*time.Second)
@@ -439,7 +439,7 @@ func TestRunAppliesConfiguredHostAllowlist(t *testing.T) {
 	if status := pingAsHost(t, addr, "tocsin.internal"); status != http.StatusNoContent {
 		t.Errorf("ping with the configured Host = %d, want 204: run() must hand cfg.AllowedHosts to the ping listener, or every sender using that name is locked out", status)
 	}
-	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:9191"); status != http.StatusOK {
+	if status, body := getHealthzAsHost(t, opsAddr, "192.0.2.10:29331"); status != http.StatusOK {
 		t.Errorf("ops request with an address as Host = %d, want 200: it needs no entry (body %s)", status, body)
 	}
 
@@ -795,7 +795,7 @@ func TestTeardownAfterServeExitMarksUnhealthyThenCancelsAndWaits(t *testing.T) {
 	if st.Healthy() {
 		t.Error("verdict still healthy after the serve loop exited: /healthz would call a stopping process healthy")
 	}
-	if !rec.Contains("serve loop exited, tearing down") {
+	if !rec.AttrContains("app.stop.started", "detail", "ended by itself") {
 		t.Errorf("messages = %v, want the non-graceful exit named; without it the watch loop's abandoned-delivery lines are read before anything says why", rec.Messages())
 	}
 	if n := rec.CountLevel(slog.LevelWarn, stillRunningWarn); n != 0 {
@@ -830,7 +830,7 @@ func TestStopBeforeServingEndsAsACleanStop(t *testing.T) {
 	if st.Healthy() {
 		t.Error("verdict still healthy after the stop: /healthz would call a stopping process healthy")
 	}
-	if !rec.Contains("shutting down") {
+	if !rec.Contains("app.stop.started") {
 		t.Errorf("messages = %v, want the shutdown announced as on a graceful stop", rec.Messages())
 	}
 }
@@ -1338,7 +1338,7 @@ func TestSignalBetweenTheBindsAndServingIsACleanStop(t *testing.T) {
 	r.waitForReturn(t, 5*time.Second, "after a signal that landed before serving")
 	// The first line proves the signal hit the pre-serve window; without it a
 	// run that served anyway would pass too.
-	for _, want := range []string{"httpserver.ops_listener.unserved", `msg="shutting down"`, `msg="watch loop stopped"`} {
+	for _, want := range []string{"httpserver.ops_listener.unserved", `msg=app.stop.started`, `msg=watch.loop.stopped`} {
 		waitForLogWithin(t, logs, want, 2*time.Second)
 	}
 }

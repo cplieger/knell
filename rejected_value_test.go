@@ -64,7 +64,7 @@ func TestHealthProbeNamesTheSettingNotItsValue(t *testing.T) {
 	t.Parallel()
 	for name, addr := range map[string]string{
 		"no port":             rejectedValueCanary,
-		"no valid URL host":   "pasted-credential canary:9191",
+		"no valid URL host":   "pasted-credential canary:29331",
 		"a port out of range": rejectedValueCanary + ":99999",
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cplieger/go/core/slogx"
-	"github.com/cplieger/go/httpclient/v2"
 	"go.escarcelle.dev/tocsin/internal/notify"
 )
 
@@ -17,7 +15,7 @@ import (
 // 0 when every service did and every variable of a service has one. It opens no port and no memory, so it runs
 // beside the tocsin that watches.
 func sendTestNotices(ctx context.Context, out, stderr io.Writer) int {
-	slogx.Setup(slogx.Options{Output: stderr, Cause: httpclient.CauseWord})
+	setupLog(stderr)
 	cfg, err := loadConfig(ctx, filepath.Join(stateDir, templateFolder))
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "No test notice was sent, because tocsin cannot start with these settings: %v\n", err)

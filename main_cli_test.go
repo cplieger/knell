@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -46,23 +47,23 @@ func TestMain(m *testing.M) {
 
 // tocsinSettings is every variable tocsin's configuration reads.
 var tocsinSettings = []string{
-	"ALLOWED_HOSTS", "BEATS", "BEAT_TOKEN", "BEAT_TOKEN_FILE", "BEAT_TOKENS",
-	"BEAT_TOKENS_FILE", "DISCORD_WEBHOOK_URL", "DISCORD_WEBHOOK_URL_FILE",
-	"LISTEN_ADDR", "LOG_LEVEL", "MISSING_REPEAT", "NODE_NAME",
+	"ALLOWED_HOSTS", "BEATS", "BEAT_TOKEN", "BEAT_TOKEN_FILE", "TOCSIN_BEAT_TOKENS",
+	"TOCSIN_BEAT_TOKENS_FILE", "NOTIFY_DISCORD_ADDRESS", "NOTIFY_DISCORD_ADDRESS_FILE",
+	"LISTEN_ADDR", "LOG_FORMAT", "LOG_LEVEL", "MISSING_REPEAT_INTERVAL", "NODE_NAME",
 	"OPS_LISTEN_ADDR", "TRUSTED_PROXIES", "HTTP_PROXY", "HTTPS_PROXY",
 	"NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
 }
 
 // childEnv builds a re-executed tocsin child's environment: the parent's, with
 // LOG_LEVEL pinned to info because several cases use an INFO line as the
-// no-boot oracle. Each env entry is then applied: "KEY=" removes KEY entirely
+// no-boot oracle, and LOG_FORMAT to text, which logFields reads. Each env entry is then applied: "KEY=" removes KEY entirely
 // (config.Load refuses a present but empty _FILE variable, which would fail the
 // wrong gate), anything else overrides. os/exec keeps the last duplicate, so a
 // caller's own LOG_LEVEL still wins.
 func childEnv(env []string) []string {
 	// atexit_sleep_ms=0: under -race each child would otherwise sleep a
 	// second at exit.
-	out := append(os.Environ(), "LOG_LEVEL=info", "GORACE=atexit_sleep_ms=0")
+	out := append(os.Environ(), "LOG_LEVEL=info", "LOG_FORMAT=text", "GORACE=atexit_sleep_ms=0")
 	for _, e := range env {
 		if key, val, _ := strings.Cut(e, "="); val == "" {
 			out = slices.DeleteFunc(out, func(entry string) bool {
@@ -88,17 +89,17 @@ func bootEnv(beats, addr string) []string {
 func bootEnvOps(beats, addr, opsAddr string) []string {
 	env := []string{
 		"BEATS=" + beats,
-		"DISCORD_WEBHOOK_URL=" + testWebhookURL,
+		"NOTIFY_DISCORD_ADDRESS=" + testWebhookURL,
 		"LISTEN_ADDR=" + addr,
 		"OPS_LISTEN_ADDR=" + opsAddr,
 	}
 	for _, key := range secretEnvKeys {
 		env = append(env, key+"=")
 	}
-	// After the clearing sweep, because BEAT_TOKENS is in it: the tokens are
+	// After the clearing sweep, because TOCSIN_BEAT_TOKENS is in it: the tokens are
 	// REQUIRED, so a child that cleared them exits at the configuration gate
 	// instead of booting.
-	env = append(env, "BEAT_TOKENS="+beatTokensFor(beats, testBeatToken))
+	env = append(env, "TOCSIN_BEAT_TOKENS="+beatTokensFor(beats, testBeatToken))
 	return env
 }
 
@@ -226,9 +227,9 @@ func cutLogToken(s, stops string) (token, rest string, ok bool) {
 
 // startServingTocsin re-executes this test binary as tocsin with env and blocks
 // until it logs its bound listeners, recording their addresses, and its
-// /healthz answers 200: the health loops start only after the "listening" line,
+// /healthz answers 200: the health loops start only after the "app.server.started" line,
 // so a probe right after it can read 503. The CLI boot tests share it so the
-// boot and the parse of its "listening" record cannot drift apart and hang one
+// boot and the parse of its "app.server.started" record cannot drift apart and hang one
 // of them. Port 0 keeps the child off reserved ports, and childEnv's LOG_LEVEL=info
 // keeps the lines the oracles read.
 func startServingTocsin(t *testing.T, env []string) *servingTocsin {
@@ -258,7 +259,7 @@ func startServingTocsin(t *testing.T, env []string) *servingTocsin {
 			t.Errorf("reading tocsin's stderr: %v; log so far:\n%s", child.scanErr, strings.Join(child.lines, "\n"))
 		}
 	})
-	// ready closes at the first "listening" line, with addr and opsAddr set
+	// ready closes at the first "app.server.started" line, with addr and opsAddr set
 	// from it when the whole record parses, or when the scan stops, so a
 	// malformed record or a failed read ends the wait at once instead of at the
 	// child's deadline.
@@ -271,7 +272,7 @@ func startServingTocsin(t *testing.T, env []string) *servingTocsin {
 		for scanner.Scan() {
 			line := scanner.Text()
 			child.lines = append(child.lines, line)
-			if fields, ok := logFields(line); !heard && fields["msg"] == "listening" {
+			if fields, ok := logFields(line); !heard && fields["msg"] == "app.server.started" {
 				heard = true
 				if ok {
 					child.addr, child.opsAddr = fields["addr"], fields["ops_addr"]
@@ -306,7 +307,7 @@ func TestHealthSubcommandAsksTheListenerWithoutBooting(t *testing.T) {
 		if code != 1 {
 			t.Errorf("tocsin health with no listener = exit %d, want 1: %s", code, out)
 		}
-		if strings.Contains(out, "listening") {
+		if strings.Contains(out, "app.server.started") {
 			t.Errorf("tocsin health booted the server: %s", out)
 		}
 	})
@@ -360,10 +361,40 @@ func unusedLoopbackAddr(t *testing.T) string {
 	return addr
 }
 
+// TestHelpListsEveryCommand pins that `tocsin help` names every command on
+// standard output and starts nothing.
+func TestHelpListsEveryCommand(t *testing.T) {
+	code, out := runMain(t, nil, "help")
+	if code != 0 {
+		t.Errorf("tocsin help = exit %d, want 0", code)
+	}
+	var got []string
+	for line := range strings.Lines(out) {
+		command, _, _ := strings.Cut(line, "  ")
+		got = append(got, strings.TrimSpace(command))
+	}
+	if want := []string{"tocsin", "tocsin health", "tocsin help", "tocsin test", "tocsin version"}; !slices.Equal(got, want) {
+		t.Errorf("tocsin help lists %q, want %q", got, want)
+	}
+}
+
+// TestTheLogIsJSONAtFirst reads the first line of a start without LOG_FORMAT.
+func TestTheLogIsJSONAtFirst(t *testing.T) {
+	_, out := runMain(t, []string{"LOG_FORMAT="}, "serve")
+	first, _, _ := strings.Cut(out, "\n")
+	var line struct {
+		Time time.Time `json:"time"`
+		Msg  string    `json:"msg"`
+	}
+	if err := json.Unmarshal([]byte(first), &line); err != nil || line.Msg != "lifecycle.app.started" || line.Time.Location() != time.UTC {
+		t.Errorf("first line = %q (%v), want lifecycle.app.started in JSON with its time in UTC", first, err)
+	}
+}
+
 // TestUnknownSubcommandExitsTwoWithoutBooting pins that an unrecognized argv
 // is a usage error, not an accidental boot: a mistyped healthcheck command
 // must not start a second switch on the same port. It exits through the
-// one exit line every other failure uses, which TocsinExitedWithError reads.
+// line every failed start writes, which TocsinExitedWithError reads.
 func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 	// The argument stands in for a credential a miswired command line
 	// expanded into argv: the exit line must not echo it.
@@ -372,30 +403,26 @@ func TestUnknownSubcommandExitsTwoWithoutBooting(t *testing.T) {
 	if code != 2 {
 		t.Errorf("tocsin %s = exit %d, want 2: %s", canary, code, out)
 	}
-	if !strings.Contains(out, `level=ERROR msg="tocsin exited with error"`) {
+	if !strings.Contains(out, `level=ERROR msg=app.start.failed stage=command `) {
 		t.Errorf("output = %q, want the usage failure on the one exit line: a mistyped container command crash-loops while publishing no metrics at all, so this line is the only trace of the cause", out)
 	}
-	if strings.Contains(out, `msg="unknown command"`) {
-		t.Errorf("output = %q, want no second exit message beside the one exit line", out)
-	}
-	if !strings.Contains(out, "unknown command: the subcommands are health, test and version") {
-		t.Errorf("output = %q, want the error to name the supported subcommands; there is no metric to identify the cause from", out)
+	if !strings.Contains(out, "unknown command") || !strings.Contains(out, "\ntocsin health ") {
+		t.Errorf("output = %q, want the error and the commands there are", out)
 	}
 	for _, leak := range []string{"argvcanary", "relay.example"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("output = %q, echoes %q from the rejected argument", out, leak)
 		}
 	}
-	if strings.Contains(out, "listening") {
+	if strings.Contains(out, "app.server.started") {
 		t.Errorf("an unknown subcommand booted the server: %s", out)
 	}
 }
 
 // TestSignalledTocsinLogsTheCleanStopAsItsLastLineAndExitsZero pins the graceful
-// stop as an operator reads it: "stopped" as the last line and exit 0 tell a
+// stop as an operator reads it: app.stop.finished as the last line and exit 0 tell a
 // stop that finished apart from one killed at the container stop timeout, which
-// also logs "shutting down" and goes quiet. The oracle is the last line, since
-// "watch loop stopped" also contains the word.
+// also logs app.stop.started and goes quiet.
 func TestSignalledTocsinLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) {
 	child := startServingTocsin(t, bootEnv("cli-clean-stop:1m", "127.0.0.1:0"))
 	lines, err := child.interrupt(t)
@@ -404,14 +431,14 @@ func TestSignalledTocsinLogsTheCleanStopAsItsLastLineAndExitsZero(t *testing.T) 
 	if err != nil {
 		t.Errorf("tocsin after an interrupt = %v, want exit 0; a clean stop reported as a failure makes an ordinary restart look like a crash. log:\n%s", err, log)
 	}
-	if !strings.Contains(log, `msg="shutting down"`) {
+	if !strings.Contains(log, `msg=app.stop.started`) {
 		t.Errorf("log never announced the shutdown:\n%s", log)
 	}
 	last := ""
 	if len(lines) > 0 {
 		last = lines[len(lines)-1]
 	}
-	if fields, ok := logFields(last); !ok || fields["msg"] != "stopped" {
+	if fields, ok := logFields(last); !ok || fields["msg"] != "app.stop.finished" {
 		t.Errorf("last log line = %q, want the clean-stop line; without it a stop that finished under its own power and one killed at the container stop timeout leave identical logs. log:\n%s", last, log)
 	}
 }
@@ -445,15 +472,15 @@ func TestConfiguredLogLevelReachesTheRunningProcess(t *testing.T) {
 func TestRejectedConfigExitsOneWithoutLeakingTheWebhook(t *testing.T) {
 	code, out := runMain(t, []string{
 		"BEATS=api:20m",
-		"DISCORD_WEBHOOK_URL=" + testBrokenWebhookURL,
-		"DISCORD_WEBHOOK_URL_FILE=",
-		"BEAT_TOKENS=",
-		"BEAT_TOKENS_FILE=",
+		"NOTIFY_DISCORD_ADDRESS=" + testBrokenWebhookURL,
+		"NOTIFY_DISCORD_ADDRESS_FILE=",
+		"TOCSIN_BEAT_TOKENS=",
+		"TOCSIN_BEAT_TOKENS_FILE=",
 	})
 	if code != 1 {
 		t.Errorf("tocsin with a login in the webhook URL = exit %d, want 1: %s", code, out)
 	}
-	if !strings.Contains(out, `level=ERROR msg="tocsin exited with error"`) {
+	if !strings.Contains(out, `level=ERROR msg=app.start.failed stage=settings `) {
 		t.Errorf("output = %q, want the boot failure as a level-carrying STRUCTURED line: a rejected configuration crash-loops publishing no metrics, so this line is the operator's only trace, and a bare stderr print keeps the words while losing the level a Loki rule keys on", out)
 	}
 	if !strings.Contains(out, "no service for the notices is left") {

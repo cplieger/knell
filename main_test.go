@@ -46,9 +46,9 @@ const (
 // config.Load rejects a PRESENT-but-empty _FILE variable, and one leaked from
 // another test (or the ambient environment) changes what run() reads. One home,
 // so a newly added _FILE gate is cleared everywhere at once.
-var secretEnvKeys = []string{"DISCORD_WEBHOOK_URL_FILE", "BEAT_TOKENS", "BEAT_TOKENS_FILE", "BEAT_TOKEN", "BEAT_TOKEN_FILE"}
+var secretEnvKeys = []string{"NOTIFY_DISCORD_ADDRESS_FILE", "TOCSIN_BEAT_TOKENS", "TOCSIN_BEAT_TOKENS_FILE", "BEAT_TOKEN", "BEAT_TOKEN_FILE"}
 
-// beatTokensFor is a BEAT_TOKENS giving token every beat in a BEATS spec.
+// beatTokensFor is a TOCSIN_BEAT_TOKENS giving token every beat in a BEATS spec.
 func beatTokensFor(beats, token string) string {
 	var ids []string
 	for entry := range strings.SplitSeq(beats, ",") {
@@ -89,15 +89,16 @@ func installRunEnv(t *testing.T, beats, addr string) {
 func installRunEnvOps(t *testing.T, beats, addr, opsAddr string) {
 	t.Helper()
 	t.Setenv("BEATS", beats)
-	t.Setenv("DISCORD_WEBHOOK_URL", testWebhookURL)
+	t.Setenv("NOTIFY_DISCORD_ADDRESS", testWebhookURL)
 	for _, key := range secretEnvKeys {
 		unsetEnv(t, key)
 	}
-	// After the clearing sweep, because BEAT_TOKENS is in it: the tokens are
+	// After the clearing sweep, because TOCSIN_BEAT_TOKENS is in it: the tokens are
 	// REQUIRED, so a boot test that cleared them would fail at the
 	// configuration gate instead of reaching the one it means to exercise.
-	t.Setenv("BEAT_TOKENS", beatTokensFor(beats, testBeatToken))
+	t.Setenv("TOCSIN_BEAT_TOKENS", beatTokensFor(beats, testBeatToken))
 	t.Setenv("LISTEN_ADDR", addr)
+	t.Setenv("LOG_FORMAT", "text")
 	t.Setenv("OPS_LISTEN_ADDR", opsAddr)
 	if stateDir == "" {
 		useStateDir(t, t.TempDir())
@@ -110,7 +111,7 @@ func installRunEnvOps(t *testing.T, beats, addr, opsAddr string) {
 // config.Config, so a field dropped or crossed HERE is invisible to both: a
 // lost deadline arms every beat at zero and fires a false missing notice on
 // every restart, a lost id makes the configured beat 404 forever, and a lost
-// repeat interval silently turns MISSING_REPEAT off.
+// repeat interval silently turns MISSING_REPEAT_INTERVAL off.
 func TestWatchBeatsCarriesEveryFieldIntoTheStateMachine(t *testing.T) {
 	t.Parallel()
 
@@ -123,7 +124,7 @@ func TestWatchBeatsCarriesEveryFieldIntoTheStateMachine(t *testing.T) {
 		{ID: "cron-backup", Deadline: 26 * time.Hour, Repeat: 6 * time.Hour},
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("watchBeats = %v, want %v: a dropped deadline arms every beat at zero, so the first freshness refresh reports it overdue and the next sweep fires a false missing notice on every restart; a dropped id makes the beat unpingable and 404 forever; a dropped repeat sends one notice per outage whatever MISSING_REPEAT says", got, want)
+		t.Errorf("watchBeats = %v, want %v: a dropped deadline arms every beat at zero, so the first freshness refresh reports it overdue and the next sweep fires a false missing notice on every restart; a dropped id makes the beat unpingable and 404 forever; a dropped repeat sends one notice per outage whatever MISSING_REPEAT_INTERVAL says", got, want)
 	}
 	if beats := watchBeats(nil, 0); len(beats) != 0 {
 		t.Errorf("watchBeats(nil) = %v, want no beats", beats)
@@ -182,17 +183,17 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 			Values:   webhook.Values{"address": masked.NewSecret(testWebhookURL)},
 		}},
 		Node:       "node-1",
-		ListenAddr: ":9190",
+		ListenAddr: ":29330",
 		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
 
 	rec := capture.Default(t)
 	logConfig(&cfg)
 
-	if !rec.Contains("configuration loaded") {
+	if !rec.Contains("settings.values.loaded") {
 		t.Fatalf("messages = %v, want the startup summary", rec.Messages())
 	}
-	if !rec.HasAttr("configuration loaded", "services", "discord") {
+	if !rec.HasAttr("settings.values.loaded", "services", "discord") {
 		t.Errorf("startup summary does not name the service: %v", rec.Messages())
 	}
 	if rec.Contains(testWebhookSecret) || rec.AttrContains("", "", testWebhookSecret) {
@@ -201,26 +202,26 @@ func TestLogConfigNeverLeaksWebhookURL(t *testing.T) {
 	// Every attribute config.LogValue publishes must reach the shipped line, or
 	// an operator diagnosing a level that "did not apply" has nothing in the
 	// configuration line to confirm it against.
-	if !rec.HasAttr("configuration loaded", "log_level", "INFO") {
+	if !rec.HasAttr("settings.values.loaded", "log_level", "INFO") {
 		t.Errorf("startup summary omits the effective log_level: %v", rec.Messages())
 	}
-	if !rec.HasAttr("configuration loaded", "beats", "1") {
+	if !rec.HasAttr("settings.values.loaded", "beats", "1") {
 		t.Errorf("startup summary omits the beat count: %v", rec.Messages())
 	}
 	// The empty list has to reach the shipped line: a misspelled ALLOWED_HOSTS
 	// reads as unset and draws no parse warning, while every named Host is
 	// refused. cfg carries no policy here, which is also the nil-safety check
 	// for the attr.
-	if !rec.HasAttr("configuration loaded", "allowed_hosts", "allowlist(0)") {
+	if !rec.HasAttr("settings.values.loaded", "allowed_hosts", "allowlist(0)") {
 		t.Errorf("allowed_hosts should report allowlist(0) when no host is listed: %v", rec.Messages())
 	}
-	if !rec.Contains("watching beat") || !rec.AttrContains("watching beat", "beat", "api") {
+	if !rec.Contains("watch.beat.loaded") || !rec.AttrContains("watch.beat.loaded", "beat", "api") {
 		t.Errorf("per-beat startup line missing: %v", rec.Messages())
 	}
 }
 
 // TestLogConfigNeverPublishesTheBeatToken pins the startup summary's silence
-// about the credential. BEAT_TOKENS is required, so a presence attr could only
+// about the credential. TOCSIN_BEAT_TOKENS is required, so a presence attr could only
 // ever read "required" and would report no state at all — and the summary is the
 // one line that renders a whole Config, so it is where a rendering of the value
 // itself would surface. The token value and a redundant beat_auth presence attr
@@ -229,7 +230,7 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 	// Serial (no t.Parallel): swaps the process-global slog default.
 	cfg := config.Config{
 		Node:       "node-1",
-		ListenAddr: ":9190",
+		ListenAddr: ":29330",
 		Beats:      []config.Beat{{ID: "api", Deadline: 20 * time.Minute}},
 	}
 	tokens, refused := httpserver.NewTokenSet([]masked.Secret{masked.NewSecret(testBeatToken)})
@@ -244,7 +245,7 @@ func TestLogConfigNeverPublishesTheBeatToken(t *testing.T) {
 	if rec.Contains(testBeatToken) || rec.AttrContains("", "", testBeatToken) {
 		t.Errorf("startup log leaks the beat token: %v", rec.Messages())
 	}
-	if _, reported := rec.AttrValue("configuration loaded", "beat_auth"); reported {
+	if _, reported := rec.AttrValue("settings.values.loaded", "beat_auth"); reported {
 		t.Errorf("startup summary carries a beat_auth attr: %v; the token is required, so the attr reports no state and only gives a future edit a place to render the value", rec.Records())
 	}
 }
@@ -334,6 +335,9 @@ func TestRunFailsFastWhenTheOpsListenAddressIsAlreadyBound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "cannot listen on OPS_LISTEN_ADDR") {
 		t.Fatalf("run() = %v, want the bind failure naming OPS_LISTEN_ADDR", err)
+	}
+	if at, ok := errors.AsType[*stageError](err); !ok || at.stage != stagePorts || at.served {
+		t.Errorf("run() = %#v, want the stage ports of a start that failed", err)
 	}
 }
 

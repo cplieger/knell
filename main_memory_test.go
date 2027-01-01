@@ -95,7 +95,7 @@ func TestAForgottenFolderStopsTheStart(t *testing.T) {
 			}
 		}
 		// A service whose template lies in the folder is unknown without it.
-		t.Setenv("DISCORD_WEBHOOK_URL", "")
+		t.Setenv("NOTIFY_DISCORD_ADDRESS", "")
 		t.Setenv("NOTIFY_MY_CHAT_ADDRESS", "https://chat.example/hook")
 	}
 }

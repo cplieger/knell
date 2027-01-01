@@ -319,7 +319,7 @@
     },
     "/api/beats/{id}/ping": {
       "post": {
-        "description": "Records that the beat's job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. Send a token from `BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.",
+        "description": "Records that the beat's job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. Send a token from `TOCSIN_BEAT_TOKENS` whose line covers the beat as `Authorization: Bearer <token>`. The body is ignored and never read. A ping that carries `Idempotency-Key`, `Account-Expect` or another release's `Wire-Version` is refused. A client past its failed-token limit is answered `too_many_token_failures` whatever it sent, and a token over its request rate `rate_limited`; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token's rate.",
         "operationId": "beats.ping",
         "parameters": [
           {
@@ -1192,7 +1192,7 @@
     "beat_not_allowed": {
       "no_effect": true,
       "pre_lookup": true,
-      "remediation": "Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.",
+      "remediation": "Send the token whose TOCSIN_BEAT_TOKENS line names this beat, or add the beat to that line.",
       "status": 403
     },
     "cross_origin_refused": {
@@ -1277,13 +1277,13 @@
     "too_many_token_failures": {
       "no_effect": false,
       "pre_lookup": true,
-      "remediation": "Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.",
+      "remediation": "Wait for Retry-After, then send a token from TOCSIN_BEAT_TOKENS that covers the beat.",
       "status": 429
     },
     "unauthorized": {
       "no_effect": true,
       "pre_lookup": true,
-      "remediation": "Send a token from BEAT_TOKENS as Authorization: Bearer <token>.",
+      "remediation": "Send a token from TOCSIN_BEAT_TOKENS as Authorization: Bearer <token>.",
       "status": 401
     },
     "unknown_beat": {

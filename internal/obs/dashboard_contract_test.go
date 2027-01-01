@@ -478,7 +478,7 @@ func selectors(expr string) []selectorBlock {
 
 // TestDashboardQueriesAreTheTestedOnes fails when a panel query differs from
 // the one alerts/promql_test.yaml evaluates under its anchor, with $instance
-// as tocsin:9191 and $__interval as the anchor's slot: 1m, the scrape interval
+// as tocsin:29331 and $__interval as the anchor's slot: 1m, the scrape interval
 // where a slot holds one sample, or 5m, where a counter reset can recover
 // inside the slot. A change to either runs through promtool in CI.
 func TestDashboardQueriesAreTheTestedOnes(t *testing.T) {
@@ -506,7 +506,7 @@ func TestDashboardQueriesAreTheTestedOnes(t *testing.T) {
 			if m == nil {
 				t.Fatalf("%s has no expr anchored as %s", promqlTests, tc.anchor)
 			}
-			fill := strings.NewReplacer(`$instance`, "tocsin:9191", `$__interval`, tc.slot)
+			fill := strings.NewReplacer(`$instance`, "tocsin:29331", `$__interval`, tc.slot)
 			if want := fill.Replace(exprs[0]); string(m[1]) != want {
 				t.Errorf("%s tests\n%s\nthe dashboard reads, with its variables filled in,\n%s", promqlTests, m[1], want)
 			}

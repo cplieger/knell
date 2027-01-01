@@ -271,6 +271,8 @@ var buildInfo = measure.NewInfo(
 	[]string{"version"},
 )
 
+var errorsLogged = measure.NewErrorsLogged()
+
 func init() {
 	registry.MustRegister(
 		beatFresh,
@@ -290,6 +292,7 @@ func init() {
 		listenerAcceptErrors,
 		buildInfo,
 		stateSaved,
+		errorsLogged,
 	)
 }
 
@@ -369,6 +372,12 @@ func RecordHTTP(method, path string, status int, d time.Duration) {
 // SetBuildInfo publishes tocsin_build_info{version} at 1. Call it once at start.
 func SetBuildInfo(version string) {
 	buildInfo.Set(version)
+}
+
+// RecordErrorLogged counts one line logged at ERROR by its name, for slogx's
+// Options.Errors.
+func RecordErrorLogged(event string) {
+	errorsLogged.Inc(event)
 }
 
 // RecordAcceptError counts one failed accept on the HTTP listener.

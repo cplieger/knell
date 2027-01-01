@@ -67,14 +67,14 @@ func TestTocsinTestSendsOneNoticeToEachService(t *testing.T) {
 			want: []string{"NOTIFY_TELEGRAM_KEY_FILE could not be read", "NOTIFY_TELEGRAM_CHAT is needed", "NOTIFY_GOTIFY_ADDRESS is malformed"},
 		},
 		"the settings are wrong": {
-			env: []string{generic, "MISSING_REPEAT=1m"}, code: 1,
-			want: []string{"No test notice was sent", "MISSING_REPEAT is below the minimum"},
+			env: []string{generic, "MISSING_REPEAT_INTERVAL=1m"}, code: 1,
+			want: []string{"No test notice was sent", "MISSING_REPEAT_INTERVAL is below the minimum"},
 		},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			taken.Store(0)
-			env := append(bootEnv("api:20m", "127.0.0.1:0"), "DISCORD_WEBHOOK_URL=")
+			env := append(bootEnv("api:20m", "127.0.0.1:0"), "NOTIFY_DISCORD_ADDRESS=")
 			code, out := runMain(t, append(env, tc.env...), "test")
 			if code != tc.code {
 				t.Errorf("exit code = %d, want %d: %s", code, tc.code, out)
@@ -88,7 +88,7 @@ func TestTocsinTestSendsOneNoticeToEachService(t *testing.T) {
 				}
 			}
 			// The exit line rings an alert, and the watching tocsin is not in trouble.
-			for _, never := range append(tc.never, "tocsin exited with error", "listening", "sentinel") {
+			for _, never := range append(tc.never, "app.start.failed", "app.server.started", "sentinel") {
 				if strings.Contains(out, never) {
 					t.Errorf("output = %q, want no %q", out, never)
 				}

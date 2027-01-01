@@ -20,10 +20,10 @@ func TestRefusalsNameTheSettingNotItsValue(t *testing.T) {
 		canary string
 		names  []string
 	}{
-		"a MISSING_REPEAT below the minimum": {
-			env:    map[string]string{"MISSING_REPEAT": "7m13s"},
+		"a MISSING_REPEAT_INTERVAL below the minimum": {
+			env:    map[string]string{"MISSING_REPEAT_INTERVAL": "7m13s"},
 			canary: "7m13s",
-			names:  []string{"MISSING_REPEAT"},
+			names:  []string{"MISSING_REPEAT_INTERVAL"},
 		},
 		"LISTEN_ADDR and OPS_LISTEN_ADDR on one port": {
 			env: map[string]string{

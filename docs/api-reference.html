@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="document-digest" content="94df121b797c708e">
+<meta name="document-digest" content="1085e3894e98832d">
 <meta name="generator" content="wiregen">
 <title>tocsin 1.0</title>
 <!-- [html-validate-disable-next no-style-tag] -->
@@ -187,7 +187,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <p>A beat is one watched job; a ping records that the job ran.</p>
 <h3 id="opBeatsPing"><code>POST /api/beats/{id}/ping</code> beats.ping</h3>
 <p>Record a ping</p>
-<p>Records that the beat&#39;s job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. Send a token from <code>BEAT_TOKENS</code> whose line covers the beat as <code>Authorization: Bearer &lt;token&gt;</code>. The body is ignored and never read. A ping that carries <code>Idempotency-Key</code>, <code>Account-Expect</code> or another release&#39;s <code>Wire-Version</code> is refused. A client past its failed-token limit is answered <code>too_many_token_failures</code> whatever it sent, and a token over its request rate <code>rate_limited</code>; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token&#39;s rate.</p>
+<p>Records that the beat&#39;s job ran, which re-arms its deadline. A sender may repeat a ping it got no answer to: a repeat only re-arms the deadline once more. Send a token from <code>TOCSIN_BEAT_TOKENS</code> whose line covers the beat as <code>Authorization: Bearer &lt;token&gt;</code>. The body is ignored and never read. A ping that carries <code>Idempotency-Key</code>, <code>Account-Expect</code> or another release&#39;s <code>Wire-Version</code> is refused. A client past its failed-token limit is answered <code>too_many_token_failures</code> whatever it sent, and a token over its request rate <code>rate_limited</code>; a refused ping records nothing, except that a throttled ping whose token covers its beat is still recorded within the token&#39;s rate.</p>
 <dl>
 <dt>Access</dt>
 <dd>an API key</dd>
@@ -375,7 +375,7 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tbody>
 <tr><td><code>account_mismatch</code></td><td>409</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Another account is signed in on this server now; reload, then act again as that account or sign in again.</td></tr>
 <tr><td><code>auth_https_required</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Resend the request over HTTPS.</td></tr>
-<tr><td><code>beat_not_allowed</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the token whose BEAT_TOKENS line names this beat, or add the beat to that line.</td></tr>
+<tr><td><code>beat_not_allowed</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the token whose TOCSIN_BEAT_TOKENS line names this beat, or add the beat to that line.</td></tr>
 <tr><td><code>cross_origin_refused</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the request from a page served by this server&#39;s own origin.</td></tr>
 <tr><td><code>forwarded_proto_required</code></td><td>400</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Set the proxy to replace X-Forwarded-Proto with the scheme its client used, as exactly one field, and to take credentials only over its client&#39;s HTTPS.</td></tr>
 <tr><td><code>host_not_allowed</code></td><td>403</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Add this request&#39;s host name to ALLOWED_HOSTS, or use a host name it lists.</td></tr>
@@ -390,8 +390,8 @@ footer { margin-top: 3rem; color: var(--muted); }
 <tr><td><code>not_found</code></td><td>404</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the path; nothing is served at it.</td></tr>
 <tr><td><code>rate_limited</code></td><td>429</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for the Retry-After delay, then retry.</td></tr>
 <tr><td><code>shutting_down</code></td><td>503</td><td>yes</td><td>no</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send the ping again once tocsin has restarted.</td></tr>
-<tr><td><code>too_many_token_failures</code></td><td>429</td><td>no</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for Retry-After, then send a token from BEAT_TOKENS that covers the beat.</td></tr>
-<tr><td><code>unauthorized</code></td><td>401</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send a token from BEAT_TOKENS as Authorization: Bearer &lt;token&gt;.</td></tr>
+<tr><td><code>too_many_token_failures</code></td><td>429</td><td>no</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Wait for Retry-After, then send a token from TOCSIN_BEAT_TOKENS that covers the beat.</td></tr>
+<tr><td><code>unauthorized</code></td><td>401</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Send a token from TOCSIN_BEAT_TOKENS as Authorization: Bearer &lt;token&gt;.</td></tr>
 <tr><td><code>unknown_beat</code></td><td>404</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Check the beat id in the URL against BEATS.</td></tr>
 <tr><td><code>wire_mismatch</code></td><td>409</td><td>yes</td><td>yes</td><td></td><td><a href="#conceptEnvelope">the error envelope</a></td><td>Reload the page, or update the program: it was built for a version of the API this server does not have.</td></tr>
 </tbody>

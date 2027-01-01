@@ -14,7 +14,7 @@ import (
 	"github.com/cplieger/go/core/textsafe"
 )
 
-// FuzzKeptBeatTokenReachesTheVerifier pins the invariant the BEAT_TOKENS gate
+// FuzzKeptBeatTokenReachesTheVerifier pins the invariant the TOCSIN_BEAT_TOKENS gate
 // rests on: every token parseBeatTokens KEEPS reaches webapi's verifier as the operator configured it,
 // or every ping 401s and one deadline later every beat posts a false MISSING
 // notice. The oracle is a header round trip read by textsafe.BearerCredential,
@@ -59,7 +59,7 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 			return
 		}
 		if token == "" {
-			t.Fatal("accepted an empty token: BEAT_TOKENS is required and an empty value is no credential at all, so accepting it would leave webapi's gate with nothing to verify against")
+			t.Fatal("accepted an empty token: TOCSIN_BEAT_TOKENS is required and an empty value is no credential at all, so accepting it would leave webapi's gate with nothing to verify against")
 		}
 		if len(token) < minTokenLength {
 			t.Fatalf("accepted a %d-byte token: the gate is /api/beats/{id}/ping's only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
@@ -107,7 +107,7 @@ func wireHeader(t *testing.T, token string) (map[string][]string, error) {
 	return header, nil
 }
 
-// FuzzParseBeatTokens pins, over arbitrary BEAT_TOKENS with an entry, that
+// FuzzParseBeatTokens pins, over arbitrary TOCSIN_BEAT_TOKENS with an entry, that
 // the parse never fails, the dropped lines are ascending and unique, and every
 // non-blank line it kept matches its token for exactly its beats.
 func FuzzParseBeatTokens(f *testing.F) {
@@ -186,7 +186,7 @@ func FuzzParseBeatTokensKeepsEveryValidLine(f *testing.F) {
 		}
 		tokens, drops := parseBeatTokens(raw.String(), tokenBeats)
 		if len(drops.lines) > 0 {
-			t.Fatalf("dropped lines %v of valid BEAT_TOKENS %q", drops.lines, raw.String())
+			t.Fatalf("dropped lines %v of valid TOCSIN_BEAT_TOKENS %q", drops.lines, raw.String())
 		}
 		for n, ids := range want {
 			got := slices.Sorted(slices.Values(covering(tokens, tokenA+strconv.Itoa(n))))
