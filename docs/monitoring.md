@@ -108,23 +108,23 @@ tocsin reads the memory limit of its container when it starts, and keeps to most
 
 ### The label `service_name`
 
-The LogQL rules select `{service_name="tocsin"}`, and `tocsin` is the image's title, its label `org.opencontainers.image.title`. Your log collector has to copy that title into the label `service_name`. In Grafana Alloy, add this rule to the `discovery.relabel` block of your Docker containers:
+The LogQL rules select `{service_name="tocsin"}`, and `tocsin` is the image's title, its label `org.opencontainers.image.title`. Your log collector has to copy that title into the label `service_name`. In Grafana Alloy, add this rule to the `discovery.relabel` block of your Docker containers, after every other rule there that sets `service_name`:
 
 ```alloy
 rule {
 	source_labels = ["__meta_docker_container_label_org_opencontainers_image_title"]
-	regex         = "(.+)"
+	regex         = "(tocsin)"
 	target_label  = "service_name"
 }
 ```
 
-A container whose image has no title keeps the name it had. With another collector, set the same label for tocsin's container. Without it, neither rule finds a line.
+The rule changes only containers whose image has the title `tocsin`. With another collector, set the same label for tocsin's container. Without it, neither rule finds a line.
 
 ## Alerting
 
 tocsin is the alert path for the things it watches, so rules about tocsin itself have to come from a second vantage point. That is your metrics stack scraping `/metrics` and your log stack reading its container log.
 
-The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files. They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. Fetch both files from the tag of your version, at `https://raw.githubusercontent.com/escarcelle/tocsin/<tag>/alerts/promql.yaml` and `logql.yaml` beside it. The two log rules exist because their conditions leave no series. Either tocsin exits with an error, most often before it opens its port, or a stop discards notices.
+The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Prometheus, Mimir or any ruler that reads Prometheus rules, and the two LogQL rules in [`alerts/logql.yaml`](../alerts/logql.yaml) go to Loki's ruler. Load both files, the second one once your log collector sets [the label `service_name`](#the-label-service_name). They are complementary, and no alert appears in both. [Loading metric alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-metric-alert-rules) and [Loading an app's alert rules](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#loading-an-apps-alert-rules) show how. Fetch both files from the tag of your version, at `https://raw.githubusercontent.com/escarcelle/tocsin/<tag>/alerts/promql.yaml` and `logql.yaml` beside it. The two log rules exist because their conditions leave no series. Either tocsin exits with an error, most often before it opens its port, or a stop discards notices.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
