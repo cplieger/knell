@@ -4,7 +4,7 @@
 #
 # These rules read the container log, because their conditions leave no series.
 # Evaluate them from a second vantage point. Keep LOG_LEVEL at its info default.
-# They read both forms of LOG_FORMAT. Thresholds, windows and severity labels are
+# They read both forms of LOG_FORMAT, and in JSON no word inside a value. Thresholds, windows and severity labels are
 # starting points. docs/monitoring.md lists each rule, docs/alerts.md explains it,
 # and "The label service_name" in the first says how your collector sets it.
 groups:
@@ -15,7 +15,7 @@ groups:
       - alert: TocsinExitedWithError
         expr: |
           sum by (service_name) (count_over_time(
-            {service_name="tocsin"} |~ `msg(":"|=)app\.(start|run)\.failed` [15m]
+            {service_name="tocsin"} |~ `("msg":"| msg=)app\.(start|run)\.failed` [15m]
           )) > 0
         for: 0m
         labels:
@@ -32,7 +32,7 @@ groups:
       - alert: TocsinNoticeLostForGood
         expr: |
           sum by (service_name) (count_over_time(
-            {service_name="tocsin"} |~ `retryable(":|=)false` [15m]
+            {service_name="tocsin"} |~ `("retryable":| retryable=)false` [15m]
           )) > 0
         for: 0m
         labels:

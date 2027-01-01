@@ -43,16 +43,16 @@ tests:
         alertname: TocsinAcceptFailing
         exp_alerts: []
 
-  - name: a failing scrape pages after 15 minutes
+  - name: a failing scrape pages after 5 minutes
     interval: 1m
     input_series:
       - series: 'up{job="tocsin", instance="tocsin:29331"}'
         values: "1 0x20"
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 5m
         alertname: TocsinDown
         exp_alerts: []
-      - eval_time: 17m
+      - eval_time: 7m
         alertname: TocsinDown
         exp_alerts:
           - exp_labels:
@@ -62,18 +62,18 @@ tests:
             exp_annotations:
               summary: "tocsin is not being scraped"
               description: >
-                No scrape of tocsin has succeeded for 15m, so every beat it
-                watches is unmonitored. Check whether the container runs, the
-                port is right, the network reaches it, and a scrape job named
-                tocsin still exists.
+                No scrape of tocsin has succeeded for 5m, so nothing shows
+                whether it still watches your jobs. Check whether the container
+                runs, the port is right, the network reaches it, and a scrape
+                job named tocsin exists.
 
-  - name: a target that is gone pages after 15 minutes
+  - name: a target that is gone pages after 5 minutes
     interval: 1m
     input_series:
       - series: 'up{job="other", instance="other:80"}'
         values: "1x20"
     alert_rule_test:
-      - eval_time: 16m
+      - eval_time: 6m
         alertname: TocsinDown
         exp_alerts:
           - exp_labels:
@@ -82,10 +82,10 @@ tests:
             exp_annotations:
               summary: "tocsin is not being scraped"
               description: >
-                No scrape of tocsin has succeeded for 15m, so every beat it
-                watches is unmonitored. Check whether the container runs, the
-                port is right, the network reaches it, and a scrape job named
-                tocsin still exists.
+                No scrape of tocsin has succeeded for 5m, so nothing shows
+                whether it still watches your jobs. Check whether the container
+                runs, the port is right, the network reaches it, and a scrape
+                job named tocsin exists.
 
   - name: the first error of a name fires for 15 minutes
     interval: 1m

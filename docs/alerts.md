@@ -45,7 +45,7 @@ In the healthy case `TocsinBeatOverdue` repeats tocsin's own notice. It exists f
 
 `TocsinExitedWithError` fires when tocsin exits with an error. Most such exits happen at startup, before tocsin binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `TOCSIN_BEAT_TOKENS_FILE` file, nothing mounted at `/data`, a taken port and a mistyped container command all end here.
 
-A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. `TocsinDown` reports the silence 15 minutes later, without a cause. The line `app.start.failed` names the `stage` of the start that failed and has the cause in `error`. An end after the start writes `app.run.failed` with the same fields.
+A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. `TocsinDown` reports the silence 5 minutes later, without a cause. The line `app.start.failed` names the `stage` of the start that failed and has the cause in `error`. An end after the start writes `app.run.failed` with the same fields.
 
 ## `TocsinNoticeLostForGood`
 

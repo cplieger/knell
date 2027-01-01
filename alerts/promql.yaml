@@ -17,15 +17,15 @@ groups:
       # why.
       - alert: TocsinDown
         expr: up{job="tocsin"} == 0 or absent(up{job="tocsin"})
-        for: 15m
+        for: 5m
         labels:
           severity: critical
         annotations:
           summary: "tocsin is not being scraped"
           description: >
-            No scrape of tocsin has succeeded for 15m, so every beat it watches
-            is unmonitored. Check whether the container runs, the port is right,
-            the network reaches it, and a scrape job named tocsin still exists.
+            No scrape of tocsin has succeeded for 5m, so nothing shows whether it
+            still watches your jobs. Check whether the container runs, the port is
+            right, the network reaches it, and a scrape job named tocsin exists.
 
       # tocsin counts each line it logs at ERROR by its name. The names left out
       # here have a rule of their own, in this file or in alerts/logql.yaml.

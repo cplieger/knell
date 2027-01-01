@@ -128,7 +128,7 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
-| `TocsinDown` | no scrape of tocsin has succeeded for 15m, or no scrape job named `tocsin` exists, so every beat it watches is unmonitored | critical |
+| `TocsinDown` | no scrape of tocsin has succeeded for 5m, or no scrape job named `tocsin` has existed for that long, so nothing shows whether it still watches your jobs | critical |
 | `TocsinErrorLogged` | tocsin logged a line at the level error in the last 15 minutes that no other rule covers | warning |
 | `TocsinBeatOverdue` | `tocsin_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
 | `TocsinAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`tocsin_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
