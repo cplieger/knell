@@ -16,11 +16,11 @@ const (
 	// expositionChild, as the first argument after the test flags, names
 	// the child scrape; an argument, so no ambient environment value can turn
 	// a test run into a child that skips the golden compare.
-	expositionChild = "knell-obs-exposition-child"
+	expositionChild = "tocsin-obs-exposition-child"
 	expositionRegen = "regenerate with UPDATE_GOLDEN=1 go test ./internal/obs/ -run '^TestExpositionMatchesGolden$'"
 )
 
-// TestExpositionMatchesGolden pins every byte of knell's own /metrics families
+// TestExpositionMatchesGolden pins every byte of tocsin's own /metrics families
 // (names, HELP, TYPE, label order, seeded series, value formatting) against a
 // committed golden page, so dashboards and alert rules keep reading the same
 // series. The registry is a process-wide singleton that other tests in this

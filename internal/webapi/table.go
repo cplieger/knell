@@ -6,7 +6,7 @@ import (
 
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/knell/internal/config"
+	"go.escarcelle.dev/tocsin/internal/config"
 )
 
 // schemeBeatToken is the table's one scheme: a beat token from BEAT_TOKENS
@@ -24,7 +24,7 @@ type pingParams struct {
 	ID beatID `json:"id"`
 }
 
-// Table answers knell's API table: the ping row and the document and
+// Table answers tocsin's API table: the ping row and the document and
 // reference rows under /api, and the API catalog at /.well-known/api-catalog.
 func Table() *httpwire.Table {
 	description := httpwire.DescriptionAdapter()

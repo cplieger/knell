@@ -15,22 +15,22 @@ func TestPromQLRules(t *testing.T) {
 	alertrules.CheckPromQL(t, "../../alerts", alertrules.PromQL{
 		Build: servedRegistry,
 		Released: map[string]string{
-			"KnellTargetDown":     "",
-			"KnellTargetAbsent":   "",
-			"KnellBeatOverdue":    "",
-			"KnellAcceptFailing":  "",
-			"KnellNotifyFailing":  "",
-			"KnellStateNotSaved":  "",
-			"KnellRestartChurn":   "",
-			"KnellAuthFailures":   "",
-			"KnellPingsThrottled": "",
+			"TocsinTargetDown":     "",
+			"TocsinTargetAbsent":   "",
+			"TocsinBeatOverdue":    "",
+			"TocsinAcceptFailing":  "",
+			"TocsinNotifyFailing":  "",
+			"TocsinStateNotSaved":  "",
+			"TocsinRestartChurn":   "",
+			"TocsinAuthFailures":   "",
+			"TocsinPingsThrottled": "",
 		},
 	})
 }
 
 func servedRegistry(testing.TB, alertrules.ConditionRead) *measure.Registry { return registry }
 
-// TestPromQLQuorumRule checks the KnellBeatQuorumLow rule alerts/promql.yaml
+// TestPromQLQuorumRule checks the TocsinBeatQuorumLow rule alerts/promql.yaml
 // ships commented, which CheckPromQL cannot read there, through its
 // uncommented fixture and the shared promtool cases.
 func TestPromQLQuorumRule(t *testing.T) {
@@ -49,6 +49,6 @@ func TestPromQLQuorumRule(t *testing.T) {
 	}
 	alertrules.CheckPromQL(t, dir, alertrules.PromQL{
 		Build:    servedRegistry,
-		Released: map[string]string{"KnellBeatQuorumLow": ""},
+		Released: map[string]string{"TocsinBeatQuorumLow": ""},
 	})
 }

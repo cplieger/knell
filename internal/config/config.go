@@ -1,4 +1,4 @@
-// Package config reads and validates knell's environment configuration.
+// Package config reads and validates tocsin's environment configuration.
 // All environment reads live here; the rest of the app receives the parsed
 // Config. Malformed required values fail startup with a clear error rather
 // than falling back: a dead-man watcher silently running with the wrong
@@ -37,7 +37,7 @@ const minDeadline = 30 * time.Second
 // one outage faster than anyone acts on it, burying other beats' notices.
 const minRepeat = 10 * time.Minute
 
-// minTokenLength is the shortest beat token knell keeps: a token is the only
+// minTokenLength is the shortest beat token tocsin keeps: a token is the only
 // thing standing between a stranger who can reach the port and a forged ping
 // on its beats, so a shorter line is dropped rather than kept with a warning.
 const minTokenLength = 16
@@ -233,7 +233,7 @@ func loadBeats() ([]Beat, error) {
 // disables the reminder; anything else must be a Go duration of at least
 // minRepeat, and a bad value fails startup like a bad deadline does.
 func missingRepeat() (time.Duration, error) {
-	// Keep knell's instructions for disabling repeat notices in the parse error.
+	// Keep tocsin's instructions for disabling repeat notices in the parse error.
 	repeat, _, err := envx.DurationStrict(envx.K("MISSING_REPEAT"))
 	if err != nil {
 		return 0, errors.New("MISSING_REPEAT is not a Go duration. Use an explicit unit of m or h, " +
@@ -285,7 +285,7 @@ func ListenAddr() string {
 
 // OpsListenAddr resolves the operations listener's address, OPS_LISTEN_ADDR,
 // read as ListenAddr reads LISTEN_ADDR, else the default :9191. Load and
-// `knell health` both read it here.
+// `tocsin health` both read it here.
 func OpsListenAddr() string {
 	return httpserver.ListenAddr(os.Getenv("OPS_LISTEN_ADDR"), defaultOpsListenAddr)
 }
@@ -326,7 +326,7 @@ func logLevel() slog.Level {
 	return level
 }
 
-// secretFileLimitMiB is envx's secret-file ceiling in the unit knell's
+// secretFileLimitMiB is envx's secret-file ceiling in the unit tocsin's
 // diagnoses state it in.
 const secretFileLimitMiB = envx.MaxSecretFileBytes >> 20
 
@@ -346,15 +346,15 @@ func secretFileError(key string, err error) error {
 	case errors.Is(err, envx.ErrSecretFileTooLarge):
 		return fmt.Errorf("%s_FILE points to a file larger than the %d MiB secret-file limit, so it was refused instead of read (%w). Point it at a file holding only the secret, which is a few dozen bytes, and not at a bundle, archive or log the mount picked up by mistake", key, secretFileLimitMiB, err)
 	case errors.Is(err, envx.ErrSecretFileGrew):
-		return fmt.Errorf("%s_FILE grew past the %d MiB secret-file limit while it was being read, so the secret would have been silently truncated and every request using it would be rejected (%w). Have the writer create the file atomically by writing a temporary file and renaming it into place, instead of appending to the mounted one. Then restart knell", key, secretFileLimitMiB, err)
+		return fmt.Errorf("%s_FILE grew past the %d MiB secret-file limit while it was being read, so the secret would have been silently truncated and every request using it would be rejected (%w). Have the writer create the file atomically by writing a temporary file and renaming it into place, instead of appending to the mounted one. Then restart tocsin", key, secretFileLimitMiB, err)
 	case errors.Is(err, envx.ErrSecretFileUnreadable):
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("%s_FILE could not be read because no file exists at that path (%w). Check that the path the variable names exists inside the container", key, err)
 		case errors.Is(err, fs.ErrPermission):
-			return fmt.Errorf("%s_FILE could not be read because knell's user may not read it (%w). Make the file readable by knell's non-root user", key, err)
+			return fmt.Errorf("%s_FILE could not be read because tocsin's user may not read it (%w). Make the file readable by tocsin's non-root user", key, err)
 		}
-		return fmt.Errorf("%s_FILE could not be read (%w). Point it at a regular file inside the container that knell's non-root user can read", key, err)
+		return fmt.Errorf("%s_FILE could not be read (%w). Point it at a regular file inside the container that tocsin's non-root user can read", key, err)
 	}
 	// Not wrapped: no envx class matched, so nothing shows this error is one of
 	// envx's path-free messages.

@@ -57,7 +57,7 @@ func TestBindRefusalNamesTheSettingNotItsValue(t *testing.T) {
 	}
 }
 
-// TestHealthProbeNamesTheSettingNotItsValue pins rule 10.2 on `knell health`:
+// TestHealthProbeNamesTheSettingNotItsValue pins rule 10.2 on `tocsin health`:
 // Docker keeps the probe's stderr as the healthcheck log, so a refused
 // OPS_LISTEN_ADDR is named there and its value is not.
 func TestHealthProbeNamesTheSettingNotItsValue(t *testing.T) {

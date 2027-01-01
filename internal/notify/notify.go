@@ -15,16 +15,16 @@ import (
 	"time"
 
 	"github.com/cplieger/go/webhook"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/state"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/state"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // SendBudget is the time limit of one delivery, which is go/webhook's own.
 const SendBudget = webhook.SendTimeout
 
-// userAgent names knell to the service: some refuse a request without one.
-const userAgent = "knell (https://github.com/cplieger/knell)"
+// userAgent names tocsin to the service: some refuse a request without one.
+const userAgent = "tocsin (https://github.com/escarcelle/tocsin)"
 
 // Notifier sends each notice once to one service.
 type Notifier struct {
@@ -36,7 +36,7 @@ type Notifier struct {
 var _ watch.Notifier = (*Notifier)(nil)
 
 // New builds a Notifier. node names this observer in every notice, so the
-// reports of several knells can be told apart. proxy picks each request's proxy,
+// reports of several tocsins can be told apart. proxy picks each request's proxy,
 // and nil dials direct.
 func New(service config.Service, node string, proxy func(*http.Request) (*url.URL, error)) *Notifier {
 	return &Notifier{
@@ -52,7 +52,7 @@ func New(service config.Service, node string, proxy func(*http.Request) (*url.UR
 func (n *Notifier) WarnRefused(ctx context.Context) {
 	if n.sender.Check(ctx, &n.service.Template, n.service.Values, n.service.Reach) != nil {
 		slog.Warn("notify.service.refused", "service", n.service.Template.ID,
-			"reason", "its address leads by http:// to a public IP address, which a server at home can have too, or to one knell never sends to",
+			"reason", "its address leads by http:// to a public IP address, which a server at home can have too, or to one tocsin never sends to",
 			"effect", "each notice to it is refused as long as that is so. Use https://")
 	}
 }
@@ -76,7 +76,7 @@ func (n *Notifier) BeatRecovered(ctx context.Context, id string, o state.Outage)
 	})
 }
 
-// BeatOutageHistory tells of outages that were over before knell could say so,
+// BeatOutageHistory tells of outages that were over before tocsin could say so,
 // in one message in the past tense. outages is never empty, the oldest first.
 func (n *Notifier) BeatOutageHistory(ctx context.Context, id string, outages []state.Outage) error {
 	last := outages[len(outages)-1]
@@ -107,13 +107,13 @@ func (n *Notifier) BeatOutageHistory(ctx context.Context, id string, outages []s
 // Test says that it is a test, so that nobody looks for a silent beat.
 func (n *Notifier) Test(ctx context.Context, at time.Time) error {
 	return n.send(ctx, webhook.Message{
-		Title: fmt.Sprintf("🔔 knell %s: test notice", n.node), Kind: "test", Time: at,
-		Text: "Somebody ran the command knell test. It says nothing about your beats.",
+		Title: fmt.Sprintf("🔔 tocsin %s: test notice", n.node), Kind: "test", Time: at,
+		Text: "Somebody ran the command tocsin test. It says nothing about your beats.",
 	})
 }
 
 func (n *Notifier) title(emoji, id, word string) string {
-	return fmt.Sprintf("%s knell %s: beat %s %s", emoji, n.node, id, word)
+	return fmt.Sprintf("%s tocsin %s: beat %s %s", emoji, n.node, id, word)
 }
 
 func liveDetails(o state.Outage) []webhook.Detail {
@@ -132,7 +132,7 @@ func noticeTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 MS
 // restartClause explains why a silence can be shorter than its dates say.
 func restartClause(restarted bool) string {
 	if restarted {
-		return "knell was restarted during this silence and counts only the time it was listening. "
+		return "tocsin was restarted during this silence and counts only the time it was listening. "
 	}
 	return ""
 }
@@ -184,7 +184,7 @@ func countTold(outages []state.Outage, told state.Told) int {
 // send makes one attempt. go/webhook's error holds the reason, the status, the
 // server and the cause in codes, and nothing of a value, so it is safe to log.
 func (n *Notifier) send(ctx context.Context, m webhook.Message) error {
-	m.App = "knell"
+	m.App = "tocsin"
 	m.Details = append(m.Details, webhook.Detail{Name: "Observer", Value: n.node})
 	r := n.sender.Send(ctx, &n.service.Template, n.service.Values, m, n.service.Reach)
 	switch {
@@ -209,7 +209,7 @@ func (r *refused) KeyRefused() bool { return r.key }
 func (r *refused) RetryAfter() time.Duration { return r.after }
 
 // Unwrap hides a context.Canceled from inside the transport: to the caller that is
-// knell's own stop, which send reports by itself.
+// tocsin's own stop, which send reports by itself.
 func (r *refused) Unwrap() error {
 	if errors.Is(r.error, context.Canceled) {
 		return nil

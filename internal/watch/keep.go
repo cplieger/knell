@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/knell/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/obs"
 )
 
 const (
@@ -94,7 +94,7 @@ func (k *keeper) start() {
 	}
 }
 
-// keeps reports whether what knell knows reaches the disk. A nil keeper keeps
+// keeps reports whether what tocsin knows reaches the disk. A nil keeper keeps
 // nothing, and one that has not started has missed nothing yet.
 func (k *keeper) keeps() bool {
 	if k == nil {
@@ -161,7 +161,7 @@ func (k *keeper) write() {
 			slog.Info("state.store.resumed")
 		}
 	case !k.failed:
-		slog.Error("state.store.failed", "effect", "knell watches on from memory and keeps trying; a restart now would go back to the last state it saved, or forget everything when the folder is gone", "error", err)
+		slog.Error("state.store.failed", "effect", "tocsin watches on from memory and keeps trying; a restart now would go back to the last state it saved, or forget everything when the folder is gone", "error", err)
 	}
 	k.failed = err != nil
 }

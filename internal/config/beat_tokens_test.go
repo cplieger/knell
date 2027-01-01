@@ -147,7 +147,7 @@ func TestParseBeatTokensDropsBadLines(t *testing.T) {
 // warning to unset it.
 func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 	// The move the refusal must name, not only the removal.
-	const move = "BEAT_TOKEN was removed in v4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>"
+	const move = "BEAT_TOKEN was removed in knell 4: move its token into BEAT_TOKENS as <beat>+<beat>:<token>"
 	t.Run("only the removed variable", func(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
@@ -177,7 +177,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		if _, err := Load(t.Context(), ""); err != nil {
 			t.Fatalf("Load() = %v, want nil: BEAT_TOKENS is set", err)
 		}
-		if !rec.Contains("BEAT_TOKEN was removed in v4 and is ignored") {
+		if !rec.Contains("BEAT_TOKEN was removed in knell 4 and is ignored") {
 			t.Errorf("no warning to unset the removed BEAT_TOKEN; log %v", rec.Messages())
 		}
 		if strings.Contains(strings.Join(rec.Messages(), "\n"), "old-v3-shared-token") {
@@ -188,7 +188,7 @@ func TestLoadNamesTheRemovedBeatToken(t *testing.T) {
 		setValidLoadEnv(t)
 		unsetEnv(t, "BEAT_TOKENS")
 		_, err := Load(t.Context(), "")
-		if err == nil || strings.Contains(err.Error(), "removed in v4") {
+		if err == nil || strings.Contains(err.Error(), "removed in knell 4") {
 			t.Fatalf("Load() = %v, want the plain required refusal with no v3 sentence", err)
 		}
 	})

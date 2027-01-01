@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 var errDown = errors.New("discord down")
@@ -65,7 +65,7 @@ func TestTheFirstDeadlineCountsFromTheStartOfTheProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := series(t, `knell_beat_fresh{beat="slow-start"}`); got != 0 {
+	if got := series(t, `tocsin_beat_fresh{beat="slow-start"}`); got != 0 {
 		t.Errorf("beat_fresh after a start slower than the deadline = %v, want 0", got)
 	}
 	_ = w.senders[0].sendDue(t.Context())
@@ -263,7 +263,7 @@ func (l pingingLog) Handle(ctx context.Context, r slog.Record) error {
 
 func TestAFullListLosesTheNewestOutageAndSaysSo(t *testing.T) {
 	logs := captureText(t)
-	dropped, outages := moved(t, `knell_outage_records_dropped_total{beat="full-list",service="chat"}`), moved(t, `knell_beat_outages_total{beat="full-list"}`)
+	dropped, outages := moved(t, `tocsin_outage_records_dropped_total{beat="full-list",service="chat"}`), moved(t, `tocsin_beat_outages_total{beat="full-list"}`)
 	w, clock, n := newTestWatcher(t, Beat{ID: "full-list", Deadline: deadline})
 	n.setAnswer(refuse())
 	for i := range state.MaxEnded + 1 {
@@ -305,7 +305,7 @@ func TestAPingAfterAdmissionClosedChangesNothing(t *testing.T) {
 	w, clock, _ := newTestWatcher(t, Beat{ID: "closed", Deadline: deadline})
 	clock.Advance(time.Minute)
 	before, _ := w.snapshot()
-	received := series(t, `knell_beats_received_total{beat="closed"}`)
+	received := series(t, `tocsin_beats_received_total{beat="closed"}`)
 	w.StopAccepting()
 	w.StopAccepting()
 	if got := w.Beat("closed"); got != BeatClosed {
@@ -314,33 +314,33 @@ func TestAPingAfterAdmissionClosedChangesNothing(t *testing.T) {
 	if after, _ := w.snapshot(); fmt.Sprint(after) != fmt.Sprint(before) {
 		t.Errorf("a refused ping changed the state from %v to %v", before, after)
 	}
-	if got := series(t, `knell_beats_received_total{beat="closed"}`); got != received {
+	if got := series(t, `tocsin_beats_received_total{beat="closed"}`); got != received {
 		t.Errorf("a refused ping counted as received")
 	}
 }
 
 func TestTheFreshnessGaugeFollowsSilenceWithoutTheSender(t *testing.T) {
-	outages := moved(t, `knell_beat_outages_total{beat="gauge"}`)
+	outages := moved(t, `tocsin_beat_outages_total{beat="gauge"}`)
 	w, clock, n := newTestWatcher(t, Beat{ID: "gauge", Deadline: deadline})
 	clock.Advance(deadline)
 	w.observeBeats()
-	if got := series(t, `knell_beat_fresh{beat="gauge"}`); got != 1 {
+	if got := series(t, `tocsin_beat_fresh{beat="gauge"}`); got != 1 {
 		t.Errorf("beat_fresh at the deadline = %v, want 1", got)
 	}
 	clock.Advance(time.Second)
 	w.observeBeats()
 	w.observeBeats()
-	if got := series(t, `knell_beat_fresh{beat="gauge"}`); got != 0 {
+	if got := series(t, `tocsin_beat_fresh{beat="gauge"}`); got != 0 {
 		t.Errorf("beat_fresh past the deadline = %v, want 0", got)
 	}
 	if got := outages(); got != 1 {
 		t.Errorf("beat_outages_total = %v, want 1 for one outage seen twice", got)
 	}
 	w.Beat("gauge")
-	if got := series(t, `knell_beat_fresh{beat="gauge"}`); got != 1 {
+	if got := series(t, `tocsin_beat_fresh{beat="gauge"}`); got != 1 {
 		t.Errorf("beat_fresh after a ping = %v, want 1", got)
 	}
-	if got, want := series(t, `knell_beat_last_seen_timestamp_seconds{beat="gauge"}`), float64(clock.Now().Unix()); got != want {
+	if got, want := series(t, `tocsin_beat_last_seen_timestamp_seconds{beat="gauge"}`), float64(clock.Now().Unix()); got != want {
 		t.Errorf("beat_last_seen = %v, want %v", got, want)
 	}
 	n.expect(t)
@@ -350,8 +350,8 @@ func TestAttemptsAreCountedAndLoggedByTheirOutcome(t *testing.T) {
 	logs := captureText(t)
 	w, clock, n := newTestWatcher(t, Beat{ID: "a", Deadline: deadline})
 	for _, kind := range []string{"missing", "recovered"} {
-		sentBefore := series(t, `knell_notifications_sent_total{kind="`+kind+`",service="chat"}`)
-		failedBefore := series(t, `knell_notifications_failed_total{kind="`+kind+`",service="chat"}`)
+		sentBefore := series(t, `tocsin_notifications_sent_total{kind="`+kind+`",service="chat"}`)
+		failedBefore := series(t, `tocsin_notifications_failed_total{kind="`+kind+`",service="chat"}`)
 		if kind == "missing" {
 			clock.Advance(11 * time.Minute)
 		} else {
@@ -363,10 +363,10 @@ func TestAttemptsAreCountedAndLoggedByTheirOutcome(t *testing.T) {
 		_ = w.senders[0].sendDue(t.Context())
 		n.setAnswer(nil)
 		_ = w.senders[0].sendDue(t.Context())
-		if got := series(t, `knell_notifications_failed_total{kind="`+kind+`",service="chat"}`) - failedBefore; got != 1 {
+		if got := series(t, `tocsin_notifications_failed_total{kind="`+kind+`",service="chat"}`) - failedBefore; got != 1 {
 			t.Errorf("%s: failed moved by %v, want 1: a stop is no failed delivery", kind, got)
 		}
-		if got := series(t, `knell_notifications_sent_total{kind="`+kind+`",service="chat"}`) - sentBefore; got != 1 {
+		if got := series(t, `tocsin_notifications_sent_total{kind="`+kind+`",service="chat"}`) - sentBefore; got != 1 {
 			t.Errorf("%s: sent moved by %v, want 1", kind, got)
 		}
 	}
@@ -508,12 +508,12 @@ func TestObservationGoesOnWhileASendHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := &fakeNotifier{}
 		release := make(chan struct{})
-		outages := moved(t, `knell_beat_outages_total{beat="parked-2"}`)
+		outages := moved(t, `tocsin_beat_outages_total{beat="parked-2"}`)
 		n.setAnswer(func(sent) error { <-release; return nil })
 		w := mustNew(t, []Beat{{ID: "parked-1", Deadline: time.Minute}, {ID: "parked-2", Deadline: 5 * time.Minute}}, n, DefaultTick, time.Now, Memory{})
 		stop := run(t, w)
 		time.Sleep(6 * time.Minute)
-		if got := series(t, `knell_beat_fresh{beat="parked-2"}`); got != 0 {
+		if got := series(t, `tocsin_beat_fresh{beat="parked-2"}`); got != 0 {
 			t.Errorf("beat_fresh of an overdue beat behind a hanging send = %v, want 0", got)
 		}
 		if got := outages(); got != 1 {
@@ -602,7 +602,7 @@ func TestAServiceThatFailsHoldsUpNoOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outages := moved(t, `knell_beat_outages_total{beat="two"}`)
+	outages := moved(t, `tocsin_beat_outages_total{beat="two"}`)
 	sendAll := func() {
 		for _, s := range w.senders {
 			_ = s.sendDue(t.Context())
@@ -631,7 +631,7 @@ func TestAServiceThatFailsHoldsUpNoOther(t *testing.T) {
 // One notice that is refused each time stands in the wait, whatever else gets
 // through.
 func TestTheOldestWaitIsThatOfTheNoticeThatNeverArrives(t *testing.T) {
-	const wait = `knell_notifications_oldest_wait_seconds{service="chat"}`
+	const wait = `tocsin_notifications_oldest_wait_seconds{service="chat"}`
 	w, clock, n := newTestWatcher(t, Beat{ID: "refused", Deadline: deadline}, Beat{ID: "taken", Deadline: deadline})
 	n.setAnswer(func(s sent) error {
 		if s.id == "refused" {

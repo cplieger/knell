@@ -21,9 +21,9 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webhook"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/state"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/state"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // testWebhookSecret is the credential half of the webhook every boot test
@@ -35,7 +35,7 @@ const (
 	testWebhookSecret = "verysecrettoken"
 	testWebhookURL    = "https://127.0.0.1:9/api/webhooks/1234567890/" + testWebhookSecret
 	// testBrokenWebhookURL is one the config gate refuses, with the same secret.
-	testBrokenWebhookURL = "https://knell:" + testWebhookSecret + "@discord.example/api/webhooks/1234567890"
+	testBrokenWebhookURL = "https://tocsin:" + testWebhookSecret + "@discord.example/api/webhooks/1234567890"
 	// testBeatToken is the required beat credential every boot test configures.
 	// It clears config's minTokenLength floor, so a boot test fails on the gate
 	// it means to exercise rather than on a too-short token.
@@ -130,9 +130,9 @@ func TestWatchBeatsCarriesEveryFieldIntoTheStateMachine(t *testing.T) {
 	}
 }
 
-// TestWatchServicesSendThroughTheProxyInKnellsName gives a service whose name
+// TestWatchServicesSendThroughTheProxyInTocsinsName gives a service whose name
 // only the proxy knows, as in a network with no other way out.
-func TestWatchServicesSendThroughTheProxyInKnellsName(t *testing.T) {
+func TestWatchServicesSendThroughTheProxyInTocsinsName(t *testing.T) {
 	t.Parallel()
 
 	asked := make(chan *http.Request, 1)
@@ -165,8 +165,8 @@ func TestWatchServicesSendThroughTheProxyInKnellsName(t *testing.T) {
 		if r.Host != "chat.invalid" {
 			t.Errorf("the proxy was asked for %q, want chat.invalid", r.Host)
 		}
-		if got := r.UserAgent(); !strings.HasPrefix(got, "knell ") {
-			t.Errorf("User-Agent = %q, want knell's own", got)
+		if got := r.UserAgent(); got != "tocsin (https://github.com/escarcelle/tocsin)" {
+			t.Errorf("User-Agent = %q, want tocsin's own", got)
 		}
 	default:
 		t.Error("the notice arrived, and not through the proxy")
@@ -274,7 +274,7 @@ func TestRunRefusesAnInvalidProxyAtStart(t *testing.T) {
 	const password = "proxy-pass-7f3a"
 	installRunEnv(t, "api:20m", "127.0.0.1:0")
 	// socks4 is a scheme net/http cannot dial, so httpclient refuses it.
-	t.Setenv("https_proxy", "socks4://knell:"+password+"@proxy.internal:1080")
+	t.Setenv("https_proxy", "socks4://tocsin:"+password+"@proxy.internal:1080")
 	capture.Default(t)
 
 	err := run(nil, os.Stderr)

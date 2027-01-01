@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cplieger/knell/internal/wirespec"
+	"go.escarcelle.dev/tocsin/internal/wirespec"
 )
 
 // TestGeneratedFilesFresh fails when the committed OpenAPI document or API

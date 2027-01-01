@@ -22,7 +22,7 @@ const (
 	staleTempAge = time.Hour
 )
 
-// File is the state file, held against a second knell until Close.
+// File is the state file, held against a second tocsin until Close.
 type File struct {
 	root  *os.Root
 	lease *filesafe.Lease
@@ -31,7 +31,7 @@ type File struct {
 // Open reads the state file in dir and holds it. A missing file is an empty
 // memory, and a broken one is set aside and begins anew. Every other fault leaves
 // the folder as it is and returns an error.
-// A File beside an error holds the folder against a second knell and saves nothing.
+// A File beside an error holds the folder against a second tocsin and saves nothing.
 func Open(ctx context.Context, dir string) (*File, map[string]Beat, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -58,7 +58,7 @@ func (f *File) open(ctx context.Context) (map[string]Beat, error) {
 		slog.Warn("state.folder.reach_wide", "reach", reach.String())
 	}
 	if f.lease, err = filesafe.TryLeaseInRoot(f.root, lockName); err != nil {
-		return nil, fmt.Errorf("locking the folder against a second knell: %w", err)
+		return nil, fmt.Errorf("locking the folder against a second tocsin: %w", err)
 	}
 	beats, err := f.read(ctx)
 	if err != nil {
@@ -99,7 +99,7 @@ func (f *File) read(ctx context.Context) (map[string]Beat, error) {
 		return nil, fmt.Errorf("putting a broken file aside: %w", moveErr)
 	}
 	slog.Error("state.file.unreadable", "reason", err.Error(), "path", fileName, "kept_as", aside,
-		"detail", "knell begins with an empty memory; the old file is kept")
+		"detail", "tocsin begins with an empty memory; the old file is kept")
 	return nil, nil
 }
 

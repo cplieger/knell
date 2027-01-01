@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 // captureText sends the default logger to a buffer until the test ends and
@@ -26,7 +26,7 @@ func captureText(t *testing.T) func() string {
 	return logs.String
 }
 
-// useStateDir points knell at dir for one test.
+// useStateDir points tocsin at dir for one test.
 func useStateDir(t *testing.T, dir string) {
 	t.Helper()
 	old := stateDir
@@ -35,7 +35,7 @@ func useStateDir(t *testing.T, dir string) {
 }
 
 // TestOpenMemory gives each folder an operator can mount, and
-// pins what knell remembers with it and which line says so.
+// pins what tocsin remembers with it and which line says so.
 func TestOpenMemory(t *testing.T) {
 	// Not parallel: stateDir and the default logger are global.
 	good := t.TempDir()
@@ -78,7 +78,7 @@ func TestOpenMemory(t *testing.T) {
 	}
 }
 
-// A knell without a folder tells of nothing it knew before a restart.
+// A tocsin without a folder tells of nothing it knew before a restart.
 func TestAForgottenFolderStopsTheStart(t *testing.T) {
 	// Not parallel: stateDir is global.
 	dir := filepath.Join(t.TempDir(), "absent")
@@ -100,8 +100,8 @@ func TestAForgottenFolderStopsTheStart(t *testing.T) {
 	}
 }
 
-// Two knells on one folder would each tell of every outage.
-func TestASecondKnellOnTheFolderDoesNotStart(t *testing.T) {
+// Two tocsins on one folder would each tell of every outage.
+func TestASecondTocsinOnTheFolderDoesNotStart(t *testing.T) {
 	// Not parallel: stateDir is global.
 	dir := t.TempDir()
 	first, _, err := state.Open(t.Context(), dir)
@@ -113,14 +113,14 @@ func TestASecondKnellOnTheFolderDoesNotStart(t *testing.T) {
 	installRunEnv(t, "api:20m", "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err == nil || !strings.Contains(err.Error(), "another knell runs on the folder "+dir) {
-		t.Errorf("the start beside a running knell ends with %v, want a word on the other knell and the folder", err)
+	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err == nil || !strings.Contains(err.Error(), "another tocsin runs on the folder "+dir) {
+		t.Errorf("the start beside a running tocsin ends with %v, want a word on the other tocsin and the folder", err)
 	}
 }
 
-// TestKnellGoesOnFromTheStoredSilence starts knell on a file that says a beat was
+// TestTocsinGoesOnFromTheStoredSilence starts tocsin on a file that says a beat was
 // silent past its deadline. Not t.Parallel: the seams and the settings are global.
-func TestKnellGoesOnFromTheStoredSilence(t *testing.T) {
+func TestTocsinGoesOnFromTheStoredSilence(t *testing.T) {
 	dir := t.TempDir()
 	f, _, err := state.Open(t.Context(), dir)
 	if err != nil {
@@ -144,7 +144,7 @@ func TestKnellGoesOnFromTheStoredSilence(t *testing.T) {
 	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(rec.Body.String(), `knell_beat_fresh{beat="api"} 0`) {
+	if !strings.Contains(rec.Body.String(), `tocsin_beat_fresh{beat="api"} 0`) {
 		t.Error("a beat silent for an hour before the restart is fresh after it, with a deadline of 20 minutes")
 	}
 }

@@ -1,4 +1,4 @@
-module github.com/cplieger/knell
+module go.escarcelle.dev/tocsin
 
 go 1.27.5
 

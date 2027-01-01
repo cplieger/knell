@@ -1,4 +1,4 @@
-// Package webapi assembles knell's ping listener: its httpwire API (New) in
+// Package webapi assembles tocsin's ping listener: its httpwire API (New) in
 // the standard middleware stack. The operations listener is
 // httpserver.ListenOps, wired in main.
 package webapi
@@ -12,14 +12,14 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/knell/docs"
-	"github.com/cplieger/knell/internal/config"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/docs"
+	"go.escarcelle.dev/tocsin/internal/config"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // loggedPathCap tightens httpserver's 512-byte cap on the access line's path
-// attribute; every path knell legitimately serves is short.
+// attribute; every path tocsin legitimately serves is short.
 const loggedPathCap = 128
 
 // beatsNamespace is the path every beats row sits under.
@@ -46,7 +46,7 @@ type Deps struct {
 	// Hosts are the ALLOWED_HOSTS entries. New builds the ping listener's Host
 	// policy from them, what breaks DNS rebinding: a listed name, or any Host
 	// that is an IP address or localhost (httpserver.WithDirectHosts), so a
-	// job that pings knell directly, knell's own requests included, needs no
+	// job that pings tocsin directly, tocsin's own requests included, needs no
 	// entry. An entry no Host can match is dropped, as config warned. No entry
 	// admits only those direct Hosts.
 	Hosts []string
@@ -98,7 +98,7 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 		httpserver.SecurityHeaders(),
 		httpserver.NoStore(),
 		// WithRecordRouteMetric is the only scrape view of a 400, 404, 405 or 503
-		// ping; refused tokens also move knell_auth_failures_total.
+		// ping; refused tokens also move tocsin_auth_failures_total.
 		httpserver.Logging(
 			httpserver.WithMaxLoggedPath(loggedPathCap),
 			// A throttled client gets no Info line per attempt, so a guessing

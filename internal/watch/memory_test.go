@@ -11,11 +11,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
-// disk is a state file in memory. A test kills knell by building the next one
+// disk is a state file in memory. A test kills tocsin by building the next one
 // from what stands on it.
 type disk struct {
 	err   error
@@ -69,8 +69,8 @@ func (d *disk) memory() Memory {
 	return Memory{Restored: d.content(), Save: d.save}
 }
 
-// knell runs a watcher for beats on d until its stop.
-func (d *disk) knell(t *testing.T, n Notifier, beats ...Beat) (*Watcher, func()) {
+// tocsin runs a watcher for beats on d until its stop.
+func (d *disk) tocsin(t *testing.T, n Notifier, beats ...Beat) (*Watcher, func()) {
 	t.Helper()
 	w := mustNew(t, beats, n, DefaultTick, time.Now, d.memory())
 	return w, run(t, w)
@@ -78,20 +78,20 @@ func (d *disk) knell(t *testing.T, n Notifier, beats ...Beat) (*Watcher, func())
 
 const day = 24 * time.Hour
 
-func TestAWeeklyJobIsToldThoughKnellStartsEveryDay(t *testing.T) {
+func TestAWeeklyJobIsToldThoughTocsinStartsEveryDay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
 		weekly := Beat{ID: "weekly", Deadline: 7 * day}
-		w, stop := d.knell(t, n, weekly)
+		w, stop := d.tocsin(t, n, weekly)
 		w.Beat("weekly")
 		began := time.Now()
 		for range 7 {
 			time.Sleep(day - time.Hour)
 			stop()
 			n.expect(t)
-			// An hour without knell is no silence of the job.
+			// An hour without tocsin is no silence of the job.
 			time.Sleep(time.Hour)
-			_, stop = d.knell(t, n, weekly)
+			_, stop = d.tocsin(t, n, weekly)
 		}
 		time.Sleep(day)
 		stop()
@@ -112,7 +112,7 @@ func TestABeatThatNeverPingedIsRememberedToo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
 		for range 4 {
-			_, stop := d.knell(t, n, Beat{ID: "never", Deadline: 30 * time.Minute})
+			_, stop := d.tocsin(t, n, Beat{ID: "never", Deadline: 30 * time.Minute})
 			time.Sleep(10 * time.Minute)
 			stop()
 		}
@@ -124,13 +124,13 @@ func TestBackIsToldAfterARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
 		job := Beat{ID: "job", Deadline: 20 * time.Minute}
-		_, stop := d.knell(t, n, job)
+		_, stop := d.tocsin(t, n, job)
 		time.Sleep(30 * time.Minute)
 		stop()
 		n.expect(t, "missing job 20m15s")
 		time.Sleep(5 * time.Minute)
 
-		w, stop := d.knell(t, n, job)
+		w, stop := d.tocsin(t, n, job)
 		time.Sleep(time.Minute)
 		n.expect(t)
 		w.Beat("job")
@@ -140,7 +140,7 @@ func TestBackIsToldAfterARestart(t *testing.T) {
 	})
 }
 
-// knell is killed while the notice is on its way, at each point the file can
+// tocsin is killed while the notice is on its way, at each point the file can
 // show. The outage is told at worst twice and never not at all.
 func TestAKillAroundANoticeLosesNothing(t *testing.T) {
 	job := Beat{ID: "job", Deadline: 20 * time.Minute}
@@ -161,7 +161,7 @@ func TestAKillAroundANoticeLosesNothing(t *testing.T) {
 					Services: chat(state.Owed{Running: &c.told}),
 				}}}
 				n := &fakeNotifier{}
-				w, stop := d.knell(t, n, job)
+				w, stop := d.tocsin(t, n, job)
 				time.Sleep(DefaultTick + time.Second)
 				got := n.told()
 				if len(got) != len(c.want) || len(got) == 1 && !strings.HasPrefix(got[0], "missing job 21m15s") {
@@ -190,7 +190,7 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 			atSend <- told
 			return nil
 		})
-		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute})
+		_, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Minute})
 		time.Sleep(2 * time.Minute)
 		if told := <-atSend; told != state.ToldPerhaps {
 			t.Errorf("the file said told=%s while the notice was sent, want perhaps", told)
@@ -202,16 +202,16 @@ func TestTheNoteStandsInTheFileBeforeTheNoticeGoesOut(t *testing.T) {
 	})
 }
 
-func TestTheTimeWithoutKnellIsNoSilence(t *testing.T) {
+func TestTheTimeWithoutTocsinIsNoSilence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
 		job := Beat{ID: "job", Deadline: 20 * time.Minute}
-		w, stop := d.knell(t, n, job)
+		w, stop := d.tocsin(t, n, job)
 		w.Beat("job")
 		time.Sleep(10 * time.Minute)
 		stop()
 		time.Sleep(2 * time.Hour)
-		w, stop = d.knell(t, n, job)
+		w, stop = d.tocsin(t, n, job)
 		time.Sleep(5 * time.Minute)
 		w.Beat("job")
 		time.Sleep(time.Minute)
@@ -234,7 +234,7 @@ func TestAWrongDateMakesNoBeatLate(t *testing.T) {
 			}}
 			n := &fakeNotifier{}
 			repeat := func(id string) Beat { return Beat{ID: id, Deadline: 20 * time.Minute, Repeat: time.Hour} }
-			w, stop := d.knell(t, n, repeat("quiet"), repeat("told"))
+			w, stop := d.tocsin(t, n, repeat("quiet"), repeat("told"))
 			time.Sleep(10 * time.Minute)
 			w.Beat("quiet")
 			n.expect(t)
@@ -257,7 +257,7 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	longer := Beat{ID: "job", Deadline: time.Hour, Repeat: time.Minute}
 	synctest.Test(t, func(t *testing.T) {
 		n := &fakeNotifier{}
-		w, stop := kept(state.ToldYes).knell(t, n, longer)
+		w, stop := kept(state.ToldYes).tocsin(t, n, longer)
 		time.Sleep(20 * time.Minute)
 		n.expect(t)
 		w.Beat("job")
@@ -267,14 +267,14 @@ func TestADeadlineThatWasChangedHoldsForTheSilenceSoFar(t *testing.T) {
 	})
 	synctest.Test(t, func(t *testing.T) {
 		n := &fakeNotifier{}
-		_, stop := kept(state.ToldYes).knell(t, n, Beat{ID: "job", Deadline: time.Hour})
+		_, stop := kept(state.ToldYes).tocsin(t, n, Beat{ID: "job", Deadline: time.Hour})
 		time.Sleep(3 * time.Hour)
 		n.expect(t, "missing job 1h0m15s")
 		stop()
 	})
 	synctest.Test(t, func(t *testing.T) {
 		n := &fakeNotifier{}
-		w, stop := kept(state.ToldNo).knell(t, n, longer)
+		w, stop := kept(state.ToldNo).tocsin(t, n, longer)
 		time.Sleep(20 * time.Minute)
 		w.Beat("job")
 		time.Sleep(time.Minute)
@@ -311,12 +311,12 @@ func TestAStopDuringABackNoticeKeepsIt(t *testing.T) {
 		cancel()
 		<-done
 		if got := logs.Text(); !strings.Contains(got, `msg="notice abandoned, shutting down" beat=job service=chat kind=recovered reminder=false outages=1 silence=2m0s retryable=true`) {
-			t.Errorf("log = %s\nwant the notice abandoned and retryable: the next knell sends it", got)
+			t.Errorf("log = %s\nwant the notice abandoned and retryable: the next tocsin sends it", got)
 		}
 		n.setAnswer(nil)
 		n.told()
 
-		_, stop := d.knell(t, n, job)
+		_, stop := d.tocsin(t, n, job)
 		time.Sleep(DefaultTick + time.Second)
 		n.expect(t, "recovered job 2m0s")
 		stop()
@@ -341,7 +341,7 @@ func TestARefusedHistoryHoldsBackNoReminder(t *testing.T) {
 			}
 			return nil
 		})
-		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
+		_, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
 		time.Sleep(12 * time.Minute)
 		stop()
 		reminders := 0
@@ -374,7 +374,7 @@ func TestARefusedReminderHoldsBackNoHistory(t *testing.T) {
 			}
 			return nil
 		})
-		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
+		_, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: 20 * time.Minute, Repeat: 10 * time.Minute})
 		time.Sleep(time.Minute)
 		if got := n.told(); !slices.Contains(got, "history job 1h0m0s/no") {
 			t.Errorf("notices beside a refused reminder = %q, want the older outage among them", got)
@@ -387,7 +387,7 @@ func TestARefusedReminderHoldsBackNoHistory(t *testing.T) {
 func TestTheEndOfAnOutageIsStoredAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
-		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute}, Beat{ID: "other", Deadline: time.Hour})
+		w, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Minute}, Beat{ID: "other", Deadline: time.Hour})
 		time.Sleep(2 * time.Minute)
 		answered := make(chan struct{})
 		n.setAnswer(func(sent) error { <-answered; return nil })
@@ -427,7 +427,7 @@ func TestADiskThatDoesNotAnswerHoldsBackNoNotice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureText(t)
 		d, n := &disk{slow: make(chan struct{})}, &fakeNotifier{}
-		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute})
+		w, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Minute})
 		time.Sleep(time.Minute + DefaultTick + noteWait + time.Second)
 		n.expect(t, "missing job 1m17s")
 		if !strings.Contains(logs.Text(), "state.store.slow") {
@@ -451,7 +451,7 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureText(t)
 		d, n := &disk{err: errors.New("no space")}, &fakeNotifier{}
-		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Hour})
+		w, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Hour})
 		keep := w.Pulses().Keep
 		time.Sleep(time.Minute)
 		if !keep.Healthy() {
@@ -489,7 +489,7 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 func TestHowOftenTheMemoryIsWritten(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, n := &disk{}, &fakeNotifier{}
-		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Hour})
+		w, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Hour})
 		var saves []int
 		at := func(wait time.Duration) { time.Sleep(wait); synctest.Wait(); saves = append(saves, d.count()) }
 		at(9 * time.Second)  // 0: not yet
@@ -527,7 +527,7 @@ func TestAPingDuringTheNoteCallsTheNoticeOff(t *testing.T) {
 				}
 			}
 		})()
-		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Minute})
+		w, stop := d.tocsin(t, n, Beat{ID: "job", Deadline: time.Minute})
 		<-noting
 		time.Sleep(time.Second)
 		w.Beat("job")
@@ -587,7 +587,7 @@ func TestNoticesThatAreCalledOffKeepTheSendersLease(t *testing.T) {
 			}
 		}
 		var stop func()
-		w, stop = d.knell(t, n, beats...)
+		w, stop = d.tocsin(t, n, beats...)
 		close(ready)
 		time.Sleep(DefaultTick) // its first turn
 		for i := range 150 {
@@ -613,7 +613,7 @@ func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
 		LastSeen: clock.Now().Add(-2 * time.Hour), Silence: 2 * time.Hour,
 		Services: map[string]state.Owed{"chat": {Running: new(state.ToldYes)}},
 	}}
-	outages := moved(t, `knell_beat_outages_total{beat="added"}`)
+	outages := moved(t, `tocsin_beat_outages_total{beat="added"}`)
 	w, err := New([]Beat{{ID: "added", Deadline: time.Hour}}, []Service{{Name: "chat", Notifier: chat}, {Name: "push", Notifier: push}},
 		quietLoops(t), Cadence{Tick: time.Hour, SendBudget: time.Hour}, clock.Now, clock.Now(), Memory{Restored: known})
 	if err != nil {
@@ -625,7 +625,7 @@ func TestAnAddedServiceIsToldOfTheRunningOutage(t *testing.T) {
 	chat.expect(t)
 	push.expect(t, "missing added 2h0m0s")
 	if got := outages(); got != 0 {
-		t.Errorf("beat_outages_total moved by %v, want 0: the knell before counted it", got)
+		t.Errorf("beat_outages_total moved by %v, want 0: the tocsin before counted it", got)
 	}
 }
 
@@ -644,7 +644,7 @@ func TestAnOutageCountsOnceOverARestart(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock := newFakeClock()
-			outages := moved(t, `knell_beat_outages_total{beat="recount"}`)
+			outages := moved(t, `tocsin_beat_outages_total{beat="recount"}`)
 			w := mustNew(t, []Beat{{ID: "recount", Deadline: tc.deadline}}, &fakeNotifier{}, time.Hour, clock.Now, Memory{Restored: map[string]state.Beat{
 				"recount": {LastSeen: clock.Now().Add(-tc.silence), Silence: tc.silence, Services: tc.owed},
 			}})
@@ -675,7 +675,7 @@ func TestAServiceLeftOutHearsLaterWhatItMissed(t *testing.T) {
 			t.Errorf("%d sender loops, want 1: the service left out has none", n)
 		}
 		time.Sleep(2 * time.Minute)
-		if got := series(t, `knell_notifications_oldest_wait_seconds{service="push"}`); got < 30 {
+		if got := series(t, `tocsin_notifications_oldest_wait_seconds{service="push"}`); got < 30 {
 			t.Errorf("the service left out has waited %v seconds, want about 60", got)
 		}
 		w.Beat("job")
@@ -692,30 +692,30 @@ func TestAServiceLeftOutHearsLaterWhatItMissed(t *testing.T) {
 	})
 }
 
-// knell stops after a deadline has passed and before the next look. What came due
+// tocsin stops after a deadline has passed and before the next look. What came due
 // in between stands in the file.
 func TestAStopRightAfterTheDeadlineForgetsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		outages := moved(t, `knell_beat_outages_total{beat="edge"}`)
+		outages := moved(t, `tocsin_beat_outages_total{beat="edge"}`)
 		d := &disk{beats: map[string]state.Beat{"edge": {
 			LastSeen: time.Now(), Silence: time.Minute - time.Second,
 			Services: chat(state.Owed{Running: new(state.ToldYes)}),
 		}}}
 		longer := Beat{ID: "edge", Deadline: time.Minute}
 		n := &fakeNotifier{}
-		_, stop := d.knell(t, n, longer)
+		_, stop := d.tocsin(t, n, longer)
 		time.Sleep(2 * time.Second) // past the deadline, before the first tick
 		stop()
 		n.expect(t)
 
-		_, stop = d.knell(t, n, longer)
+		_, stop = d.tocsin(t, n, longer)
 		time.Sleep(DefaultTick + time.Second)
 		stop()
 		if got := n.told(); len(got) != 1 || !strings.HasPrefix(got[0], "missing edge") {
 			t.Errorf("notices after the restart = %q, want the outage told again at the longer deadline", got)
 		}
 		if got := outages(); got != 0 {
-			t.Errorf("beat_outages_total moved by %v, want 0: it is the outage the first knell counted", got)
+			t.Errorf("beat_outages_total moved by %v, want 0: it is the outage the first tocsin counted", got)
 		}
 	})
 }

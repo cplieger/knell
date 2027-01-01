@@ -1,5 +1,4 @@
-# Synced from cplieger/ci/.gitattributes. Change it there.
-# Canonical line-ending + diff policy for all cplieger repos.
+# Canonical line-ending + diff policy for this repository.
 #
 # Normalize every text file to LF in the repository and force LF on checkout,
 # regardless of each contributor's git config. Git for Windows ships with

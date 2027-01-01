@@ -22,7 +22,7 @@ import (
 	"github.com/cplieger/go/core/masked"
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // Two tokens: tokenA covers beat a, tokenB covers beat b.
@@ -173,8 +173,8 @@ func TestPerKeyLimitThrottlesAfterTenFailures(t *testing.T) {
 	}
 	after := scrapeExposition(t, h)
 	for series, want := range map[string]float64{
-		`knell_auth_failures_total{reason="invalid_token"}`: failuresPerKey,
-		`knell_auth_failures_total{reason="throttled"}`:     1,
+		`tocsin_auth_failures_total{reason="invalid_token"}`: failuresPerKey,
+		`tocsin_auth_failures_total{reason="throttled"}`:     1,
 	} {
 		if got := mustSeriesValue(t, after, series) - mustSeriesValue(t, before, series); got != want {
 			t.Errorf("%s moved by %v, want %v", series, got, want)
@@ -237,7 +237,7 @@ func TestThrottledRightTokenIsRecordedBehindTheSame429(t *testing.T) {
 	assertSame429(t, unknownID, wrong)
 
 	// The fake beater mints no per-beat series, so an absent series is 0.
-	const series = `knell_beats_recorded_while_throttled_total{beat="a"}`
+	const series = `tocsin_beats_recorded_while_throttled_total{beat="a"}`
 	was, _ := seriesValue(t, before, series)
 	eventually(t, func() bool {
 		got, _ := seriesValue(t, scrapeExposition(t, h), series)
@@ -335,8 +335,8 @@ func TestVerdictsWhenNotThrottled(t *testing.T) {
 		t.Errorf("recorded %v, want only the covering ping", b.seen)
 	}
 	after := scrapeExposition(t, h)
-	if got := mustSeriesValue(t, after, `knell_auth_failures_total{reason="beat_not_allowed"}`) -
-		mustSeriesValue(t, before, `knell_auth_failures_total{reason="beat_not_allowed"}`); got != 1 {
+	if got := mustSeriesValue(t, after, `tocsin_auth_failures_total{reason="beat_not_allowed"}`) -
+		mustSeriesValue(t, before, `tocsin_auth_failures_total{reason="beat_not_allowed"}`); got != 1 {
 		t.Errorf("beat_not_allowed moved by %v, want 1", got)
 	}
 }
@@ -409,7 +409,7 @@ func TestCredentialOutsideToken68IsRefused(t *testing.T) {
 	if len(b.seen) != 0 {
 		t.Errorf("recorded %v, want nothing", b.seen)
 	}
-	series := `knell_auth_failures_total{reason="invalid_token"}`
+	series := `tocsin_auth_failures_total{reason="invalid_token"}`
 	if got := mustSeriesValue(t, scrapeExposition(t, h), series) - mustSeriesValue(t, before, series); got != failuresPerKey {
 		t.Errorf("%s moved by %v, want %d", series, got, failuresPerKey)
 	}
@@ -516,7 +516,7 @@ func TestTrustExpiresAfterTheTrustWindow(t *testing.T) {
 	}
 }
 
-// TestUntrustedForwardingWarnsOnce pins the one unsafe setup knell can see:
+// TestUntrustedForwardingWarnsOnce pins the one unsafe setup tocsin can see:
 // a forwarded ping from a peer outside TRUSTED_PROXIES.
 func TestUntrustedForwardingWarnsOnce(t *testing.T) {
 	logs := capture.Default(t)
@@ -659,7 +659,7 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 	t.Run("a throttled covering ping is no throttled failure", func(t *testing.T) {
 		b, _, h := newGateFixture(t)
 		throttle(t, h, "192.0.2.31")
-		const series = `knell_auth_failures_total{reason="throttled"}`
+		const series = `tocsin_auth_failures_total{reason="throttled"}`
 		before := mustSeriesValue(t, scrapeExposition(t, h), series)
 		ping(h, "192.0.2.31", "a", gateTokenA)
 		b.waitCalls(t, 1)
@@ -670,7 +670,7 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 	t.Run("a refused record counts nothing and earns no trust", func(t *testing.T) {
 		b, _, h := newGateFixture(t)
 		b.setClosed(true)
-		const series = `knell_beats_recorded_while_throttled_total{beat="a"}`
+		const series = `tocsin_beats_recorded_while_throttled_total{beat="a"}`
 		if rec := ping(h, "192.0.2.32", "a", gateTokenA); rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("ping during shutdown = %d, want 503", rec.Code)
 		}
@@ -679,7 +679,7 @@ func TestVerdictCountsAndCharges(t *testing.T) {
 		ping(h, "192.0.2.33", "a", gateTokenA)
 		b.waitCalls(t, 2)
 		if got, _ := seriesValue(t, scrapeExposition(t, h), series); got != before {
-			t.Errorf("%s moved for a throttled ping knell did not record", series)
+			t.Errorf("%s moved for a throttled ping tocsin did not record", series)
 		}
 		b.setClosed(false)
 		fillGlobal(t, h)
@@ -711,7 +711,7 @@ func TestUntrustedForwardingNeedsAToken(t *testing.T) {
 	}
 }
 
-const untrustedProxyWarning = "a ping came through a proxy knell does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
+const untrustedProxyWarning = "a ping came through a proxy tocsin does not trust. Set TRUSTED_PROXIES to its address, or every client behind it shares one failure limit"
 
 // heldWarning holds the untrusted-proxy warning's write until release is
 // closed and drops every other record.

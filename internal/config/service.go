@@ -20,7 +20,7 @@ import (
 	"github.com/cplieger/go/webhook"
 )
 
-// Service is where knell's notices go: a go/webhook template with the values of
+// Service is where tocsin's notices go: a go/webhook template with the values of
 // the operator's variables.
 type Service struct {
 	Values   webhook.Values
@@ -57,7 +57,7 @@ type notifyField struct {
 // loadServices reads the services whose variables are set, sorted by name. folder
 // holds the operator's own templates and may be missing. A service that cannot
 // work is in leftOut and logged, so one wrong letter does not take the other
-// notices along. With no service left knell could tell nobody anything, so that is
+// notices along. With no service left tocsin could tell nobody anything, so that is
 // an error.
 func loadServices(ctx context.Context, folder string) (services []Service, leftOut, ignored []string, err error) {
 	templates, broken := loadTemplates(ctx, folder)
@@ -88,13 +88,13 @@ func loadServices(ctx context.Context, folder string) (services []Service, leftO
 }
 
 // loadTemplates returns the templates that come along and the operator's own. A
-// folder that cannot be read costs only the own ones: knell watches, whatever
+// folder that cannot be read costs only the own ones: tocsin watches, whatever
 // state its folder is in. broken names the templates whose file is refused.
 func loadTemplates(ctx context.Context, folder string) (templates *webhook.Templates, broken []string) {
 	templates, problems := webhook.Load(ctx, folder)
 	for _, p := range problems {
 		if p.File == "" {
-			slog.Warn("notify.templates.unusable", "folder", folder, "reason", p.Reason, "effect", "only the templates that come with knell are there")
+			slog.Warn("notify.templates.unusable", "folder", folder, "reason", p.Reason, "effect", "only the templates that come with tocsin are there")
 			templates, _ = webhook.Load(ctx, "")
 			return templates, nil
 		}
@@ -181,7 +181,7 @@ func names(variable, template string) bool {
 
 // checkService judges the values, and names every field that is wrong once: one of
 // unread is not missing too. The operator's own address may be a server at home, or
-// one on knell's own machine, which go/webhook wants named.
+// one on tocsin's own machine, which go/webhook wants named.
 func checkService(t *webhook.Template, values webhook.Values, unread []unreadField) (Service, error) {
 	var wrong []string
 	told := map[string]bool{}

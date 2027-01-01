@@ -1,4 +1,4 @@
-# knell 1.0
+# tocsin 1.0
 
 Version\: `1.0`
 
@@ -324,7 +324,7 @@ Every error code
 | `non_canonical_path` | 400 | yes | yes | | [the error envelope](#the-error-envelope) | Resend the path exactly as the API documents it, with no empty, "." or ".." segment, written or percent-encoded, no percent-encoded "/" or "\\" inside a segment, and every byte but a letter, a digit and -.\_\~\!\$\&'()\*+,;=\:\@ percent-encoded. |
 | `not_found` | 404 | yes | no | | [the error envelope](#the-error-envelope) | Check the path; nothing is served at it. |
 | `rate_limited` | 429 | yes | yes | | [the error envelope](#the-error-envelope) | Wait for the Retry-After delay, then retry. |
-| `shutting_down` | 503 | yes | no | | [the error envelope](#the-error-envelope) | Send the ping again once knell has restarted. |
+| `shutting_down` | 503 | yes | no | | [the error envelope](#the-error-envelope) | Send the ping again once tocsin has restarted. |
 | `too_many_token_failures` | 429 | no | yes | | [the error envelope](#the-error-envelope) | Wait for Retry-After, then send a token from BEAT\_TOKENS that covers the beat. |
 | `unauthorized` | 401 | yes | yes | | [the error envelope](#the-error-envelope) | Send a token from BEAT\_TOKENS as Authorization\: Bearer \<token\>. |
 | `unknown_beat` | 404 | yes | yes | | [the error envelope](#the-error-envelope) | Check the beat id in the URL against BEATS. |

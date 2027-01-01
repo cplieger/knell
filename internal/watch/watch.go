@@ -1,9 +1,9 @@
 // Package watch is the dead-man switch: it tracks when each beat last pinged,
 // declares one missing once its deadline of silence passes, and notifies.
 //
-// Silence is time that knell listened. It is measured on the monotonic clock and
+// Silence is time that tocsin listened. It is measured on the monotonic clock and
 // goes on from the stored length after a restart, so neither a wrong date nor
-// knell's own downtime makes a beat late. A beat that never pinged counts from
+// tocsin's own downtime makes a beat late. A beat that never pinged counts from
 // the start of the process, so a restart cannot disarm the switch.
 //
 // Each service has a sender and a record of its own of every beat, so one that
@@ -23,8 +23,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
 )
 
 // Notifier delivers the notices. Each call makes ONE attempt and returns its
@@ -43,7 +43,7 @@ type Notifier interface {
 }
 
 // Service is one place the notices go to. Name is unique among them. Without a
-// Notifier nothing is sent, and what it has to be told is kept for the knell that
+// Notifier nothing is sent, and what it has to be told is kept for the tocsin that
 // has one again.
 type Service struct {
 	Notifier Notifier
@@ -75,14 +75,14 @@ type Memory struct {
 // same for every service.
 type silence struct {
 	// since is the instant the silence counts from. lastSeen is the date of the
-	// last ping: the two differ once knell has been restarted.
+	// last ping: the two differ once tocsin has been restarted.
 	since    time.Time
 	lastSeen time.Time
 	id       string
 	records  []*record
 	deadline time.Duration
 	repeat   time.Duration
-	// restarted means that knell was started again during the silence.
+	// restarted means that tocsin was started again during the silence.
 	restarted bool
 	// counted means that the outage that runs is in the metric.
 	counted bool
@@ -141,7 +141,7 @@ func (b *silence) live(o *state.Outage, now time.Time) state.Outage {
 }
 
 // restore takes over what an earlier run knew of the beat, whose silence goes on
-// from its stored length. An outage in a record was counted by the knell that wrote
+// from its stored length. An outage in a record was counted by the tocsin that wrote
 // it, but for one nobody was told of that is none by the deadline of today.
 func (b *silence) restore(kept *state.Beat, names []string, now time.Time) {
 	b.since, b.lastSeen, b.restarted = now.Add(-kept.Silence), kept.LastSeen, true
@@ -465,7 +465,7 @@ func (w *Watcher) logDropped() {
 }
 
 // logStopped reports the notices this process still owed. With a stored memory
-// the next knell sends them. Without one the end of an outage is never told, and
+// the next tocsin sends them. Without one the end of an outage is never told, and
 // a running outage nobody knows of is found again only if it outlasts the new
 // deadline.
 func (w *Watcher) logStopped(stored bool) {
@@ -495,7 +495,7 @@ func (w *Watcher) logStopped(stored bool) {
 	}
 	for _, d := range owed {
 		if w.keeper != nil {
-			slog.Warn("shutting down after a failed save, knell may have forgotten these outages at its next start",
+			slog.Warn("shutting down after a failed save, tocsin may have forgotten these outages at its next start",
 				"beat", d.beat, "service", d.service, "outages", d.outages)
 			continue
 		}

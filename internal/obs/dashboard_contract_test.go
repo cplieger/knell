@@ -273,8 +273,8 @@ func servedSeries(t *testing.T) map[string][]string {
 		}
 		served[m[1]] = labels
 	}
-	if _, ok := served["knell_beat_fresh"]; !ok {
-		t.Fatalf("Setup: the scrape serves no knell_beat_fresh: %s", rec.Body.String())
+	if _, ok := served["tocsin_beat_fresh"]; !ok {
+		t.Fatalf("Setup: the scrape serves no tocsin_beat_fresh: %s", rec.Body.String())
 	}
 	return served
 }
@@ -309,11 +309,11 @@ func seriesIn(expr string) []string {
 	return names
 }
 
-// TestDashboardReadsOnlySeriesKnellServes fails when a panel or a variable
-// reads a series or a label knell does not serve, so a renamed series fails
+// TestDashboardReadsOnlySeriesTocsinServes fails when a panel or a variable
+// reads a series or a label tocsin does not serve, so a renamed series fails
 // the build instead of blanking a panel. up is the scrape's own series and
 // ALERTS the ruler's; job and instance are the scrape's labels.
-func TestDashboardReadsOnlySeriesKnellServes(t *testing.T) {
+func TestDashboardReadsOnlySeriesTocsinServes(t *testing.T) {
 	served := servedSeries(t)
 	d := loadDashboard(t)
 	queries := dashboardQueries(&d)
@@ -327,7 +327,7 @@ func TestDashboardReadsOnlySeriesKnellServes(t *testing.T) {
 			switch have, ok := served[name]; {
 			case name == "up" || name == "ALERTS":
 			case !ok:
-				t.Errorf("%s reads %s, which knell does not serve", where, name)
+				t.Errorf("%s reads %s, which tocsin does not serve", where, name)
 			default:
 				labels = append(labels, have...)
 			}
@@ -478,7 +478,7 @@ func selectors(expr string) []selectorBlock {
 
 // TestDashboardQueriesAreTheTestedOnes fails when a panel query differs from
 // the one alerts/promql_test.yaml evaluates under its anchor, with $instance
-// as knell:9191 and $__interval as the anchor's slot: 1m, the scrape interval
+// as tocsin:9191 and $__interval as the anchor's slot: 1m, the scrape interval
 // where a slot holds one sample, or 5m, where a counter reset can recover
 // inside the slot. A change to either runs through promtool in CI.
 func TestDashboardQueriesAreTheTestedOnes(t *testing.T) {
@@ -506,7 +506,7 @@ func TestDashboardQueriesAreTheTestedOnes(t *testing.T) {
 			if m == nil {
 				t.Fatalf("%s has no expr anchored as %s", promqlTests, tc.anchor)
 			}
-			fill := strings.NewReplacer(`$instance`, "knell:9191", `$__interval`, tc.slot)
+			fill := strings.NewReplacer(`$instance`, "tocsin:9191", `$__interval`, tc.slot)
 			if want := fill.Replace(exprs[0]); string(m[1]) != want {
 				t.Errorf("%s tests\n%s\nthe dashboard reads, with its variables filled in,\n%s", promqlTests, m[1], want)
 			}
@@ -514,15 +514,15 @@ func TestDashboardQueriesAreTheTestedOnes(t *testing.T) {
 	}
 }
 
-// knellJoinRe is the join that keeps only knell's series: and on (job,
-// instance) to knell_build_info, the shape KnellRestartChurn uses.
-var knellJoinRe = regexp.MustCompile(`\band\s+on\s*\(\s*(?:job\s*,\s*instance|instance\s*,\s*job)\s*\)\s*(?:last_over_time\s*\(\s*)?knell_build_info\b`)
+// tocsinJoinRe is the join that keeps only tocsin's series: and on (job,
+// instance) to tocsin_build_info, the shape TocsinRestartChurn uses.
+var tocsinJoinRe = regexp.MustCompile(`\band\s+on\s*\(\s*(?:job\s*,\s*instance|instance\s*,\s*job)\s*\)\s*(?:last_over_time\s*\(\s*)?tocsin_build_info\b`)
 
-// TestDashboardScopesSharedFamiliesToKnell fails when a query reads up or a
-// process_ or go_ family without and on (job, instance) knell_build_info.
+// TestDashboardScopesSharedFamiliesToTocsin fails when a query reads up or a
+// process_ or go_ family without and on (job, instance) tocsin_build_info.
 // Every target on a shared instance writes those families, so
 // instance="$instance" alone also shows the other jobs there.
-func TestDashboardScopesSharedFamiliesToKnell(t *testing.T) {
+func TestDashboardScopesSharedFamiliesToTocsin(t *testing.T) {
 	d := loadDashboard(t)
 	checked := 0
 	for where, expr := range dashboardQueries(&d) {
@@ -534,8 +534,8 @@ func TestDashboardScopesSharedFamiliesToKnell(t *testing.T) {
 			continue
 		}
 		checked++
-		if !knellJoinRe.MatchString(expr) {
-			t.Errorf("%s reads a family every target writes without and on (job, instance) knell_build_info: %s", where, expr)
+		if !tocsinJoinRe.MatchString(expr) {
+			t.Errorf("%s reads a family every target writes without and on (job, instance) tocsin_build_info: %s", where, expr)
 		}
 	}
 	if checked == 0 {
@@ -749,7 +749,7 @@ func TestDashboardBeatsTableShowsEachBeat(t *testing.T) {
 		t.Fatal("Overview has no Beats table")
 	}
 	read := strings.Join(panelExprs(beats), "\n")
-	for _, series := range []string{"knell_beat_fresh", "knell_beat_last_seen_timestamp_seconds", "knell_beat_deadline_seconds", "knell_beat_outages_total"} {
+	for _, series := range []string{"tocsin_beat_fresh", "tocsin_beat_last_seen_timestamp_seconds", "tocsin_beat_deadline_seconds", "tocsin_beat_outages_total"} {
 		if !strings.Contains(read, series) {
 			t.Errorf("Beats reads no %s", series)
 		}
@@ -911,10 +911,10 @@ func aggregated(expr string) bool {
 }
 
 // TestDashboardCountsEachBeatOnce fails when a query about the beats reads a
-// per-beat series without aggregating it by beat. Several knells can share one
+// per-beat series without aggregating it by beat. Several tocsins can share one
 // scrape instance, each holding its own copy of every beat, so a bare selector
-// shows or counts a beat once per knell. The Notices row is left out: each
-// knell sends and loses its own notices, so their sum is the real count.
+// shows or counts a beat once per tocsin. The Notices row is left out: each
+// tocsin sends and loses its own notices, so their sum is the real count.
 func TestDashboardCountsEachBeatOnce(t *testing.T) {
 	served := servedSeries(t)
 	d := loadDashboard(t)
@@ -946,13 +946,13 @@ func TestDashboardCountsEachBeatOnce(t *testing.T) {
 	}
 }
 
-// TestDashboardHealthTilesNameEachKnell fails when a knell health stat panel
-// that shows one value per knell has no legend, since Grafana then names each
+// TestDashboardHealthTilesNameEachTocsin fails when a tocsin health stat panel
+// that shows one value per tocsin has no legend, since Grafana then names each
 // tile by its whole label set.
-func TestDashboardHealthTilesNameEachKnell(t *testing.T) {
+func TestDashboardHealthTilesNameEachTocsin(t *testing.T) {
 	d := loadDashboard(t)
 	checked := 0
-	for _, r := range tab(t, &d, "knell health").Spec.Layout.Spec.Rows {
+	for _, r := range tab(t, &d, "tocsin health").Spec.Layout.Spec.Rows {
 		for _, it := range r.Spec.Layout.Spec.Items {
 			p := d.Spec.Elements[it.Spec.Element.Name]
 			if p.Spec.VizConfig.Group != "stat" {
@@ -964,13 +964,13 @@ func TestDashboardHealthTilesNameEachKnell(t *testing.T) {
 				}
 				checked++
 				if strings.TrimSpace(q.Spec.Query.Spec.LegendFormat) == "" {
-					t.Errorf("%q query %d shows one tile per knell with no legend", p.Spec.Title, i)
+					t.Errorf("%q query %d shows one tile per tocsin with no legend", p.Spec.Title, i)
 				}
 			}
 		}
 	}
 	if checked == 0 {
-		t.Error("no knell health tile shows one value per knell; the check no longer reads the dashboard")
+		t.Error("no tocsin health tile shows one value per tocsin; the check no longer reads the dashboard")
 	}
 }
 
@@ -980,8 +980,8 @@ func TestDashboardPanelsExplainThemselves(t *testing.T) {
 		t.Error("spec.preload = false, want true so a hidden tile below the fold still queries")
 	}
 	tabs := d.Spec.Layout.Spec.Tabs
-	if len(tabs) < 2 || tabs[0].Spec.Title != "Overview" || tabs[len(tabs)-1].Spec.Title != "knell health" {
-		t.Error("tabs must open on Overview and end on knell health")
+	if len(tabs) < 2 || tabs[0].Spec.Title != "Overview" || tabs[len(tabs)-1].Spec.Title != "tocsin health" {
+		t.Error("tabs must open on Overview and end on tocsin health")
 	}
 	for name, p := range d.Spec.Elements {
 		if strings.TrimSpace(p.Spec.Description) == "" {

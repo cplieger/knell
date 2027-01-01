@@ -65,7 +65,7 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 			t.Fatalf("accepted a %d-byte token: the gate is /api/beats/{id}/ping's only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
 		}
 		if len(token) > maxTokenLength {
-			t.Fatalf("accepted a %d-byte token: the %d-byte maximum is the token's share of the %d-byte header block knell reads, so a longer value eats the reserve held for the request line, Host and the \"Bearer \" prefix until the whole block crosses that cap and every ping is answered 431 by an endpoint reporting itself gated", len(token), maxTokenLength, MaxRequestHeaderBytes)
+			t.Fatalf("accepted a %d-byte token: the %d-byte maximum is the token's share of the %d-byte header block tocsin reads, so a longer value eats the reserve held for the request line, Host and the \"Bearer \" prefix until the whole block crosses that cap and every ping is answered 431 by an endpoint reporting itself gated", len(token), maxTokenLength, MaxRequestHeaderBytes)
 		}
 		header, err := wireHeader(t, token)
 		if err != nil {
@@ -87,7 +87,7 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 func wireHeader(t *testing.T, token string) (map[string][]string, error) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://knell.invalid/api/beats/api/ping", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://tocsin.invalid/api/beats/api/ping", nil)
 	if err != nil {
 		return nil, err
 	}

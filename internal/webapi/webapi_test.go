@@ -21,9 +21,9 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/knell/internal/obs"
-	"github.com/cplieger/knell/internal/state"
-	"github.com/cplieger/knell/internal/watch"
+	"go.escarcelle.dev/tocsin/internal/obs"
+	"go.escarcelle.dev/tocsin/internal/state"
+	"go.escarcelle.dev/tocsin/internal/watch"
 )
 
 // fakeBeater accepts a fixed id set and records what was recorded. closed
@@ -160,7 +160,7 @@ func beatPath(id string) string { return "/api/beats/" + id + "/ping" }
 // itself presents this token and gets the endpoint's real behaviour.
 const testBeatToken = "unit-test-beat-token"
 
-// newTestHandler assembles knell's surface around b with a healthy liveness
+// newTestHandler assembles tocsin's surface around b with a healthy liveness
 // endpoint; token is the required beat credential, exactly as in production. Beat acceptance is whatever b reports: a fakeBeater with
 // closed=true is a watcher that has shut admission (watch.Watcher.StopAccepting),
 // which is the endpoint's only shutdown state.
@@ -175,7 +175,7 @@ func newTestHandlerHealthz(b *fakeBeater, token string, healthzStatus int) http.
 	return surface(mustNew(b, depsFor(token, b.ids()...)), testOps(staticHealthz(healthzStatus)))
 }
 
-// surface stands in for knell's two listeners in one handler: GET /healthz
+// surface stands in for tocsin's two listeners in one handler: GET /healthz
 // and /metrics reach ops, as a request to the operations port does, and every
 // other path reaches ping. TestPingListenerServesNoOperationsRoute pins that
 // the ping handler itself serves neither.
@@ -302,7 +302,7 @@ func TestMissesAnswer404Envelope(t *testing.T) {
 func beatSeriesLines(exposition string) []string {
 	var lines []string
 	for line := range strings.SplitSeq(exposition, "\n") {
-		if strings.HasPrefix(line, "knell_beat") {
+		if strings.HasPrefix(line, "tocsin_beat") {
 			lines = append(lines, line)
 		}
 	}
@@ -311,10 +311,10 @@ func beatSeriesLines(exposition string) []string {
 
 // The two series a non-canonical refusal must move, spelled once: the
 // pre-route class shares the request counter's "unmatched" path label with
-// scanner traffic, and knell's reason counter is what separates them.
+// scanner traffic, and tocsin's reason counter is what separates them.
 const (
-	nonCanonicalRouteSeries  = `knell_http_requests_total{method="POST",path="` + unmatchedPathLabel + `",status="400"}`
-	nonCanonicalReasonSeries = `knell_pre_route_refusals_total{reason="non_canonical_beat_path"}`
+	nonCanonicalRouteSeries  = `tocsin_http_requests_total{method="POST",path="` + unmatchedPathLabel + `",status="400"}`
+	nonCanonicalReasonSeries = `tocsin_pre_route_refusals_total{reason="non_canonical_beat_path"}`
 )
 
 // TestNonCanonicalBeatPathsAnswerNonCanonicalPath pins the redirect class no
@@ -363,7 +363,7 @@ func TestNonCanonicalBeatPathsAnswerNonCanonicalPath(t *testing.T) {
 			}
 			// The refusal answers before the mux routes, so the ROUTE metric
 			// can only bucket it as "unmatched" beside scanner traffic. What
-			// tells the two apart is knell's own pre-route refusal counter,
+			// tells the two apart is tocsin's own pre-route refusal counter,
 			// keyed by cause: an operator investigating a beat that stopped
 			// arriving reads it to see that a sender is pinging a malformed URL.
 			after := scrapeExposition(t, h)
@@ -522,7 +522,7 @@ func TestNonCanonicalPathOutsideTheBeatNamespaceIsRefusedWithoutCountingABeat(t 
 // class for arbitrary bytes, beyond the spellings the table names. ServeMux
 // cleans slashes and dot segments before matching, so an unguarded spelling
 // answers 307, which `curl -fsS` treats as success with nothing recorded.
-// Invariants: a beats request never redirects, its status stays in knell's
+// Invariants: a beats request never redirects, its status stays in tocsin's
 // coded set, and only the exact canonical spelling records a beat. The
 // harness sets only the decoded path, so a "%2e" seed is a literal percent.
 func FuzzBeatPathNeverRedirectsOrRecordsNonCanonically(f *testing.F) {
@@ -594,9 +594,9 @@ func TestMetricsExposition(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"knell_beats_received_total",
-		"knell_beat_fresh",
-		"knell_notifications_sent_total",
+		"tocsin_beats_received_total",
+		"tocsin_beat_fresh",
+		"tocsin_notifications_sent_total",
 		"process_start_time_seconds",
 	} {
 		if !strings.Contains(body, want) {
@@ -626,12 +626,12 @@ func TestMetricsExpositionGzip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decompressing /metrics: %v", err)
 	}
-	if !strings.Contains(string(body), "knell_beats_received_total") {
-		t.Errorf("decompressed exposition missing knell_beats_received_total:\n%s", body)
+	if !strings.Contains(string(body), "tocsin_beats_received_total") {
+		t.Errorf("decompressed exposition missing tocsin_beats_received_total:\n%s", body)
 	}
 }
 
-// TestNoStoreOnEveryRoute pins that no response knell serves is cacheable: a
+// TestNoStoreOnEveryRoute pins that no response tocsin serves is cacheable: a
 // cached ping response would let a sender believe a beat was recorded when the
 // request never reached the observer (false MISSING notice), and a cached
 // /metrics exposition would report a stale beat_fresh=1 to the scraper, which is
@@ -920,7 +920,7 @@ func TestPingListenerServesNoOperationsRoute(t *testing.T) {
 			if rec.Code != http.StatusNotFound {
 				t.Errorf("GET %s on the ping listener (auth %t) = %d, want 404", path, auth != "", rec.Code)
 			}
-			if strings.Contains(rec.Body.String(), "knell_") || strings.Contains(rec.Body.String(), "status") {
+			if strings.Contains(rec.Body.String(), "tocsin_") || strings.Contains(rec.Body.String(), "status") {
 				t.Errorf("GET %s on the ping listener answered an operations body: %q", path, rec.Body.String())
 			}
 		}
@@ -987,7 +987,7 @@ func TestEveryRejectedMethodAnswersTheSameRefusal(t *testing.T) {
 	}
 }
 
-// FuzzLoggedPathIsBounded pins knell's wiring of httpserver's logged-path
+// FuzzLoggedPathIsBounded pins tocsin's wiring of httpserver's logged-path
 // bound: r.URL.Path is attacker-controlled and Logging runs before the token
 // gate, so the bound is all that limits an unauthenticated caller's text in the
 // log carrying the undelivered-notice warnings. It drives the assembled
@@ -1025,10 +1025,10 @@ func FuzzLoggedPathIsBounded(f *testing.F) {
 		if !ok {
 			t.Fatalf("path %q produced no access line with a path attribute: records = %v", path, logs.Records())
 		}
-		// The placeholder means a path POLICY broke. knell installs none, so
+		// The placeholder means a path POLICY broke. tocsin installs none, so
 		// it must never appear whatever arrives.
 		if got == "(path-redaction-failed)" {
-			t.Fatalf("path %q logged the redaction-failure placeholder: knell installs no path policy, so nothing can fail", path)
+			t.Fatalf("path %q logged the redaction-failure placeholder: tocsin installs no path policy, so nothing can fail", path)
 		}
 		if len(got) > loggedPathCap+len(truncationMarker) {
 			t.Fatalf("path %q logged %d bytes, want at most %d: an unauthenticated caller must not size log lines", path, len(got), loggedPathCap+len(truncationMarker))
@@ -1189,7 +1189,7 @@ func assertBeatRefused(t *testing.T, h http.Handler, method, path string) {
 
 // TestRefusedBeatLeavesMetricsUnchanged pins the exposition across the
 // refusal. A ping accepted during the drain moves lastSeen, moves
-// knell_beats_received_total, and republishes knell_beat_fresh as 1 — a false
+// tocsin_beats_received_total, and republishes tocsin_beat_fresh as 1 — a false
 // "all good" sample for the quorum rules, behind a sender that no longer exists
 // (and for an alerted beat, a recovered notification queued on a channel nobody
 // reads again). The tally the endpoint carries into the drain must stay the one
@@ -1198,9 +1198,9 @@ func TestRefusedBeatLeavesMetricsUnchanged(t *testing.T) {
 	const id = "webapi-shutdown-metrics"
 	h, closeAdmission, clock, start := newShutdownHarness(t, id)
 
-	receivedSeries := `knell_beats_received_total{beat="` + id + `"}`
-	lastSeenSeries := `knell_beat_last_seen_timestamp_seconds{beat="` + id + `"}`
-	freshSeries := `knell_beat_fresh{beat="` + id + `"}`
+	receivedSeries := `tocsin_beats_received_total{beat="` + id + `"}`
+	lastSeenSeries := `tocsin_beat_last_seen_timestamp_seconds{beat="` + id + `"}`
+	freshSeries := `tocsin_beat_fresh{beat="` + id + `"}`
 
 	// The normal path first, so the refusal below is not a handler that was
 	// broken for every ping: while the app is live a ping is recorded. The
@@ -1269,13 +1269,13 @@ func TestRefusedUnknownBeatMintsNoSeries(t *testing.T) {
 	}
 }
 
-// httpRequestSeries returns every knell_http_requests_total label-set present in
+// httpRequestSeries returns every tocsin_http_requests_total label-set present in
 // the exposition, keyed by its raw "{...}" text. Used to assert what the metric
 // CAN grow into, not just what one request recorded.
 func httpRequestSeries(exposition string) map[string]bool {
 	out := map[string]bool{}
 	for line := range strings.SplitSeq(exposition, "\n") {
-		if !strings.HasPrefix(line, "knell_http_requests_total{") {
+		if !strings.HasPrefix(line, "tocsin_http_requests_total{") {
 			continue
 		}
 		labels, _, ok := strings.Cut(line, " ")
@@ -1288,7 +1288,7 @@ func httpRequestSeries(exposition string) map[string]bool {
 }
 
 // TestRefusedPingIsVisibleInTheRequestCounter pins the request metric's purpose:
-// knell_beats_received_total counts accepted pings only, so each refusal (a
+// tocsin_beats_received_total counts accepted pings only, so each refusal (a
 // rotated token's 401, a misspelled id's 404, a wrong method's 405, a 503 during
 // the drain) needs its own method, path and status series to be alertable before
 // a missing notice arrives a deadline later. Each case also records no beat.
@@ -1311,37 +1311,37 @@ func TestRefusedPingIsVisibleInTheRequestCounter(t *testing.T) {
 		"accepted ping": {
 			token: testBeatToken, method: http.MethodPost, path: beatPath(id),
 			wantStatus: http.StatusNoContent, wantSeen: 1,
-			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="204"}`,
+			wantSeries: `tocsin_http_requests_total{method="POST",` + row + `,status="204"}`,
 		},
 		"unauthorized ping": {
 			token: "a-different-token-entirely", method: http.MethodPost, path: beatPath(id),
 			wantStatus: http.StatusUnauthorized,
-			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="401"}`,
+			wantSeries: `tocsin_http_requests_total{method="POST",` + row + `,status="401"}`,
 		},
 		"unknown beat id": {
 			token: testBeatToken, method: http.MethodPost, path: beatPath("ghost"),
 			wantStatus: http.StatusNotFound,
-			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="404"}`,
+			wantSeries: `tocsin_http_requests_total{method="POST",` + row + `,status="404"}`,
 		},
 		"nested beat path": {
 			token: testBeatToken, method: http.MethodPost, path: beatPath(id) + "/x",
 			wantStatus: http.StatusNotFound,
-			wantSeries: `knell_http_requests_total{method="POST",` + unmatched + `,status="404"}`,
+			wantSeries: `tocsin_http_requests_total{method="POST",` + unmatched + `,status="404"}`,
 		},
 		"head refused": {
 			token: testBeatToken, method: http.MethodHead, path: beatPath(id),
 			wantStatus: http.StatusMethodNotAllowed,
-			wantSeries: `knell_http_requests_total{method="HEAD",` + unmatched + `,status="405"}`,
+			wantSeries: `tocsin_http_requests_total{method="HEAD",` + unmatched + `,status="405"}`,
 		},
 		"get refused": {
 			token: testBeatToken, method: http.MethodGet, path: beatPath(id),
 			wantStatus: http.StatusMethodNotAllowed,
-			wantSeries: `knell_http_requests_total{method="GET",` + unmatched + `,status="405"}`,
+			wantSeries: `tocsin_http_requests_total{method="GET",` + unmatched + `,status="405"}`,
 		},
 		"ping during drain": {
 			token: testBeatToken, closed: true, method: http.MethodPost, path: beatPath(id),
 			wantStatus: http.StatusServiceUnavailable,
-			wantSeries: `knell_http_requests_total{method="POST",` + row + `,status="503"}`,
+			wantSeries: `tocsin_http_requests_total{method="POST",` + row + `,status="503"}`,
 		},
 	}
 
@@ -1438,7 +1438,7 @@ func assertNoCallerTokens(t *testing.T, exposition string, requests []hostileReq
 func assertRequestSeriesVocabulary(t *testing.T, series, allowedMethods, allowedPaths map[string]bool) {
 	t.Helper()
 	for s := range series {
-		labels := strings.TrimSuffix(strings.TrimPrefix(s, "knell_http_requests_total{"), "}")
+		labels := strings.TrimSuffix(strings.TrimPrefix(s, "tocsin_http_requests_total{"), "}")
 		for pair := range strings.SplitSeq(labels, ",") {
 			name, value, ok := strings.Cut(pair, "=")
 			if !ok {
@@ -1467,7 +1467,7 @@ func assertRequestSeriesVocabulary(t *testing.T, series, allowedMethods, allowed
 // a row's template or "unmatched", and httpserver keeps the nine standard methods
 // and buckets every other token into "other".
 func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
-	// The complete label vocabulary knell's surface can produce: httpserver's
+	// The complete label vocabulary tocsin's surface can produce: httpserver's
 	// closed method set (nine standard methods plus the "other" bucket) crossed
 	// with this route table's templates plus the "unmatched" marker. Anything
 	// outside this is a caller-controlled value that reached a label.
@@ -1499,7 +1499,7 @@ func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
 	assertRequestSeriesVocabulary(t, after, allowedMethods, allowedPaths)
 
 	// The vocabulary can produce at most 10 methods x 7 paths x the handful of
-	// statuses knell answers; the hostile requests above must land inside that,
+	// statuses tocsin answers; the hostile requests above must land inside that,
 	// not grow it. The bound is deliberately loose — the membership checks above
 	// are the precise guard, this catches unbounded GROWTH regardless of
 	// spelling.
@@ -1511,10 +1511,10 @@ func TestRequestMetricLabelsBoundedByTheRouteTable(t *testing.T) {
 }
 
 // TestUnroutedRequestsAreCountedUnderTheCollapsedSeries pins the unmatched case
-// of httpserver's labels as knell wires them: a request matching no route is
+// of httpserver's labels as tocsin wires them: a request matching no route is
 // still counted, its path collapsed to "unmatched" and its method kept. A hook
 // that skipped unmatched requests would hide scanner floods and misrouted
-// senders from the series knell's alert rules read. The method stays because
+// senders from the series tocsin's alert rules read. The method stays because
 // the method set is closed, so a 404 flood stays visible per method.
 func TestUnroutedRequestsAreCountedUnderTheCollapsedSeries(t *testing.T) {
 	tests := map[string]struct {
@@ -1540,7 +1540,7 @@ func TestUnroutedRequestsAreCountedUnderTheCollapsedSeries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := &fakeBeater{known: map[string]bool{"api": true}}
 			h := newTestHandler(b, testBeatToken)
-			want := `knell_http_requests_total{method="` + tt.wantMethod +
+			want := `tocsin_http_requests_total{method="` + tt.wantMethod +
 				`",path="` + unmatchedPathLabel + `",status="` + tt.wantStatus + `"}`
 			// Deltas, not absolutes: the registry is a package-level singleton
 			// shared by the whole test binary (and by a -count=2 rerun).
@@ -1561,7 +1561,7 @@ func TestUnroutedRequestsAreCountedUnderTheCollapsedSeries(t *testing.T) {
 }
 
 // TestAccessLogMethodIsBoundedForRefusedRequests pins httpserver's method bound
-// as knell wires it. net/http accepts any token as a method, bounded only by
+// as tocsin wires it. net/http accepts any token as a method, bounded only by
 // the server's header read limit (MaxHeaderBytes + 4096, about 12.5 KiB here),
 // and Logging runs before the token gate, so without the bound one caller
 // writes kilobytes of its own text into every access line and pushes the
@@ -1593,7 +1593,7 @@ func TestAccessLogMethodIsBoundedForRefusedRequests(t *testing.T) {
 			t.Errorf("access line does not report method=%s; records = %v", overlongMethodMarker, logs.Records())
 		}
 		if logs.HasAttr("httpserver.request.answered", "method", overlong) {
-			t.Errorf("access line carries the caller's %d-byte method verbatim: an unauthenticated caller writes the text of knell's own log lines; records = %v",
+			t.Errorf("access line carries the caller's %d-byte method verbatim: an unauthenticated caller writes the text of tocsin's own log lines; records = %v",
 				len(overlong), logs.Records())
 		}
 	})
@@ -1647,7 +1647,7 @@ func TestAccessLogClientIPResolvesOnlyThroughTrustedProxies(t *testing.T) {
 		t.Errorf("access line with no trusted set does not report the socket peer; records = %v", bare.Records())
 	}
 	if bare.HasAttr("httpserver.request.answered", "client_ip", "203.0.113.7") {
-		t.Errorf("access line honors X-Forwarded-For with no trusted proxies: any caller can then choose the address knell attributes its 401s to; records = %v", bare.Records())
+		t.Errorf("access line honors X-Forwarded-For with no trusted proxies: any caller can then choose the address tocsin attributes its 401s to; records = %v", bare.Records())
 	}
 }
 
@@ -1679,7 +1679,7 @@ func TestAFailureLimitForEachSenderBehindATrustedProxy(t *testing.T) {
 // The label and marker vocabulary httpserver produces, restated here because these
 // tests assert on the exposition and the access line an operator reads. The
 // library applies the derivation (WithRecordRouteMetric), not exported strings, so if a
-// version bump ever changed one of them, these assertions are where knell finds
+// version bump ever changed one of them, these assertions are where tocsin finds
 // out — which is the point of naming them rather than inlining the literals.
 const (
 	// otherMethodLabel is the bucket every non-standard method collapses into.
@@ -1710,7 +1710,7 @@ func apiWireVersion(t *testing.T, h http.Handler, host string) string {
 }
 
 // hostEntries splits ALLOWED_HOSTS as config.Load does, for New to build the
-// ping policy from, so these tests exercise the policy shape knell actually
+// ping policy from, so these tests exercise the policy shape tocsin actually
 // serves (IP addresses and localhost admitted, the ALLOWED_HOSTS-naming 403).
 // It fails on an entry the policy would drop: the fixture must be usable.
 func hostEntries(t *testing.T, entries string) []string {
@@ -1730,7 +1730,7 @@ func hostEntries(t *testing.T, entries string) []string {
 // not what the browser puts in Host.
 func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostEntries(t, "knell.example")))
+	h := mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hostEntries(t, "tocsin.example")))
 
 	tests := map[string]struct {
 		host       string
@@ -1740,24 +1740,24 @@ func TestHostAllowlistBreaksDNSRebinding(t *testing.T) {
 		wantStatus int
 		wantSeen   int
 	}{
-		"allowed host records a beat":   {host: "knell.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"allowed host with port":        {host: "knell.example:9190", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"allowed host case-insensitive": {host: "KNELL.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host records a beat":   {host: "tocsin.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host with port":        {host: "tocsin.example:9190", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
+		"allowed host case-insensitive": {host: "TOCSIN.example", path: "/api/beats/api/ping", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"foreign host refused on beat":  {host: "attacker.example", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 		// A non-canonical spelling under a foreign Host: the Host policy answers
 		// FIRST, so this is host_not_allowed, not CanonicalPaths' 400. Pins
 		// that CanonicalPaths stays INSIDE the Host middleware New chains.
 		"foreign host refused on a non-canonical beat path": {host: "attacker.example", path: "/api/beats/api/ping//", wantStatus: http.StatusForbidden},
-		"allowed host reads the document":                   {host: "knell.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusOK},
+		"allowed host reads the document":                   {host: "tocsin.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusOK},
 		"foreign host refused on the document":              {host: "attacker.example", path: "/api/openapi.json", method: http.MethodGet, wantStatus: http.StatusForbidden},
 		// The ping port admits an IP-address or localhost Host (WithDirectHosts),
-		// so a job that pings knell directly needs no entry; any other name stays
+		// so a job that pings tocsin directly needs no entry; any other name stays
 		// under the list.
 		"address host records a beat":   {host: "192.0.2.10:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"localhost host records a beat": {host: "localhost:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
 		"loopback host records a beat":  {host: "127.0.0.1:9190", path: "/api/beats/api/ping", remoteAddr: "203.0.113.7:44444", wantStatus: http.StatusNoContent, wantSeen: 1},
-		"malformed host cannot match":   {host: "knell.example:notaport", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
-		"bracketed hostname is refused": {host: "[knell.example]", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
+		"malformed host cannot match":   {host: "tocsin.example:notaport", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
+		"bracketed hostname is refused": {host: "[tocsin.example]", path: "/api/beats/api/ping", wantStatus: http.StatusForbidden},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1802,7 +1802,7 @@ func TestUnsetAllowedHostsAnswersDirectHosts(t *testing.T) {
 		{"[2001:db8::1]:9190", "203.0.113.7:44444", http.StatusNoContent},
 		{"localhost:9190", "127.0.0.1:44444", http.StatusNoContent},
 		{"localhost:9190", "203.0.113.7:44444", http.StatusNoContent},
-		{"knell:9190", "203.0.113.7:44444", http.StatusForbidden},
+		{"tocsin:9190", "203.0.113.7:44444", http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		req := newBeatRequest(http.MethodPost, "/api/beats/api/ping", nil)
@@ -1844,18 +1844,18 @@ func scrapeAs(t *testing.T, h http.Handler, host string) string {
 // from the access log and the request counter while every other test passed.
 func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	b := &fakeBeater{known: map[string]bool{"api": true}}
-	hosts := hostEntries(t, "knell.example")
+	hosts := hostEntries(t, "tocsin.example")
 	h := surface(mustNew(b, withHosts(depsFor(testBeatToken, b.ids()...), hosts)),
 		testOps(staticHealthz(http.StatusOK)))
 
 	// The refusal happens before the mux routes, so the path label is the
 	// "unmatched" marker rather than a row template — which is why the cause
-	// is also counted by reason on knell's own pre-route refusal counter.
+	// is also counted by reason on tocsin's own pre-route refusal counter.
 	const (
-		series       = `knell_http_requests_total{method="POST",path="unmatched",status="403"}`
-		reasonSeries = `knell_pre_route_refusals_total{reason="host_not_allowed"}`
+		series       = `tocsin_http_requests_total{method="POST",path="unmatched",status="403"}`
+		reasonSeries = `tocsin_pre_route_refusals_total{reason="host_not_allowed"}`
 	)
-	baseline := scrapeAs(t, h, "knell.example")
+	baseline := scrapeAs(t, h, "tocsin.example")
 	before, _ := seriesValue(t, baseline, series)
 	reasonBefore := mustSeriesValue(t, baseline, reasonSeries)
 
@@ -1873,10 +1873,10 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 	if rec.Header().Get("X-Content-Type-Options") == "" {
 		t.Errorf("host refusal lost SecurityHeaders: %v", rec.Header())
 	}
-	if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, "knell.example"); got == "" || got != want {
+	if got, want := rec.Header().Get("Wire-Version"), apiWireVersion(t, h, "tocsin.example"); got == "" || got != want {
 		t.Errorf("host refusal Wire-Version = %q, want the API's %q: the writers in front of the API must refuse through its responder, so a client reads the code as its operation's", got, want)
 	}
-	after := scrapeAs(t, h, "knell.example")
+	after := scrapeAs(t, h, "tocsin.example")
 	if got, ok := seriesValue(t, after, series); !ok || got <= before {
 		t.Errorf("%s did not move (%v -> %v, present=%v): a refused Host must stay visible to a scrape",
 			series, before, got, ok)
@@ -1892,7 +1892,7 @@ func TestHostRefusalKeepsTheStandardEnvelope(t *testing.T) {
 
 // TestThrottledAuthFailureWritesNoAccessLine pins that a throttled attempt
 // writes no Info access line, so a guessing run at wire speed cannot push
-// knell's permanently-lost-notice WARNs out of the retained log window: the
+// tocsin's permanently-lost-notice WARNs out of the retained log window: the
 // unthrottled attempts each leave one Info line, and the throttled ones only
 // Debug lines.
 func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
@@ -1929,7 +1929,7 @@ func TestThrottledAuthFailureWritesNoAccessLine(t *testing.T) {
 		}
 	}
 	if got := logs.CountLevel(slog.LevelInfo, "httpserver.request.answered"); got != failuresPerKey {
-		t.Errorf("%d throttled attempts added %d Info access lines, want 0: a guessing run past its limit must not write knell's log at wire speed",
+		t.Errorf("%d throttled attempts added %d Info access lines, want 0: a guessing run past its limit must not write tocsin's log at wire speed",
 			flood, got-failuresPerKey)
 	}
 	if got := logs.CountLevel(slog.LevelDebug, "httpserver.request.answered"); got != flood {
