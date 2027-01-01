@@ -129,7 +129,7 @@ The image runs as the non-root user 65534 on `scratch`, unless `user:` names ano
 
 ## Troubleshooting
 
-Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, or has a watch loop that stopped, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
+Every 30 seconds the image runs `knell health`, which asks `/healthz` inside the container. Unhealthy means knell is shutting down, is not answering, has a watch loop that stopped, or has saved nothing to `/data` for two minutes, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs knell` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that knell stopped.
 
 - A ping gets an error answer. [Answers a ping can get](docs/how-it-works.md#answers-a-ping-can-get) lists each code. `401` is a token in no usable `BEAT_TOKENS` line, and `404` an id that is not in `BEATS`. `403` is a token whose line does not name the beat, or a `Host` missing from `ALLOWED_HOSTS`.
 - A ping gets `429`. knell throttles the sender's address after wrong tokens, and still records a valid ping. [What the alerts mean](docs/alerts.md#knellpingsthrottled) lists the causes.

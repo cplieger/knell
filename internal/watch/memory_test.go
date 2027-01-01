@@ -438,6 +438,10 @@ func TestADiskThatDoesNotAnswerHoldsBackNoNotice(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 		n.expect(t, "recovered job 1m18s")
+		time.Sleep(unkeptAfter)
+		if w.Pulses().Keep.Healthy() {
+			t.Error("a save that never comes back is taken for a good one")
+		}
 		close(d.slow)
 		stop()
 	})
@@ -447,8 +451,16 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureText(t)
 		d, n := &disk{err: errors.New("no space")}, &fakeNotifier{}
-		_, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Hour})
-		time.Sleep(5 * time.Minute)
+		w, stop := d.knell(t, n, Beat{ID: "job", Deadline: time.Hour})
+		keep := w.Pulses().Keep
+		time.Sleep(time.Minute)
+		if !keep.Healthy() {
+			t.Error("one save that failed is taken for a folder nobody can write")
+		}
+		time.Sleep(4 * time.Minute)
+		if keep.Healthy() {
+			t.Error("five minutes without a save are taken for well")
+		}
 		if got := strings.Count(logs.Text(), "state.store.failed"); got != 1 {
 			t.Errorf("lines on a disk that keeps failing = %d, want 1", got)
 		}
@@ -456,6 +468,9 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 		time.Sleep(2 * time.Minute)
 		if d.content() == nil || !strings.Contains(logs.Text(), "state.store.resumed") {
 			t.Error("the memory was not written again once the disk was well")
+		}
+		if !keep.Healthy() {
+			t.Error("the disk is well again, and the health does not say so")
 		}
 		stop()
 		if !strings.Contains(logs.Text(), "stored=true") {

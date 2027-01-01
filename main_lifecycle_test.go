@@ -1013,6 +1013,7 @@ const (
 	wantStaleVerdict = "knell's health verdict has stopped refreshing"
 	wantSenderStop   = "a loop that sends notices has stopped"
 	wantObserverStop = "the loop that judges beats has stopped"
+	wantUnkept       = "knell cannot save its state to /data"
 )
 
 type gatedNotifier struct {
@@ -1056,13 +1057,18 @@ type healthProbes struct {
 
 func newHealthProbes(t *testing.T, n watch.Notifier, beat watch.Beat) *healthProbes {
 	t.Helper()
+	return newHealthProbesKeeping(t, n, beat, watch.Memory{Save: func(map[string]state.Beat, time.Time) error { return nil }})
+}
+
+func newHealthProbesKeeping(t *testing.T, n watch.Notifier, beat watch.Beat, memory watch.Memory) *healthProbes {
+	t.Helper()
 	quiet := slog.New(slog.DiscardHandler)
 	st := health.NewStatus(health.WithLogger(quiet))
 	loops, err := health.NewLoops(st, health.LoopsOptions{Logger: quiet, Tick: 100 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := watch.New([]watch.Beat{beat}, []watch.Service{{Name: "chat", Notifier: n}}, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now(), watch.Memory{})
+	w, err := watch.New([]watch.Beat{beat}, []watch.Service{{Name: "chat", Notifier: n}}, loops, watch.Cadence{Tick: time.Second, SendBudget: time.Second}, time.Now, time.Now(), memory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1189,6 +1195,40 @@ func TestHealthProbesFollowTheWatchLoops(t *testing.T) {
 		cancel()
 		wait()
 	})
+}
+
+// TestHealthzNamesAFolderNobodyCanWrite pins that /healthz alone fails, with its
+// reason, when knell started without a usable folder and when two saves have
+// failed: knell still records pings, which is what /readyz says.
+func TestHealthzNamesAFolderNobodyCanWrite(t *testing.T) {
+	t.Parallel()
+	full := func(map[string]state.Beat, time.Time) error { return errors.New("no space") }
+	for name, tc := range map[string]struct {
+		memory watch.Memory
+		first  []string
+	}{
+		"no usable folder at the start": {first: []string{wantUnkept}},
+		"a disk that fills up":          {memory: watch.Memory{Save: full}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				p := newHealthProbesKeeping(t, newGatedNotifier(), watch.Beat{ID: "probe-unkept", Deadline: time.Hour}, tc.memory)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				time.Sleep(50 * time.Millisecond)
+				wait := p.run(t, ctx, ctx)
+				time.Sleep(90 * time.Second)
+				synctest.Wait()
+				p.expect(t, "after the first save", tc.first, nil)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				p.expect(t, "two minutes without a save", []string{wantUnkept}, nil)
+				cancel()
+				wait()
+			})
+		})
+	}
 }
 
 // TestHealthProbesNameAStoppedVerdictOwner pins the freshness check: an owner

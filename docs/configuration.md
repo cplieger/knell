@@ -197,12 +197,12 @@ knell keeps its memory in the file `state.json` in the folder `/data`. Mount a f
 | No `/data` | Ends with an error that says which line your compose file lacks |
 | An empty folder | Begins a new memory |
 | A file it cannot read as its own form | Renames it to `state.json.unreadable-` and the time, logs one `state.file.unreadable` error with both names, and begins a new memory. It deletes none of these files. With five of them there, it leaves the next one where it is, logs `state.folder.unusable` and runs without a memory. Move the five away and restart knell |
-| A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory |
+| A folder or file of another user, a link in place of the file, or a file from a newer knell or over 16 MiB | Changes nothing there, logs `state.folder.unusable` with the reason, and runs without a memory. The container shows unhealthy |
 | Another knell that runs on the folder | Ends with an error that names the folder, because both would send every notice |
 
 Beside the first and the last case knell always starts and always watches, whatever it finds.
 
-When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one. What knell knew went with the folder, so it begins a new memory then.
+When the folder goes away or the disk fails while knell runs, knell watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. After two minutes without a save the container shows unhealthy. If the folder was deleted on the host, create it again and then restart knell, because a running container keeps the deleted one. What knell knew went with the folder, so it begins a new memory then.
 
  When other users can reach the folder, knell logs one `state.folder.reach_wide` warning with who can.
 

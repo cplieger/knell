@@ -367,18 +367,22 @@ func (w *Watcher) StopAccepting() {
 	w.mu.Unlock()
 }
 
-// Pulses are the Watcher's loops, one health.Signal each.
+// Pulses are what /healthz asks the Watcher: one health.Signal for each loop, and
+// one for what it keeps.
 type Pulses struct {
 	// Observe is the observation loop: a lease of three ticks.
 	Observe *health.Loop
 	// Send are the sender loops, one for each service: a lease of three ticks plus
 	// one delivery.
 	Send []*health.Loop
+	// Keep fails while nothing has reached the disk for two saves, and always
+	// for a Memory that does not save.
+	Keep health.Signal
 }
 
-// Pulses returns the loops New registered, for the probe checks that name them.
+// Pulses returns the signals for the probe checks that name them.
 func (w *Watcher) Pulses() Pulses {
-	p := Pulses{Observe: w.observe}
+	p := Pulses{Observe: w.observe, Keep: health.SignalFunc(w.keeper.keeps)}
 	for _, s := range w.senders {
 		if s.pulse != nil {
 			p.Send = append(p.Send, s.pulse)

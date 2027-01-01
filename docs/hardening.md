@@ -71,7 +71,7 @@ The image is built on `scratch`. It holds the static knell binary, and a CA cert
 
 ## Hardened compose profile
 
-Add these lines to the `knell` service to run it with a read-only root filesystem, no Linux capabilities and no privilege escalation. Its only writable place is `/data`, which stays writable under `read_only` because it is a mount. knell needs no `tmpfs`, and `/healthz` never depends on a writable folder.
+Add these lines to the `knell` service to run it with a read-only root filesystem, no Linux capabilities and no privilege escalation. Its only writable place is `/data`, which stays writable under `read_only` because it is a mount. knell needs no `tmpfs`.
 
 ```yaml
     read_only: true

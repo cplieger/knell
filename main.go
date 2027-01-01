@@ -106,6 +106,7 @@ const (
 	staleVerdictReason    = "knell's health verdict has stopped refreshing"
 	observerStoppedReason = "the loop that judges beats has stopped"
 	senderStoppedReason   = "a loop that sends notices has stopped"
+	unkeptReason          = "knell cannot save its state to /data"
 )
 
 // errUnknownCommand is the usage error main exits 2 for; every other failure
@@ -346,7 +347,7 @@ func stopBeforeServing(st *health.Status, closeAdmission func(), watcherDone <-c
 }
 
 func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.Handler {
-	checks := make([]health.Check, 0, 3+len(p.Send))
+	checks := make([]health.Check, 0, 4+len(p.Send))
 	checks = append(checks,
 		health.Check{Signal: st, Reason: notServingReason},
 		health.Check{Signal: st.Fresh(owner.Duration()), Reason: staleVerdictReason},
@@ -355,6 +356,7 @@ func healthzHandler(st *health.Status, owner health.Lease, p watch.Pulses) http.
 	for _, send := range p.Send {
 		checks = append(checks, health.Check{Signal: send, Reason: senderStoppedReason})
 	}
+	checks = append(checks, health.Check{Signal: p.Keep, Reason: unkeptReason})
 	return health.CheckHandler(checks...)
 }
 
