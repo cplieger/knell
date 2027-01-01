@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/knell/internal/obs"
@@ -17,6 +18,8 @@ const (
 	idleEvery  = time.Minute
 	// noteWait is how long a missing notice waits for the disk.
 	noteWait = 2 * time.Second
+	// unkeptAfter is past the second save in a row that failed or never came back.
+	unkeptAfter = 2*idleEvery + noteWait
 )
 
 // keeper writes the watcher's memory in a goroutine of its own, so a slow disk
@@ -30,6 +33,8 @@ type keeper struct {
 	done  chan struct{}
 	// failed is the outcome of the last save. The goroutine owns it until done.
 	failed bool
+	// kept is when the last good save ended, at first when run began.
+	kept atomic.Pointer[time.Time]
 }
 
 func newKeeper(save func() error) *keeper {
@@ -89,6 +94,21 @@ func (k *keeper) start() {
 	}
 }
 
+// keeps reports whether what knell knows reaches the disk. A nil keeper keeps
+// nothing, and one that has not started has missed nothing yet.
+func (k *keeper) keeps() bool {
+	if k == nil {
+		return false
+	}
+	at := k.kept.Load()
+	return at == nil || time.Since(*at) <= unkeptAfter
+}
+
+func (k *keeper) keptNow() {
+	now := time.Now()
+	k.kept.Store(&now)
+}
+
 // stop has everything stored a last time and reports whether that went well.
 func (k *keeper) stop() bool {
 	if k == nil {
@@ -101,6 +121,7 @@ func (k *keeper) stop() bool {
 
 func (k *keeper) run() {
 	defer close(k.done)
+	k.keptNow()
 	timer := time.NewTimer(firstStore)
 	defer timer.Stop()
 	due := time.Now().Add(firstStore)
@@ -134,6 +155,7 @@ func (k *keeper) write() {
 	err := k.save()
 	switch {
 	case err == nil:
+		k.keptNow()
 		obs.RecordStateSaved(time.Now())
 		if k.failed {
 			slog.Info("state.store.resumed")

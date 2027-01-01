@@ -83,7 +83,7 @@ An address can hold a key, as Discord's does. knell writes the server's name int
 | `GET /api/openapi.json` | `9190` | The API's OpenAPI document, with no token |
 | `GET /api/reference` | `9190` | The API's reference page, rendered from that document, with no token. [API reference](api-reference.md) is the same page in Markdown |
 | `GET /.well-known/api-catalog` | `9190` | The RFC 9727 API catalog, which links the document and the reference page, with no token |
-| `GET /healthz` | `9191` | Liveness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
+| `GET /healthz` | `9191` | Health, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
 | `GET /readyz` | `9191` | Readiness, `200` or `503` with `reasons`. [Knowing the app is alive](monitoring.md#knowing-the-app-is-alive) says what each means |
 | `GET /metrics` | `9191` | Prometheus metrics |
 
