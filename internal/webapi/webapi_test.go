@@ -219,7 +219,7 @@ func staticHealthz(status int) http.Handler {
 func TestTheAccessLineNamesTheBeat(t *testing.T) {
 	for id, want := range map[string]string{
 		"api": beatPath("api"), "apu": beatPath("apu"), "nightly-backup-of-the-databse": beatPath("nightly-backup-of-the-databse"),
-		testBeatToken: beatPath("{id}"),
+		testBeatToken: beatPath("{id}"), strings.Repeat("a", 512): beatPath("{id}"),
 	} {
 		logs := capture.Default(t)
 		h := mustNew(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(testBeatToken, "api"))
