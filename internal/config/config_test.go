@@ -367,7 +367,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 				!rec.AttrContains("settings.value.refused", "detail", "at least 10m,") {
 				t.Errorf("records = %v, want the setting, what counts now and what it takes", rec.Records())
 			}
-			if rec.AttrContains("", "", "repeatmarker") || rec.AttrContains("", "", "7m13s") {
+			if said := fmt.Sprint(rec.Records()); strings.Contains(said, "repeatmarker") || strings.Contains(said, "7m13s") {
 				t.Errorf("records = %v, want the value hidden", rec.Records())
 			}
 		})
