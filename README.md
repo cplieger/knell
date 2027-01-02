@@ -1,5 +1,7 @@
 # tocsin
 
+***tocsin*** /tɔk.sɛ̃/ *n. m. An alarm rung on a bell with fast, repeated strokes. From Occitan "strike the bell".*
+
 [![Image Size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/escarcelle/tocsin/badges/size.json)](https://github.com/escarcelle/tocsin/pkgs/container/tocsin) [![Platforms](https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-blue)](https://github.com/escarcelle/tocsin/pkgs/container/tocsin) [![base: scratch](https://img.shields.io/badge/base-scratch-000000)](https://github.com/escarcelle/tocsin/blob/dev/Dockerfile) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/escarcelle/tocsin/badges/mutation.json)](https://github.com/escarcelle/tocsin/issues?q=is%3Aissue+%22Changes+that+no+test+notices%22) [![SBOM](https://img.shields.io/badge/SBOM-SPDX-1D4ED8)](https://github.com/escarcelle/tocsin/releases)
 
 This README may describe changes that are not released yet. For the newest stable release, follow the [README on the `main` branch](https://github.com/escarcelle/tocsin/blob/main/README.md).
