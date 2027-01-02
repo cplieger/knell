@@ -150,9 +150,9 @@ A tocsin has not answered its scrape for 5 minutes, or the scrape job has no tar
 
 1. Is the container running? If it restarts, `docker logs tocsin` has the reason. `TocsinExitedWithError` fires too when tocsin ended with an error, but not when it was killed.
 2. Does `docker exec tocsin /tocsin health` succeed? It asks tocsin from inside the container.
-3. Then the way from your scraper is broken. Does it still have a job named `tocsin`? Ask the address it uses from its own network, such as `http://tocsin:29331/metrics` in the same Docker network. A `403` means that the name is missing in `ALLOWED_HOSTS`.
+3. If it does, the way from your scraper to tocsin is broken. Does the scraper still have a job named `tocsin`? Ask the address it uses from its own network, such as `http://tocsin:29331/metrics` in the same Docker network. A `403` means that the name is missing in `ALLOWED_HOSTS`.
 
-It is the floor under every other rule in `alerts/promql.yaml`, because they all read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
+`TocsinDown` is the floor under every other rule in `alerts/promql.yaml`, because they all read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
 
 Its expression is `up{job="tocsin"} == 0 or absent(up{job="tocsin"})`, two halves because neither covers the other. `up == 0` catches a target that is configured and failing, and keeps its labels so the alert names the node. `absent(up{job="tocsin"})` catches a target that stopped existing, for example a dropped scrape target, a removed scrape config, or a deleted Kubernetes pod or ServiceMonitor. There `up` has no series and `up == 0` cannot match.
 
