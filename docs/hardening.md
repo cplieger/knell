@@ -29,7 +29,7 @@ tocsin limits failed tokens per client address, and counts an IPv6 address as it
 - The limit stops a guesser from confirming a token, not from keeping a beat alive with a right one it sends blind. Only a token from `openssl rand -hex 16` rules that out.
 - A throttled request writes no `info` access line, so a guessing run cannot flood the log.
 
-`TocsinAuthFailures` and `TocsinPingsThrottled` report both cases, as [What the alerts mean](alerts.md) describes.
+`TocsinAuthFailures` and `TocsinPingsThrottled` report both cases, as [Monitoring and alerts](monitoring.md#tocsinauthfailures) describes.
 
 ## Reaching tocsin from the internet
 

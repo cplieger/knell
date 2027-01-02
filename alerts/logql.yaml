@@ -5,8 +5,8 @@
 # These rules read the container log, because their conditions leave no series.
 # Evaluate them from a second vantage point. Keep LOG_LEVEL at its info default.
 # They read both forms of LOG_FORMAT, and in JSON no word inside a value. Thresholds, windows and severity labels are
-# starting points. docs/monitoring.md lists each rule, docs/alerts.md explains it,
-# and "The label service_name" in the first says how your collector sets it.
+# starting points. docs/monitoring.md lists each rule and explains it,
+# and its part "The label service_name" says how your collector sets it.
 groups:
   - name: tocsin
     rules:

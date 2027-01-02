@@ -133,7 +133,7 @@ The image runs as the non-root user 65532 on `scratch`, unless `user:` names ano
 Every 30 seconds the image runs `tocsin health`, which asks `/healthz` inside the container. Unhealthy means tocsin is shutting down, is not answering, has a watch loop that stopped, or cannot save its state to `/data`, and while it answers `503`, a `GET` on `/healthz` lists the `reasons`. A restarting container has exited, and `docker logs tocsin` shows why. Docker health alerts nobody. [Knowing the app is alive](docs/monitoring.md#knowing-the-app-is-alive) says what each answer means and how to hear that tocsin stopped.
 
 - A ping gets an error answer. [Answers a ping can get](docs/how-it-works.md#answers-a-ping-can-get) lists each code. `401` is a token in no usable `TOCSIN_BEAT_TOKENS` line, and `404` an id that is not in `BEATS`. `403` is a token whose line does not name the beat, or a `Host` missing from `ALLOWED_HOSTS`.
-- A ping gets `429`. tocsin throttles the sender's address after wrong tokens, and still records a valid ping. [What the alerts mean](docs/alerts.md#tocsinpingsthrottled) lists the causes.
+- A ping gets `429`. tocsin throttles the sender's address after wrong tokens, and still records a valid ping. [Monitoring and alerts](docs/monitoring.md#tocsinpingsthrottled) lists the causes.
 - A down beat never alerts. tocsin may keep restarting without a state folder it can use, and each start then gives every beat a full deadline.
 - `nothing is mounted at /data` in the log means that tocsin has no folder to remember in, so it does not start. Add the line under `volumes` in the [quick start](#quick-start).
 - `state.folder.unusable` in the log means that tocsin cannot use `/data` and forgets everything at a restart. [The state folder](docs/configuration.md#the-state-folder) lists the causes.
@@ -141,16 +141,14 @@ Every 30 seconds the image runs `tocsin health`, which asks `/healthz` inside th
 
 ## Monitoring
 
-tocsin publishes Prometheus metrics on `/metrics`, on port `29331`, and writes its log in JSON, one object per line, to standard error. Eleven alert rules that watch tocsin ship in [`alerts/`](alerts/), nine in `alerts/promql.yaml` and two in `alerts/logql.yaml`. Load both. The [Grafana dashboard](docs/dashboard.md), shipped as [`grafana-dashboard.json`](grafana-dashboard.json), needs Grafana 13.2 or newer. [Monitoring and alerts](docs/monitoring.md) lists the metrics and rules, and says who is told when tocsin itself stops.
+tocsin publishes Prometheus metrics on `/metrics`, on port `29331`, and writes its log in JSON, one object per line, to standard error. Eleven alert rules that watch tocsin ship in [`alerts/`](alerts/), nine in `alerts/promql.yaml` and two in `alerts/logql.yaml`. Load both. The [Grafana dashboard](docs/monitoring.md#dashboard), shipped as [`grafana-dashboard.json`](grafana-dashboard.json), needs Grafana 13.2 or newer. [Monitoring and alerts](docs/monitoring.md) lists the metrics and rules, and says who is told when tocsin itself stops.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md) lists every setting and its limits.
 - [How tocsin works](docs/how-it-works.md) explains deadlines, notices and every answer a ping can get.
 - [API reference](docs/api-reference.md) describes every API endpoint.
-- [Monitoring and alerts](docs/monitoring.md) lists log lines, metrics and alert rules.
-- [What the alerts mean](docs/alerts.md) explains nine alerts.
-- [The Grafana dashboard](docs/dashboard.md) describes each tab and how to update it.
+- [Monitoring and alerts](docs/monitoring.md) lists log lines and metrics, explains each alert and describes the Grafana dashboard.
 - [Watching your alert pipeline](docs/alert-pipeline.md) makes tocsin tell you when Alertmanager goes quiet.
 - [Security](docs/hardening.md) covers exposure, reverse proxies and the hardened compose profile.
 

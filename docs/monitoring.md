@@ -1,12 +1,12 @@
 # Monitoring and alerts
 
-This page lists what tocsin logs and the metrics it publishes, and how to load the alert rules that watch tocsin itself. [The Grafana dashboard](dashboard.md) has its own page. It is for anyone who runs tocsin. The notices need nothing else, and the rules below need a metric store or Loki. [Watching your alert pipeline](alert-pipeline.md) shows how to make tocsin watch your Alertmanager.
+This page lists what tocsin logs and the metrics it publishes, how to load the alert rules that watch tocsin itself and what each one means, and how to read the Grafana dashboard. It is for anyone who runs tocsin. The notices need nothing else, and the rules below need a metric store or Loki. [Watching your alert pipeline](alert-pipeline.md) shows how to make tocsin watch your Alertmanager.
 
 ## What you get
 
 | You run | You get | You set up |
 | --- | --- | --- |
-| Prometheus, Mimir or VictoriaMetrics, with Alertmanager | Every notice, the nine PromQL alerts about tocsin itself, `up` and the [dashboard](dashboard.md) | A scrape job named `tocsin` for port `29331`, and [`alerts/promql.yaml`](../alerts/promql.yaml) on a ruler that does not run beside tocsin |
+| Prometheus, Mimir or VictoriaMetrics, with Alertmanager | Every notice, the nine PromQL alerts about tocsin itself, `up` and the [dashboard](#dashboard) | A scrape job named `tocsin` for port `29331`, and [`alerts/promql.yaml`](../alerts/promql.yaml) on a ruler that does not run beside tocsin |
 | Loki and Alertmanager, no metric store | Every notice, and the two LogQL alerts: tocsin exited with an error, or a notice was lost for good | [`alerts/logql.yaml`](../alerts/logql.yaml) on Loki's ruler, with `LOG_LEVEL` at `info` and the label [`service_name`](#the-label-service_name) |
 | Grafana-managed alerting only | The same rules, imported into Grafana | A Prometheus or Loki data source, and the rules |
 | Docker or Unraid only | Every notice, and Docker health | An uptime prober on `/healthz`, because nothing else tells you that tocsin itself stopped |
@@ -140,7 +140,15 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 | `TocsinExitedWithError` | tocsin logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
 | `TocsinNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards when tocsin could not use its state folder at its start, which move no counter | warning |
 
-[What the alerts mean](alerts.md) says what each rule means when it fires and what to check, except `TocsinDown` and `TocsinRestartChurn`, which this page explains below.
+Thresholds and windows are starting points. Set the churn window to your longest beat deadline, keep the scrape job name `tocsin`, and set the label [`service_name`](#the-label-service_name) for the log rules.
+
+Each rule in the table has a part below that says what it means when it fires and what to check.
+
+### Several instances
+
+With several instances, point each sender at all of them, then uncomment `TocsinBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `TocsinBeatOverdue`. It alerts when `sum by (beat) (tocsin_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
+
+### `TocsinDown`
 
 `TocsinDown` is the floor under every other rule, because all the others read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
 
@@ -148,11 +156,72 @@ Its expression is `up{job="tocsin"} == 0 or absent(up{job="tocsin"})`, two halve
 
 Use an exact `job` matcher, never a regex. A regex `absent()` asks whether any matching target is up. With several observers, one survivor would then hide every dead one, and its result carries no `job` label to route on. With several observers, route on the `instance` label, which the alert has for a target that fails. Evaluate the rule somewhere other than the box tocsin runs on.
 
+### `TocsinErrorLogged`
+
+`TocsinErrorLogged` means that tocsin logged a line at the level error in the last 15 minutes. Its `event` label is the [name of the line](#logs), so search the log for it. The rule leaves out the lines that another rule covers, so one fault alerts once. Those are a failed start or end, a notice that failed, a state file that cannot be written, and the accept errors of Go's HTTP server. What is left:
+
+- `state.file.unreadable`: the state file was damaged. tocsin put it aside under the name in `kept_as` and began a new memory, so it no longer knows which outages you were told of.
+- A name that ends in `panicked`: a fault in tocsin itself. Please [report it](https://github.com/escarcelle/tocsin/issues) with the line.
+
+### `TocsinBeatOverdue`
+
+In the healthy case `TocsinBeatOverdue` repeats tocsin's own notice. It exists for a wedged sender or a service that is down, so route it to a different receiver or drop it.
+
+### `TocsinAcceptFailing`
+
+`TocsinAcceptFailing` reads `tocsin_listener_accept_errors_total`. A refused connection produces no request and moves no request series, and the usual cause is an exhausted file-descriptor budget. Every beat then crosses its deadline, and a sender seeing a refused connection has no way to report it. The counter sees what `up` misses. Scrapes reach port `29331`, and the server retries each failed accept, so `up{job="tocsin"}` may never hold 0 for 5 minutes.
+
+### `TocsinNotifyFailing`
+
+`TocsinNotifyFailing` has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that tocsin left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise tocsin keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+
+### `TocsinStateNotSaved`
+
+`TocsinStateNotSaved` means that tocsin has not written its [state file](configuration.md#the-state-folder) for 10 to 15 minutes. tocsin still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. When the folder is gone, it forgets everything. Read the log:
+
+- `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer tocsin, or five damaged files are kept there already. Fix it, or move the five `state.json.unreadable-` files away, and restart tocsin.
+- `state.store.failed` later: the disk is full, the mount turned read-only or the folder is gone. tocsin writes again by itself once it can. Repair the disk before you restart tocsin. A folder that was deleted on the host has to be made again first, and tocsin takes the new one at its next start.
+
+### `TocsinRestartChurn`
+
 When tocsin cannot use its state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. Otherwise the silence goes on, but tocsin hears no ping while it is down. `TocsinRestartChurn` covers both. The shipped window is 26h, so set it to your longest beat deadline.
 
-With several instances, point each sender at all of them, then uncomment `TocsinBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `TocsinBeatOverdue`. It alerts when `sum by (beat) (tocsin_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
+### `TocsinAuthFailures`
 
-Thresholds and windows are starting points. Set the churn window to your longest beat deadline, keep the scrape job name `tocsin`, and set the label [`service_name`](#the-label-service_name) for the log rules.
+`TocsinAuthFailures` counts refused tokens. One address that keeps retrying past its limit fires it only past 1,000 throttled answers in 15 minutes, a rate no job retries at, which marks a guessing run. One address is held to 10 refusals per 15 minutes, so a single stale job stays quiet here, and its own missing notice pages. Read the access lines with status `401` or `403`, which name each address. Someone may be guessing, a leaked token may be trying beats its line does not name, or jobs still send an old token. Replace a leaked token in `TOCSIN_BEAT_TOKENS`.
+
+### `TocsinPingsThrottled`
+
+`TocsinPingsThrottled` means a sender saw a failure although tocsin recorded its ping, so no beat is missed. The causes, commonest first:
+
+1. Another job on the same address sends a token tocsin does not have. The `401` access lines name the address. Fix that job's token.
+2. A client sharing the address keeps failing. Behind a reverse proxy, set `TRUSTED_PROXIES`, or every client behind it shares one address. Otherwise move the job off the shared address.
+3. A spray of wrong tokens from many addresses filled the global limit while the sender was not exempt, such as its first ping after tocsin restarted. Only a ping answered `204` makes an address exempt, so a sender answered `429` stays throttled until the spray ends. `TocsinAuthFailures` fires too.
+4. Someone guessed a token. A throttled request is still checked, so a guesser replaying a list of candidates keeps a beat fresh once one is right, though it never learns which. `TocsinAuthFailures` fires on a fast spray, and a slow one from one address shows only here, once a guess lands. Only tokens from `openssl rand -hex 16` rule this out, so replace a short or memorable token.
+
+### `TocsinExitedWithError`
+
+`TocsinExitedWithError` fires when tocsin exits with an error. Most such exits happen at startup, before tocsin binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `TOCSIN_BEAT_TOKENS_FILE` file, nothing mounted at `/data`, a taken port and a mistyped container command all end here.
+
+A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. `TocsinDown` reports the silence 5 minutes later, without a cause. The line `app.start.failed` names the `stage` of the start that failed and has the cause in `error`. An end after the start writes `app.run.failed` with the same fields.
+
+### `TocsinNoticeLostForGood`
+
+`TocsinNoticeLostForGood` covers what the counters cannot reach. It keys on a `retryable` field that is `false`, which every line about a notice that is lost for good carries. That is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. When tocsin could not use its state folder at its start, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `TocsinNotifyFailing` on purpose, because the log line names the beat.
+
+Keep `LOG_LEVEL` at its `info` default for `TocsinNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` a notice that a stop cut off mid-send is hidden. At `LOG_LEVEL=error` every loss is hidden. `TocsinExitedWithError` reads lines at the level error, so it works at every level.
+
+## Dashboard
+
+[`grafana-dashboard.json`](../grafana-dashboard.json) imports as the tocsin dashboard. It reads the [metrics tocsin publishes](#metrics) from a Prometheus data source. It needs Grafana 13.2 or newer. When you run more than one tocsin, the tocsin variable picks the instance to show. Tocsins that share one instance, told apart by a label such as `hostname`, are read as one group. Overview and History count each beat once and show it Fresh while any of them has it fresh. The tocsin health tab shows one tile per tocsin, named by its `hostname` label. It has three tabs:
+
+- Overview counts the beats past their deadline, which mirrors `TocsinBeatOverdue`, and the beats watched, with the pings and outages in the selected range. Below them, the Needs attention row has one hidden tile for each other rule in `alerts/promql.yaml`, and appears only while one of those alerts fires. The Beats row below it holds the Beats table. It shows whether each beat is Fresh or Missing, its last accepted ping, its deadline, the share of the deadline left and its outages in the range.
+- History shows when each beat was fresh or missing and ranks the beats by their outages in the range. It also charts the notices sent, failed or lost.
+- tocsin health shows the scrape, the ping listener's accept errors, and the requests refused before routing and why. It also shows the tokens refused by reason, the valid pings answered `429`, when tocsin last started, and the request latency and status codes.
+
+The tiles and the count of beats past their deadline read each rule's `ALERTS` series, which Prometheus and the Mimir ruler store beside your metrics. The Needs attention row stays hidden while those rules are not loaded. Without them, the count shows the beats that have been past their deadline for 7 minutes. The two LogQL rules read the log, so the dashboard has no tile for them.
+
+The dashboard is versioned with the image, and the `grafana-dashboard.json` of release `<tag>` matches the metrics that image serves. The page of each stable version has it with its checksum, at `https://github.com/escarcelle/tocsin/releases/download/<tag>/grafana-dashboard.json`. For a test version, take the file from the tag, at `https://raw.githubusercontent.com/escarcelle/tocsin/<tag>/grafana-dashboard.json`. The file sets `metadata.name` to `tocsin`, which Grafana uses as the dashboard UID. Importing a newer copy over the old one then updates it in place.
 
 ## Knowing the app is alive
 

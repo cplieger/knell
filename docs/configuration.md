@@ -212,7 +212,7 @@ A deadline you change counts for the silence so far. When the new deadline is lo
 
 ## Log level and form
 
-`LOG_LEVEL` is `debug`, `info`, `warn` or `error`, and `info` by default. An unknown value falls back to `info` with a warning. Keep `info` if you load the `TocsinNoticeLostForGood` alert rule, because the lines it reads sit at `info` and `warn`. [What the alerts mean](alerts.md#tocsinnoticelostforgood) describes that rule.
+`LOG_LEVEL` is `debug`, `info`, `warn` or `error`, and `info` by default. An unknown value falls back to `info` with a warning. Keep `info` if you load the `TocsinNoticeLostForGood` alert rule, because the lines it reads sit at `info` and `warn`. [Monitoring and alerts](monitoring.md#tocsinnoticelostforgood) describes that rule.
 
 `LOG_FORMAT` is `json` or `text`, and `json` by default: each line is one JSON object. `text` writes the same fields as `key=value`, which is easier to read by eye. An unknown value falls back to `json` with a warning. Times are in UTC in both forms. [Logs](monitoring.md#logs) lists the lines.
 
