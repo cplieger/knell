@@ -292,6 +292,7 @@ func init() {
 		listenerAcceptErrors,
 		buildInfo,
 		stateSaved,
+		newConditionFamily(),
 		errorsLogged,
 	)
 }

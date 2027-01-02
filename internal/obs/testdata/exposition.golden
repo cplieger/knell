@@ -88,3 +88,6 @@ tocsin_http_request_duration_seconds_bucket{le="1"} 2
 tocsin_http_request_duration_seconds_bucket{le="+Inf"} 3
 tocsin_http_request_duration_seconds_sum 7.515
 tocsin_http_request_duration_seconds_count 3
+# HELP tocsin_condition 1 while the condition with this code holds, else 0.
+# TYPE tocsin_condition gauge
+tocsin_condition{code="state_not_saved",id=""} 0

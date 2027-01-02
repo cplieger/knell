@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/health/v2/healthtest"
 	"go.escarcelle.dev/tocsin/internal/obs"
 	"go.escarcelle.dev/tocsin/internal/state"
 )
@@ -461,16 +464,33 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 		if keep.Healthy() {
 			t.Error("five minutes without a save are taken for well")
 		}
-		if got := strings.Count(logs.Text(), "state.store.failed"); got != 1 {
-			t.Errorf("lines on a disk that keeps failing = %d, want 1", got)
+		for _, line := range []string{"condition.state.began code=state_not_saved", "facts.error=\"no space\" facts.reason=other", "level=ERROR"} {
+			if got := strings.Count(logs.Text(), line); got != 1 {
+				t.Errorf("lines with %s on a disk that keeps failing = %d, want 1", line, got)
+			}
+		}
+		began, _, _ := w.Conditions(t.Context())
+		if len(began) != 1 || obs.Codes.Check(began[0]) != nil {
+			t.Fatalf("what is wrong now = %v, want the one condition of a memory that is not saved", began)
+		}
+		d.setErr(fs.ErrNotExist)
+		time.Sleep(2 * time.Minute)
+		if got := strings.Count(logs.Text(), "condition.state.changed"); got != 1 || !strings.Contains(logs.Text(), "facts.reason=missing") {
+			t.Errorf("the folder is gone now: %d lines say that the reason changed, want 1", got)
+		}
+		if now, _, _ := w.Conditions(t.Context()); len(now) != 1 || !now[0].Since.Equal(began[0].Since) {
+			t.Errorf("with another reason the trouble began at %v, want %v as before", now, began[0].Since)
 		}
 		d.setErr(nil)
 		time.Sleep(2 * time.Minute)
-		if d.content() == nil || !strings.Contains(logs.Text(), "state.store.resumed") {
+		if d.content() == nil || strings.Count(logs.Text(), "condition.state.ended") != 1 || !strings.Contains(logs.Text(), "standing=0 stood_seconds=420") {
 			t.Error("the memory was not written again once the disk was well")
 		}
 		if !keep.Healthy() {
 			t.Error("the disk is well again, and the health does not say so")
+		}
+		if now, _, _ := w.Conditions(t.Context()); len(now) != 0 {
+			t.Errorf("the disk is well again, and something is still wrong: %v", now)
 		}
 		d.setErr(errors.New("no space"))
 		time.Sleep(3 * time.Minute)
@@ -484,6 +504,23 @@ func TestADiskThatFailsIsToldOnceAndTriedAgain(t *testing.T) {
 			t.Error("the stop does not say that the memory is stored")
 		}
 	})
+}
+
+func TestWhyTheMemoryIsNotSaved(t *testing.T) {
+	for err, want := range map[error]obs.UnsavedReason{
+		syscall.ENOSPC: obs.UnsavedFull, syscall.EDQUOT: obs.UnsavedFull,
+		syscall.EACCES: obs.UnsavedNoAccess, syscall.EROFS: obs.UnsavedReadOnly,
+		syscall.ENOENT: obs.UnsavedMissing, syscall.EIO: obs.UnsavedOther,
+	} {
+		c := notSaved(fmt.Errorf("writing: %w", err))
+		if got, _ := c.Facts.Text(obs.FactReason); got != string(want) {
+			t.Errorf("reason of %v = %q, want %q", err, got, want)
+		}
+		if bad := obs.Codes.Check(*c); bad != nil {
+			t.Errorf("the condition of %v: %v", err, bad)
+		}
+	}
+	healthtest.CheckDetail(t, obs.Codes, conditionDetail)
 }
 
 func TestHowOftenTheMemoryIsWritten(t *testing.T) {

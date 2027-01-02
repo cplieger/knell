@@ -27,6 +27,7 @@ This page lists what tocsin logs and the metrics it publishes, how to load the a
 | `tocsin_notifications_failed_total{kind,service}` | counter | Attempts to send a notice that failed. tocsin tries each notice again until it arrives |
 | `tocsin_notifications_oldest_wait_seconds{service}` | gauge | How long the oldest notice has waited to arrive, `0` when none waits |
 | `tocsin_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. |
+| `tocsin_condition{code,id}` | gauge | `1` while something is wrong with tocsin itself, else `0`. The one `code` is `state_not_saved`: the last write of the state file failed, or tocsin could not use the folder when it started. A write that hangs shows in `tocsin_state_saved_timestamp_seconds` alone. `id` is always empty |
 | `tocsin_listener_accept_errors_total` | counter | Failed accepts on the ping listener, port `29330`, usually an exhausted file-descriptor budget. The server retries each one. A shutdown is not counted |
 | `tocsin_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `tocsin_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |
@@ -92,8 +93,9 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `state.folder.reach_wide` | warn | Other users can reach the state folder |
 | `state.file.unreadable` | error | The state file was damaged. It was put aside and a new one begins |
 | `state.temps.kept` | warn | An old temporary file could not be removed |
-| `state.store.failed` | error | The state file could not be written. tocsin keeps trying |
-| `state.store.resumed` | info | The state file can be written again |
+| `condition.state.began` | error | tocsin cannot write its state file and keeps trying. `code` is `state_not_saved`. In `facts`, `reason` says why: `full`, `no_access`, `read_only`, `missing` when the folder is gone, or `other`, and `error` has what the disk answered |
+| `condition.state.changed` | error | It still cannot, now for another `reason` |
+| `condition.state.ended` | info | The state file is written again. `stood_seconds` says how long it was not |
 | `state.store.slow` | warn | A missing notice went out before it was noted in the state file |
 
 The libraries tocsin uses add lines of their own, such as `lifecycle.app.started`, the first line of each start, and the access line of each request.
@@ -190,7 +192,7 @@ The rule has two `or` legs on purpose. The first leg means that a notice has wai
 `TocsinStateNotSaved` means that tocsin has not written its [state file](configuration.md#the-state-folder) for 10 to 15 minutes. tocsin still watches and still sends its notices. If it restarts now, it goes back to the last state it saved: it can tell you of an outage again, and after days it can call a healthy job missing. When the folder is gone, it forgets everything. Read the log:
 
 - `state.folder.unusable` at the start: the folder or the file belongs to another user, the file is from a newer tocsin, or five damaged files are kept there already. Fix it, or move the five `state.json.unreadable-` files away, and restart tocsin.
-- `state.store.failed` later: the disk is full, the mount turned read-only or the folder is gone. tocsin writes again by itself once it can. Repair the disk before you restart tocsin. A folder that was deleted on the host has to be made again first, and tocsin takes the new one at its next start.
+- `condition.state.began` with the code `state_not_saved` later: the disk is full, the mount turned read-only or the folder is gone, as `reason` says. tocsin writes again by itself once it can. Repair the disk before you restart tocsin. A folder that was deleted on the host has to be made again first, and tocsin takes the new one at its next start.
 
 ### `TocsinRestartChurn`
 

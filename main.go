@@ -241,6 +241,8 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		return fmt.Errorf("health: %w", err)
 	}
 
+	obs.ServeConditions(watcher.Conditions)
+
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
 		return fmt.Errorf("failure limiter: %w", err)
@@ -369,7 +371,7 @@ func openMemory(ctx context.Context) (memory watch.Memory, closeMemory func(), e
 	}
 	if err != nil {
 		slog.Error("state.folder.unusable", "folder", stateDir, "effect", "tocsin watches but forgets everything at a restart", "error", err)
-		return watch.Memory{}, file.Close, nil
+		return watch.Memory{Unusable: err}, file.Close, nil
 	}
 	slog.Info("state.file.restored", "folder", stateDir, "beats", len(restored))
 	return watch.Memory{Restored: restored, Save: file.Save}, file.Close, nil

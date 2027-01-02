@@ -203,7 +203,7 @@ tocsin keeps its memory in the file `state.json` in the folder `/data`. Mount a 
 
 Beside the first and the last case tocsin always starts and always watches, whatever it finds.
 
-When the folder goes away or the disk fails while tocsin runs, tocsin watches on from memory and still sends every notice. It logs one `state.store.failed` error, keeps trying, and logs `state.store.resumed` once it can write. After two minutes without a save the container shows unhealthy. If the folder was deleted on the host, create it again and then restart tocsin, because a running container keeps the deleted one. What tocsin knew went with the folder, so it begins a new memory then.
+When the folder goes away or the disk fails while tocsin runs, tocsin watches on from memory and still sends every notice. It logs one `condition.state.began` error with the code `state_not_saved` and the reason, keeps trying, and logs `condition.state.ended` once it can write. After two minutes without a save the container shows unhealthy. If the folder was deleted on the host, create it again and then restart tocsin, because a running container keeps the deleted one. What tocsin knew went with the folder, so it begins a new memory then.
 
  When other users can reach the folder, tocsin logs one `state.folder.reach_wide` warning with who can.
 

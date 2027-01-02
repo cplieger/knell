@@ -69,6 +69,8 @@ type Memory struct {
 	Restored map[string]state.Beat
 	// Save stores what this run knows. nil keeps nothing.
 	Save func(beats map[string]state.Beat, at time.Time) error
+	// Unusable is why there is no Save, when the folder could not be used.
+	Unusable error
 }
 
 // silence is how long one beat has not pinged, guarded by Watcher.mu. It is the
@@ -202,6 +204,8 @@ type Watcher struct {
 	senders []*sender
 	names   []string // of the services, in the order of senders and records
 	keeper  *keeper
+	// unusable is what is wrong for the whole run when the folder could not be used.
+	unusable []health.Condition
 	// dropped are outages a full list lost, until the observation loop logs them.
 	dropped []droppedOutage
 	mu      sync.Mutex
@@ -256,8 +260,8 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		w.names = append(w.names, s.Name)
 		obs.InitService(s.Name)
 	}
-	if memory.Save != nil {
-		w.keeper = newKeeper(func() error { return memory.Save(w.snapshot()) })
+	if err := w.keep(&memory); err != nil {
+		return nil, err
 	}
 	// Measured, not assumed: a slow start can already be past a deadline.
 	built := now()
@@ -276,6 +280,25 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		obs.SetBeatFresh(b.id, !b.overdue(built.Sub(b.since)))
 	}
 	return w, nil
+}
+
+// keep readies what stores the memory, or what is wrong when nothing can.
+func (w *Watcher) keep(memory *Memory) (err error) {
+	switch {
+	case memory.Save != nil:
+		w.keeper, err = newKeeper(func() error { return memory.Save(w.snapshot()) })
+	case memory.Unusable != nil:
+		w.unusable = []health.Condition{*notSaved(memory.Unusable)}
+	}
+	return err
+}
+
+// Conditions are what is wrong now, for the metrics page. None has an instance.
+func (w *Watcher) Conditions(context.Context) ([]health.Condition, map[string][]string, error) {
+	if w.keeper == nil {
+		return w.unusable, nil, nil
+	}
+	return w.keeper.conditions(), nil, nil
 }
 
 // snapshot is every beat's memory and its date. The clock is read under the lock:
