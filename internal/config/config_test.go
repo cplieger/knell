@@ -346,8 +346,8 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 		}
 	})
 
-	// The last one is a credential in the wrong variable, which no line may show.
-	for _, raw := range []string{"6", "6d", "soon", "-1h", "9m", "9m59s", "https://discord.com/api/webhooks/1/repeatmarker"} {
+	// The last two stand for a credential in the wrong variable, which no line may show.
+	for _, raw := range []string{"6", "6d", "soon", "-1h", "9m", "9m59s", "7m13s", "https://discord.com/api/webhooks/1/repeatmarker"} {
 		t.Run("goes on with the default for "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("MISSING_REPEAT_INTERVAL", raw)
@@ -367,7 +367,7 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 				!rec.AttrContains("settings.value.refused", "detail", "at least 10m,") {
 				t.Errorf("records = %v, want the setting, what counts now and what it takes", rec.Records())
 			}
-			if rec.AttrContains("", "", "repeatmarker") {
+			if rec.AttrContains("", "", "repeatmarker") || rec.AttrContains("", "", "7m13s") {
 				t.Errorf("records = %v, want the value hidden", rec.Records())
 			}
 		})
