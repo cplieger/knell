@@ -325,7 +325,7 @@ func logLevel() slog.Level {
 // LogFormat resolves the form of the log: LOG_FORMAT when it parses, else JSON.
 // It is read before the logger stands, so Load is what warns when ok is false.
 func LogFormat() (format slogx.Format, ok bool) {
-	return slogx.ParseFormat(os.Getenv("LOG_FORMAT"), slogx.JSON)
+	return slogx.ParseFormat(os.Getenv("LOG_FORMAT"))
 }
 
 // warnRefused never shows the value: it can be a secret in the wrong variable.

@@ -98,7 +98,7 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `condition.state.ended` | info | The state file is written again. `stood_seconds` says how long it was not |
 | `state.store.slow` | warn | A missing notice went out before it was noted in the state file |
 
-The libraries tocsin uses add lines of their own, such as `lifecycle.app.started`, the first line of each start, and the access line of each request.
+The libraries tocsin uses add lines of their own, such as `lifecycle.app.started`, the first line of each start, and the access line of each request. `path` in an access line names the beat of a ping, also a misspelled one. When somebody puts one of your tokens there by mistake, it reads as `{id}`, unless the token has nothing but digits and fewer than 20 of them. An address that tocsin does not know, and a request that it refuses before it looks at the beat, such as a `GET` or one under a wrong host name, stand there as they were sent, up to 128 bytes.
 
 A notice that does not arrive logs `notice.message.failed`. Its `error` field names the reason, the status and the server. Behind them it has the cause that the service names, or a plain sentence when no answer came. Where the cause of that is known, `cause` beside it has a short word, such as `refused`, `dns`, `timeout` or `tls`. An example is `webhook: rejected (status 400) at discord.com: 50035, embeds.0.description BASE_TYPE_MAX_LENGTH`. The number, the field and the field's code are Discord's own. Its [list of error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json) explains the number, and its section on [error messages](https://docs.discord.com/developers/reference#error-messages) explains the rest.
 

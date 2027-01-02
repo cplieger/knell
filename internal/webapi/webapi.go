@@ -75,6 +75,13 @@ func (d *Deps) client(r *http.Request) httpserver.ClientResolution {
 	return httpserver.ResolveClient(r, d.TrustedProxies()...)
 }
 
+// showsID reports whether the id in a ping's path may stand in the log: anything but a
+// token of tocsin's, which somebody can put there by mistake. A misspelt beat shows.
+func (d *Deps) showsID(id string) bool {
+	_, token := d.Tokens.Match(id)
+	return !token
+}
+
 // NewKeyRate returns the per-token rate limiter the ping listener uses.
 func NewKeyRate() (*httpserver.KeyedRateLimiter, error) {
 	return httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{Burst: keyRateBurst, Interval: keyRateInterval, MaxKeys: keyRateKeys})
@@ -101,6 +108,7 @@ func New(b Beater, deps *Deps) (http.Handler, error) {
 		// ping; refused tokens also move tocsin_auth_failures_total.
 		httpserver.Logging(
 			httpserver.WithMaxLoggedPath(loggedPathCap),
+			httpserver.WithPathValue("id", deps.showsID),
 			// A throttled client gets no Info line per attempt, so a guessing
 			// run past its limit cannot flood the log.
 			httpserver.WithLogLevel(throttledAtDebug),
