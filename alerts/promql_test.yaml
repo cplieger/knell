@@ -155,7 +155,7 @@ tests:
         values: "0x60"
       - series: 'tocsin_errors_logged_total{job="tocsin", instance="tocsin:29331", event="notice.message.failed"}'
         values: "0x19 1+1x40"
-      - series: 'tocsin_errors_logged_total{job="tocsin", instance="tocsin:29331", event="state.store.failed"}'
+      - series: 'tocsin_errors_logged_total{job="tocsin", instance="tocsin:29331", event="condition.state.began"}'
         values: "_x20 1x40"
     alert_rule_test:
       - eval_time: 25m

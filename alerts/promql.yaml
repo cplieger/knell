@@ -31,9 +31,9 @@ groups:
       # here have a rule of their own, in this file or in alerts/logql.yaml.
       - alert: TocsinErrorLogged
         expr: |
-          increase(tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"}[15m]) > 0
-          or (tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} unless tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} offset 15m) > 0 and on (job, instance) tocsin_errors_logged_total{event="other"} offset 15m
-          or tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="notice.message.failed",event!="other",event!="state.folder.unusable",event!="state.store.failed"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
+          increase(tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="condition.state.began",event!="condition.state.changed",event!="notice.message.failed",event!="other",event!="state.folder.unusable"}[15m]) > 0
+          or (tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="condition.state.began",event!="condition.state.changed",event!="notice.message.failed",event!="other",event!="state.folder.unusable"} unless tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="condition.state.began",event!="condition.state.changed",event!="notice.message.failed",event!="other",event!="state.folder.unusable"} offset 15m) > 0 and on (job, instance) tocsin_errors_logged_total{event="other"} offset 15m
+          or tocsin_errors_logged_total{event!="app.run.failed",event!="app.start.failed",event!="condition.state.began",event!="condition.state.changed",event!="notice.message.failed",event!="other",event!="state.folder.unusable"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
         for: 0m
         labels:
           severity: warning

@@ -241,6 +241,8 @@ func runServer(ctx context.Context, stop context.CancelFunc, levelVar *slog.Leve
 		return fmt.Errorf("health: %w", err)
 	}
 
+	obs.ServeConditions(watcher.Conditions)
+
 	limiter, err := webapi.NewLimiter(trustWindow(cfg.Beats))
 	if err != nil {
 		return fmt.Errorf("failure limiter: %w", err)

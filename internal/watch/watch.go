@@ -257,7 +257,9 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		obs.InitService(s.Name)
 	}
 	if memory.Save != nil {
-		w.keeper = newKeeper(func() error { return memory.Save(w.snapshot()) })
+		if w.keeper, err = newKeeper(func() error { return memory.Save(w.snapshot()) }); err != nil {
+			return nil, err
+		}
 	}
 	// Measured, not assumed: a slow start can already be past a deadline.
 	built := now()
@@ -276,6 +278,11 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		obs.SetBeatFresh(b.id, !b.overdue(built.Sub(b.since)))
 	}
 	return w, nil
+}
+
+// Conditions are what is wrong now, for the metrics page. None has an instance.
+func (w *Watcher) Conditions(context.Context) ([]health.Condition, map[string][]string, error) {
+	return w.keeper.conditions(), nil, nil
 }
 
 // snapshot is every beat's memory and its date. The clock is read under the lock:

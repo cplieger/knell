@@ -6,6 +6,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/health/v2"
+
 	"go.escarcelle.dev/tocsin/internal/obs"
 )
 
@@ -31,18 +34,32 @@ type keeper struct {
 	asked chan chan struct{}
 	quit  chan struct{}
 	done  chan struct{}
-	// failed is the outcome of the last save. The goroutine owns it until done.
-	failed bool
+	// said writes what is wrong into the log. The goroutine alone calls it.
+	said *health.ConditionLog
+	// wrong is what the last save failed with, nil after a good one.
+	wrong atomic.Pointer[health.Condition]
 	// kept is when the last good save ended, at first when run began.
 	kept atomic.Pointer[time.Time]
 }
 
-func newKeeper(save func() error) *keeper {
+func newKeeper(save func() error) (*keeper, error) {
+	said, err := health.NewConditionLog(obs.Codes, health.ConditionLogOptions{Detail: conditionDetail})
+	if err != nil {
+		return nil, err
+	}
 	return &keeper{
-		save: save,
+		save: save, said: said,
 		ping: make(chan struct{}, 1), now: make(chan struct{}, 1), asked: make(chan chan struct{}),
 		quit: make(chan struct{}), done: make(chan struct{}),
+	}, nil
+}
+
+// conditionDetail is what the condition with this code means for whoever runs tocsin.
+func conditionDetail(code string) string {
+	if code == obs.CondStateNotSaved {
+		return "tocsin watches on from memory and keeps trying. A restart now would go back to the last state it saved, or forget everything when the folder is gone."
 	}
+	return ""
 }
 
 func signal(ch chan struct{}) {
@@ -116,7 +133,18 @@ func (k *keeper) stop() bool {
 	}
 	close(k.quit)
 	<-k.done
-	return !k.failed
+	return k.wrong.Load() == nil
+}
+
+// conditions are what is wrong with the memory now.
+func (k *keeper) conditions() []health.Condition {
+	if k == nil {
+		return nil
+	}
+	if c := k.wrong.Load(); c != nil {
+		return []health.Condition{*c}
+	}
+	return nil
 }
 
 func (k *keeper) run() {
@@ -153,15 +181,46 @@ func (k *keeper) run() {
 
 func (k *keeper) write() {
 	err := k.save()
-	switch {
-	case err == nil:
+	if err == nil {
 		k.keptNow()
 		obs.RecordStateSaved(time.Now())
-		if k.failed {
-			slog.Info("state.store.resumed")
+		k.wrong.Store(nil)
+	} else {
+		was, now := k.wrong.Load(), notSaved(err)
+		if was != nil {
+			now.Since = was.Since
 		}
-	case !k.failed:
-		slog.Error("state.store.failed", "effect", "tocsin watches on from memory and keeps trying; a restart now would go back to the last state it saved, or forget everything when the folder is gone", "error", err)
+		if was == nil || reasonOf(was) != reasonOf(now) {
+			// The line of the condition has the reason alone.
+			slog.Warn("state.file.unwritten", "error", err)
+		}
+		k.wrong.Store(now)
 	}
-	k.failed = err != nil
+	k.said.Record(k.conditions())
+}
+
+func notSaved(err error) *health.Condition {
+	c := &health.Condition{Code: obs.CondStateNotSaved, Level: health.LevelProblem, Since: time.Now().UTC().Truncate(time.Second)}
+	c.Facts.SetText(obs.FactReason, unsavedReason(err))
+	return c
+}
+
+func reasonOf(c *health.Condition) string {
+	reason, _ := c.Facts.Text(obs.FactReason)
+	return reason
+}
+
+func unsavedReason(err error) obs.UnsavedReason {
+	switch filesafe.CauseOf(err) {
+	case filesafe.CauseFull:
+		return obs.UnsavedFull
+	case filesafe.CausePermission, filesafe.CauseNotOwned:
+		return obs.UnsavedNoAccess
+	case filesafe.CauseReadOnly:
+		return obs.UnsavedReadOnly
+	case filesafe.CauseNotFound:
+		return obs.UnsavedMissing
+	default:
+		return obs.UnsavedOther
+	}
 }
