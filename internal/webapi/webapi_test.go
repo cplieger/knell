@@ -229,7 +229,9 @@ func TestTheAccessLineNamesTheBeat(t *testing.T) {
 	} {
 		logs := capture.Default(t)
 		h := mustNew(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(tc.token, "api"))
-		h.ServeHTTP(httptest.NewRecorder(), newBeatRequest(http.MethodPost, beatPath(tc.id), nil))
+		req := httptest.NewRequest(http.MethodPost, beatPath(tc.id), nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		h.ServeHTTP(httptest.NewRecorder(), req)
 		if got, _ := logs.AttrValue("httpserver.request.answered", "path"); got != tc.want {
 			t.Errorf("with the token %q a ping of %q is logged as %q, want %q", tc.token, tc.id, got, tc.want)
 		}
