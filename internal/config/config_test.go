@@ -346,28 +346,29 @@ func TestLoadReadsMissingRepeat(t *testing.T) {
 		}
 	})
 
-	refused := map[string]string{
-		"6":    "not a Go duration",
-		"6d":   "not a Go duration",
-		"soon": "not a Go duration",
-		"-1h":  "below the minimum of 10m0s",
-		"9m":   "below the minimum of 10m0s",
-		// A credential pasted into the wrong variable must not reach the error.
-		"https://discord.com/api/webhooks/1/repeatmarker": "not a Go duration",
-	}
-	for raw, wantMsg := range refused {
-		t.Run("refuses "+raw, func(t *testing.T) {
+	// The last one is a credential in the wrong variable, which no line may show.
+	for _, raw := range []string{"6", "6d", "soon", "-1h", "9m", "9m59s", "https://discord.com/api/webhooks/1/repeatmarker"} {
+		t.Run("goes on with the default for "+raw, func(t *testing.T) {
 			setValidLoadEnv(t)
 			t.Setenv("MISSING_REPEAT_INTERVAL", raw)
-			_, err := Load(t.Context(), "")
-			if err == nil {
-				t.Fatalf("Load() with MISSING_REPEAT_INTERVAL=%q = nil, want a startup refusal", raw)
+			rec := capture.Default(t)
+			cfg, err := Load(t.Context(), "")
+			if err != nil {
+				t.Fatalf("Load() with MISSING_REPEAT_INTERVAL=%q error: %v", raw, err)
 			}
-			if !strings.Contains(err.Error(), "MISSING_REPEAT_INTERVAL") || !strings.Contains(err.Error(), wantMsg) {
-				t.Errorf("error = %q, want it to name MISSING_REPEAT_INTERVAL and say %q", err, wantMsg)
+			if cfg.MissingRepeat != 0 {
+				t.Errorf("MissingRepeat = %s, want 0", cfg.MissingRepeat)
 			}
-			if strings.Contains(err.Error(), "repeatmarker") {
-				t.Errorf("error = %q quotes the configured value, which may be a credential set in the wrong variable", err)
+			if got := rec.CountLevel(slog.LevelWarn, "settings.value.refused"); got != 1 {
+				t.Errorf("%d warnings, want 1: %v", got, rec.Records())
+			}
+			if !rec.HasAttr("settings.value.refused", "setting", "MISSING_REPEAT_INTERVAL") ||
+				!rec.AttrContains("settings.value.refused", "detail", "one missing notice per outage") ||
+				!rec.AttrContains("settings.value.refused", "detail", "at least 10m,") {
+				t.Errorf("records = %v, want the setting, what counts now and what it takes", rec.Records())
+			}
+			if rec.AttrContains("", "", "repeatmarker") {
+				t.Errorf("records = %v, want the value hidden", rec.Records())
 			}
 		})
 	}
@@ -392,7 +393,6 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	setValidLoadEnv(t)
 	rec := capture.Default(t)
 	t.Setenv("BEATS", "api:10s,backup,api:1h,db:1s")
-	t.Setenv("MISSING_REPEAT_INTERVAL", "1m")
 	unsetEnv(t, "NOTIFY_DISCORD_ADDRESS")
 	t.Setenv("HTTPS_PROXY", "ftp://proxy.example:21")
 	t.Setenv("LISTEN_ADDR", ":29330")
@@ -403,12 +403,12 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 		t.Fatal("Load() = nil, want the list")
 	}
 	got := err.Error()
-	if want := "5 settings need a change. (1) parsing BEATS: entry 1 has a deadline below minimum 30s; entry 2 "; !strings.HasPrefix(got, want) {
+	if want := "4 settings need a change. (1) parsing BEATS: entry 1 has a deadline below minimum 30s; entry 2 "; !strings.HasPrefix(got, want) {
 		t.Errorf("error = %q, want it to begin with %q", got, want)
 	}
 	for _, want := range []string{
 		"entry 3 has a duplicate id", "entry 4 has a deadline below minimum",
-		"(2) MISSING_REPEAT_INTERVAL", "(3) no service for the notices", "(4) ", "HTTPS_PROXY", "(5) ", "OPS_LISTEN_ADDR",
+		"(2) no service for the notices", "(3) ", "HTTPS_PROXY", "(4) ", "OPS_LISTEN_ADDR",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("error = %q, want it to hold %q", got, want)
@@ -421,7 +421,7 @@ func TestLoadNamesEveryWrongSettingAtOnce(t *testing.T) {
 	}
 
 	unsetEnv(t, "TOCSIN_BEAT_TOKENS")
-	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "(6) TOCSIN_BEAT_TOKENS is required") {
+	if _, err := Load(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "(5) TOCSIN_BEAT_TOKENS is required") {
 		t.Errorf("error = %v, want the missing TOCSIN_BEAT_TOKENS on the list too", err)
 	}
 }

@@ -65,7 +65,7 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `app.stop.started` | info | The shutdown began. `detail` says why |
 | `app.stop.finished` | info | The last line of a clean stop. When a log ends without it and without `app.start.failed` or `app.run.failed`, the container was killed |
 | `settings.values.loaded` | info | The settings tocsin runs with. [Startup summary](configuration.md#startup-summary) lists the fields |
-| `settings.value.refused` | warn | `LOG_LEVEL` or `LOG_FORMAT`, named in `setting`, has an unknown value and the default is used |
+| `settings.value.refused` | warn | `MISSING_REPEAT_INTERVAL`, `LOG_LEVEL` or `LOG_FORMAT`, named in `setting`, has a value tocsin cannot use, and its default counts |
 | `settings.node_name.unknown` | warn | `NODE_NAME` is not set and the host has no name to use in its place |
 | `settings.trusted_proxies.dropped` | warn | The entries of `TRUSTED_PROXIES` at `positions` are malformed and trust nobody |
 | `settings.beat_tokens.dropped` | warn | Lines of `TOCSIN_BEAT_TOKENS` are not usable. `lines` has the first four numbers |

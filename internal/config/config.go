@@ -165,13 +165,12 @@ func Load(ctx context.Context, templates string) (Config, error) {
 	)
 	cfg.Beats, err = loadBeats()
 	bad.add(err)
-	cfg.MissingRepeat, err = missingRepeat()
-	bad.add(err)
 	cfg.Services, cfg.LeftOut, cfg.Ignored, err = loadServices(ctx, templates)
 	bad.add(err)
 	cfg.Proxy, err = envx.Proxy(httpclient.ProxyFunc)
 	bad.add(err)
 	cfg.Node = nodeName()
+	cfg.MissingRepeat = missingRepeat()
 
 	cfg.ListenAddr = ListenAddr()
 	cfg.OpsListenAddr = OpsListenAddr()
@@ -232,23 +231,17 @@ func loadBeats() ([]Beat, error) {
 	return beats, nil
 }
 
-// missingRepeat parses MISSING_REPEAT_INTERVAL. Unset, blank or a zero duration
-// disables the reminder; anything else must be a Go duration of at least
-// minRepeat, and a bad value fails startup like a bad deadline does.
-func missingRepeat() (time.Duration, error) {
-	// Keep tocsin's instructions for disabling repeat notices in the parse error.
+// missingRepeat reads MISSING_REPEAT_INTERVAL. Unset, blank or a zero duration sends
+// one missing notice per outage. So does a value tocsin cannot use, with a warning,
+// since the beats are watched all the same.
+func missingRepeat() time.Duration {
 	repeat, _, err := envx.DurationStrict(envx.K("MISSING_REPEAT_INTERVAL"))
-	if err != nil {
-		return 0, errors.New("MISSING_REPEAT_INTERVAL is not a Go duration. Use an explicit unit of m or h, " +
-			"for example 6h, or 0 to send one missing notice per outage")
+	if err != nil || repeat != 0 && repeat < minRepeat {
+		warnRefused("MISSING_REPEAT_INTERVAL", fmt.Sprintf("tocsin sends one missing notice per outage. "+
+			"To repeat it, set a duration of at least %.0fm, for example 6h", minRepeat.Minutes()))
+		return 0
 	}
-	if repeat == 0 {
-		return 0, nil
-	}
-	if repeat < minRepeat {
-		return 0, fmt.Errorf("MISSING_REPEAT_INTERVAL is below the minimum of %s. Use 0 to send one missing notice per outage", minRepeat)
-	}
-	return repeat, nil
+	return repeat
 }
 
 // nodeName resolves the observer name: NODE_NAME when set to a non-empty
