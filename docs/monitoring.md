@@ -63,7 +63,7 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `app.server.started` | info | Both ports are bound. `addr` is the one for pings and `ops_addr` the other |
 | `app.run.failed` | error | tocsin served and then ended with an error. `stage` is `server`, or `stop` when the stop itself went wrong |
 | `app.stop.started` | info | The shutdown began. `detail` says why |
-| `app.stop.finished` | info | The last line of a clean stop. When a log ends without it and without `app.run.failed`, the container was killed |
+| `app.stop.finished` | info | The last line of a clean stop. When a log ends without it and without `app.start.failed` or `app.run.failed`, the container was killed |
 | `settings.values.loaded` | info | The settings tocsin runs with. [Startup summary](configuration.md#startup-summary) lists the fields |
 | `settings.value.refused` | warn | `LOG_LEVEL` or `LOG_FORMAT`, named in `setting`, has an unknown value and the default is used |
 | `settings.node_name.unknown` | warn | `NODE_NAME` is not set and the host has no name to use in its place |
