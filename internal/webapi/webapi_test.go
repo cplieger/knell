@@ -217,15 +217,23 @@ func staticHealthz(status int) http.Handler {
 // The access line names the job of a ping, also a misspelt one, and never a token that
 // somebody put into the address.
 func TestTheAccessLineNamesTheBeat(t *testing.T) {
-	for id, want := range map[string]string{
-		"api": beatPath("api"), "apu": beatPath("apu"), "nightly-backup-of-the-databse": beatPath("nightly-backup-of-the-databse"),
-		testBeatToken: beatPath("{id}"), strings.Repeat("a", 512): beatPath("{id}"),
+	const digits = "0123456789012345"
+	for _, tc := range []struct{ token, id, want string }{
+		{testBeatToken, "api", beatPath("api")},
+		{testBeatToken, "apu", beatPath("apu")},
+		{testBeatToken, "nightly-backup-of-the-databse", beatPath("nightly-backup-of-the-databse")},
+		{testBeatToken, digits, beatPath(digits)},
+		{testBeatToken, testBeatToken, beatPath("{id}")},
+		{testBeatToken, strings.Repeat("a", 512), beatPath("{id}")},
+		{digits, digits, beatPath("{id}")},
 	} {
 		logs := capture.Default(t)
-		h := mustNew(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(testBeatToken, "api"))
-		h.ServeHTTP(httptest.NewRecorder(), newBeatRequest(http.MethodPost, beatPath(id), nil))
-		if got, _ := logs.AttrValue("httpserver.request.answered", "path"); got != want {
-			t.Errorf("a ping of %q is logged as %q, want %q", id, got, want)
+		h := mustNew(&fakeBeater{known: map[string]bool{"api": true}}, depsFor(tc.token, "api"))
+		req := httptest.NewRequest(http.MethodPost, beatPath(tc.id), nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if got, _ := logs.AttrValue("httpserver.request.answered", "path"); got != tc.want {
+			t.Errorf("with the token %q a ping of %q is logged as %q, want %q", tc.token, tc.id, got, tc.want)
 		}
 	}
 }
