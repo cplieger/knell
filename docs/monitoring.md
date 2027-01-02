@@ -1,6 +1,6 @@
 # Monitoring and alerts
 
-This page lists what tocsin logs and the metrics it publishes, how to load the alert rules that watch tocsin itself and what each one means, and how to read the Grafana dashboard. It is for anyone who runs tocsin. The notices need nothing else, and the rules below need a metric store or Loki. [Watching your alert pipeline](alert-pipeline.md) shows how to make tocsin watch your Alertmanager.
+This page lists what tocsin logs and the metrics it publishes, how to load the alert rules that watch tocsin itself and what each one means, and how to read the Grafana dashboard. It is for anyone who runs tocsin. If one of its alerts has just fired, go to [Alerting](#alerting) and click its name. The notices need nothing else, and the rules below need a metric store or Loki. [Watching your alert pipeline](alert-pipeline.md) shows how to make tocsin watch your Alertmanager.
 
 ## What you get
 
@@ -128,29 +128,31 @@ The nine PromQL rules in [`alerts/promql.yaml`](../alerts/promql.yaml) go to Pro
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
-| `TocsinDown` | no scrape of tocsin has succeeded for 5m, or no scrape job named `tocsin` has existed for that long, so nothing shows whether it still watches your jobs | critical |
-| `TocsinErrorLogged` | tocsin logged a line at the level error in the last 15 minutes that no other rule covers | warning |
-| `TocsinBeatOverdue` | `tocsin_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
-| `TocsinAcceptFailing` | the ping listener failed to accept connections in the last 15 minutes (`tocsin_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
-| `TocsinNotifyFailing` | a notice has waited for about 3 minutes, or an outage was dropped before it could be told | warning |
-| `TocsinStateNotSaved` | tocsin has not written its state file for 10 to 15 minutes | warning |
-| `TocsinRestartChurn` | tocsin restarted more than once inside a beat's deadline window | warning |
-| `TocsinAuthFailures` | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
-| `TocsinPingsThrottled` | tocsin answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |
-| `TocsinExitedWithError` | tocsin logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
-| `TocsinNoticeLostForGood` | a log line reports a notice nothing will retry, including the ended outages a stop discards when tocsin could not use its state folder at its start, which move no counter | warning |
+| [`TocsinDown`](#tocsindown) | no scrape of tocsin has succeeded for 5m, or no scrape job named `tocsin` has existed for that long, so nothing shows whether it still watches your jobs | critical |
+| [`TocsinErrorLogged`](#tocsinerrorlogged) | tocsin logged a line at the level error in the last 15 minutes that no other rule covers | warning |
+| [`TocsinBeatOverdue`](#tocsinbeatoverdue) | `tocsin_beat_fresh == 0` for 5m, so a beat is overdue and its missing notice may not have reached you | warning |
+| [`TocsinAcceptFailing`](#tocsinacceptfailing) | the ping listener failed to accept connections in the last 15 minutes (`tocsin_listener_accept_errors_total`), so pings stop landing while the process stays up | critical |
+| [`TocsinNotifyFailing`](#tocsinnotifyfailing) | a notice has waited for about 3 minutes, or an outage was dropped before it could be told | warning |
+| [`TocsinStateNotSaved`](#tocsinstatenotsaved) | tocsin has not written its state file for 10 to 15 minutes | warning |
+| [`TocsinRestartChurn`](#tocsinrestartchurn) | tocsin restarted more than once inside a beat's deadline window | warning |
+| [`TocsinAuthFailures`](#tocsinauthfailures) | more than 15 tokens were refused, or more than 1,000 throttled answers given, in 15 minutes | warning |
+| [`TocsinPingsThrottled`](#tocsinpingsthrottled) | tocsin answered a valid ping `429` in the last 15 minutes, because its sender's address was throttled | warning |
+| [`TocsinExitedWithError`](#tocsinexitedwitherror) | tocsin logged its own exit: a refused configuration, a port it could not bind, an unknown command, or a stop that outlived its grace | critical |
+| [`TocsinNoticeLostForGood`](#tocsinnoticelostforgood) | a log line reports a notice nothing will retry, including the ended outages a stop discards when tocsin could not use its state folder at its start, which move no counter | warning |
 
 Thresholds and windows are starting points. Set the churn window to your longest beat deadline, keep the scrape job name `tocsin`, and set the label [`service_name`](#the-label-service_name) for the log rules.
 
-Each rule in the table has a part below that says what it means when it fires and what to check.
-
-### Several instances
-
-With several instances, point each sender at all of them, then uncomment `TocsinBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `TocsinBeatOverdue`. It alerts when `sum by (beat) (tocsin_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
+Each name in the table leads to what the alert means and what to check.
 
 ### `TocsinDown`
 
-`TocsinDown` is the floor under every other rule, because all the others read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
+No scrape of tocsin has worked for 5 minutes, so nothing shows whether it still watches your jobs. Check in this order:
+
+1. Is the container running? If it restarts, `docker logs tocsin` says why, and `TocsinExitedWithError` fires too when you load the log rules.
+2. Does `/healthz` answer on port `29331`?
+3. Does your scraper still have a job named `tocsin`, and is the name it calls listed in `ALLOWED_HOSTS`?
+
+It is the floor under every other rule in `alerts/promql.yaml`, because they all read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
 
 Its expression is `up{job="tocsin"} == 0 or absent(up{job="tocsin"})`, two halves because neither covers the other. `up == 0` catches a target that is configured and failing, and keeps its labels so the alert names the node. `absent(up{job="tocsin"})` catches a target that stopped existing, for example a dropped scrape target, a removed scrape config, or a deleted Kubernetes pod or ServiceMonitor. There `up` has no series and `up == 0` cannot match.
 
@@ -165,15 +167,21 @@ Use an exact `job` matcher, never a regex. A regex `absent()` asks whether any m
 
 ### `TocsinBeatOverdue`
 
-In the healthy case `TocsinBeatOverdue` repeats tocsin's own notice. It exists for a wedged sender or a service that is down, so route it to a different receiver or drop it.
+A beat is past its deadline. Look at the job that the `beat` label names: did it run, and did its ping get `204`? `tocsin_beat_last_seen_timestamp_seconds` has the time of the last ping that counted. If the job runs and its pings do not count, [Why a ping stopped landing](#why-a-ping-stopped-landing) has the causes.
+
+In the healthy case this alert repeats tocsin's own notice. It exists for a wedged sender or a service that is down, so route it to a different receiver or drop it. If tocsin's notice did not reach you, look at `TocsinNotifyFailing` as well.
 
 ### `TocsinAcceptFailing`
 
-`TocsinAcceptFailing` reads `tocsin_listener_accept_errors_total`. A refused connection produces no request and moves no request series, and the usual cause is an exhausted file-descriptor budget. Every beat then crosses its deadline, and a sender seeing a refused connection has no way to report it. The counter sees what `up` misses. Scrapes reach port `29331`, and the server retries each failed accept, so `up{job="tocsin"}` may never hold 0 for 5 minutes.
+The ping port `29330` could not take a connection in the last 15 minutes. The server tries again by itself, so a failure that stays alone needs nothing. While it goes on, no ping lands, every beat crosses its deadline, and a sender that sees a refused connection has no way to report it.
+
+The usual cause is an exhausted file-descriptor budget. Compare `process_open_fds` with `process_max_fds`, and search the log for `Accept error`, which names the cause. A restart of tocsin frees the descriptors. If they run out again, look for a client that keeps its connections open, or raise `nofile` under `ulimits` in `compose.yaml`.
+
+The rule reads `tocsin_listener_accept_errors_total`, which sees what `up` misses. Scrapes reach port `29331`, and a refused connection moves no request series, so `up{job="tocsin"}` may never hold 0 for 5 minutes.
 
 ### `TocsinNotifyFailing`
 
-`TocsinNotifyFailing` has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that tocsin left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise tocsin keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage.
+`TocsinNotifyFailing` has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that tocsin left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise tocsin keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage, as [`TocsinNoticeLostForGood`](#tocsinnoticelostforgood) describes.
 
 ### `TocsinStateNotSaved`
 
@@ -184,7 +192,13 @@ In the healthy case `TocsinBeatOverdue` repeats tocsin's own notice. It exists f
 
 ### `TocsinRestartChurn`
 
-When tocsin cannot use its state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. Otherwise the silence goes on, but tocsin hears no ping while it is down. `TocsinRestartChurn` covers both. The shipped window is 26h, so set it to your longest beat deadline.
+tocsin has restarted more than once within the window of the rule. Two updates in a day do that too, and then nothing is wrong. Otherwise look for the reason:
+
+1. Read the last lines before each `lifecycle.app.started` in `docker logs tocsin`. `app.start.failed` and `app.run.failed` have the cause in `error`.
+2. If the log just stops, `docker inspect tocsin` says under `OOMKilled` whether the container ran out of memory.
+3. Look for `state.folder.unusable` after a start. Then tocsin cannot use `/data`, and [`TocsinStateNotSaved`](#tocsinstatenotsaved) says what to do.
+
+When tocsin cannot use its state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. Otherwise the silence goes on, but tocsin hears no ping while it is down. This rule covers both. The shipped window is 26h, so set it to your longest beat deadline.
 
 ### `TocsinAuthFailures`
 
@@ -207,9 +221,15 @@ A stop that outlived its grace ends here too. A startup failure leaves no metric
 
 ### `TocsinNoticeLostForGood`
 
-`TocsinNoticeLostForGood` covers what the counters cannot reach. It keys on a `retryable` field that is `false`, which every line about a notice that is lost for good carries. That is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. When tocsin could not use its state folder at its start, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `TocsinNotifyFailing` on purpose, because the log line names the beat.
+A notice is lost, and nothing will send it again. Search the log of that time for `retryable` with the value `false`. `outage.record.dropped` names the beat and has the start and the end of the outage, in `since` and `recovered`. The other lines have no dates, so look up in the history of `tocsin_beat_last_seen_timestamp_seconds` when the job was missing. `watch.loop.unfinished` names no beat either, so look at all of them.
 
-Keep `LOG_LEVEL` at its `info` default for `TocsinNoticeLostForGood` to mean that. The loss lines sit at `info`, `warn` and `error`. At `LOG_LEVEL=warn` a notice that a stop cut off mid-send is hidden. At `LOG_LEVEL=error` every loss is hidden. `TocsinExitedWithError` reads lines at the level error, so it works at every level.
+It is rare: a ninth outage of one beat while 8 are waiting, or a stop that outlived its grace. When tocsin could not use its state folder at its start, each stop loses the ended outages that still wait, and they move no counter. The rule overlaps `TocsinNotifyFailing` on purpose, because the log line names the beat.
+
+Keep `LOG_LEVEL` at its `info` default for this rule, because its lines sit at `info` and `warn`. At `LOG_LEVEL=warn` a notice that a stop cut off mid-send is hidden, and at `LOG_LEVEL=error` every loss is. `TocsinExitedWithError` reads lines at the level error, so it works at every level.
+
+### Several instances
+
+With several instances, point each sender at all of them, then uncomment `TocsinBeatQuorumLow` in `alerts/promql.yaml` and use it in place of `TocsinBeatOverdue`. It alerts when `sum by (beat) (tocsin_beat_fresh)`, the number of instances that still see a beat on time, falls below its count. Set the count to the number of instances you require. One instance can be down or overdue without an alert only when you run more instances than that count.
 
 ## Dashboard
 
