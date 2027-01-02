@@ -260,12 +260,8 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		w.names = append(w.names, s.Name)
 		obs.InitService(s.Name)
 	}
-	if memory.Save != nil {
-		if w.keeper, err = newKeeper(func() error { return memory.Save(w.snapshot()) }); err != nil {
-			return nil, err
-		}
-	} else if memory.Unusable != nil {
-		w.unusable = []health.Condition{*notSaved(memory.Unusable)}
+	if err := w.keep(&memory); err != nil {
+		return nil, err
 	}
 	// Measured, not assumed: a slow start can already be past a deadline.
 	built := now()
@@ -284,6 +280,17 @@ func New(beats []Beat, services []Service, loops *health.Loops, cadence Cadence,
 		obs.SetBeatFresh(b.id, !b.overdue(built.Sub(b.since)))
 	}
 	return w, nil
+}
+
+// keep readies what stores the memory, or what is wrong when nothing can.
+func (w *Watcher) keep(memory *Memory) (err error) {
+	switch {
+	case memory.Save != nil:
+		w.keeper, err = newKeeper(func() error { return memory.Save(w.snapshot()) })
+	case memory.Unusable != nil:
+		w.unusable = []health.Condition{*notSaved(memory.Unusable)}
+	}
+	return err
 }
 
 // Conditions are what is wrong now, for the metrics page. None has an instance.
