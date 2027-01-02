@@ -20,9 +20,9 @@ A live outage and one that is already over are reported differently. No notice a
 
 ### Missing
 
-tocsin sends a missing notice when a beat passes its deadline. With `MISSING_REPEAT_INTERVAL` unset, blank or 0, that is the only notice for the live outage. With a positive duration, the notice repeats as described below.
+tocsin sends a missing notice when a beat passes its deadline. With `MISSING_REPEAT_INTERVAL` unset, blank or 0, that is the only notice for the live outage. With `10m` or more, the notice repeats as described below. [Missing notice repeat](configuration.md#missing-notice-repeat) says what any other value does.
 
-With `MISSING_REPEAT_INTERVAL` set to a positive duration, tocsin sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far.
+With `MISSING_REPEAT_INTERVAL` at `10m` or more, tocsin sends the missing notice again each time that interval passes after the last delivered one, for as long as the beat stays missing. Each repeat shows the whole silence so far.
 
 ### Recovered
 

@@ -91,7 +91,7 @@ When a beat goes quiet past its deadline, you get a message that names the beat 
 
 ## Configuration reference
 
-tocsin reads its settings from environment variables when it starts. An invalid value stops it with an error that names every wrong setting. A service with a wrong value is left out with a warning, as long as another one is left. `LOG_LEVEL` and `LOG_FORMAT` fall back to their defaults instead, and `TOCSIN_BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS` drop a malformed line or entry and log it. [Configuration](docs/configuration.md) has the full rules for each setting.
+tocsin reads its settings from environment variables when it starts. An invalid value stops it with an error that names every wrong setting. A service with a wrong value is left out with a warning, as long as another one is left. `MISSING_REPEAT_INTERVAL`, `LOG_LEVEL` and `LOG_FORMAT` fall back to their defaults with a warning instead, and `TOCSIN_BEAT_TOKENS`, `TRUSTED_PROXIES` and `ALLOWED_HOSTS` drop a malformed line or entry and log it. [Configuration](docs/configuration.md) has the full rules for each setting.
 
 | Variable | Description | Default |
 | --- | --- | --- |

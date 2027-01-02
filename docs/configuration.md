@@ -21,6 +21,7 @@ The deadline is the silence tocsin tolerates. A job that runs once a day with a 
 `MISSING_REPEAT_INTERVAL` sends a beat's missing notice again while the beat stays missing, such as `6h`. Unset, blank or `0`, tocsin sends one missing notice per outage.
 
 - It is a Go duration with an explicit unit, of at least `10m`. A shorter interval reposts one outage faster than anyone can act on it.
+- With a value that is not a duration, is negative, or is above `0` and below `10m`, tocsin starts and sends one missing notice per outage. It logs one `settings.value.refused` warning that names the setting.
 - It applies to every beat in `BEATS`.
 - The interval counts from the last delivered missing notice. Each repeat reports the whole silence so far.
 - A repeat that fails to send is retried on the next sweep, like the first notice.
@@ -228,12 +229,11 @@ After the settings pass, tocsin logs one `watch.beat.loaded` line per beat and o
 
 ## What stops startup
 
-tocsin refuses to start rather than run with a setting it cannot honor. A dead man's switch running with the wrong configuration is worse than one that does not start. These stop it:
+tocsin does not start when it could not do its work with the settings it has. A dead man's switch that watches the wrong beats, or reaches nobody, is worse than one that does not start. These stop it:
 
 - a `BEATS` entry that is not `id:deadline` with a valid id and a deadline of at least `30s`,
 - a duplicate `BEATS` id, or more than 64 beats,
 - no service that works: none is set, or each one that is set was [left out](#where-the-notices-go),
-- a `MISSING_REPEAT_INTERVAL` that is not a Go duration, is negative, or is above `0` and below `10m`,
 - an `HTTP_PROXY` or `HTTPS_PROXY`, or its lowercase form, that is not an `http://`, `https://`, `socks5://` or `socks5h://` address,
 - a proxy address with an invalid host or port, a login its scheme cannot carry, a path other than `/`, a query or a fragment,
 - no `TOCSIN_BEAT_TOKENS` to read: `TOCSIN_BEAT_TOKENS_FILE` unset and `TOCSIN_BEAT_TOKENS` unset or blank,

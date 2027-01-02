@@ -67,8 +67,8 @@ func TestTocsinTestSendsOneNoticeToEachService(t *testing.T) {
 			want: []string{"NOTIFY_TELEGRAM_KEY_FILE could not be read", "NOTIFY_TELEGRAM_CHAT is needed", "NOTIFY_GOTIFY_ADDRESS is malformed"},
 		},
 		"the settings are wrong": {
-			env: []string{generic, "MISSING_REPEAT_INTERVAL=1m"}, code: 1,
-			want: []string{"No test notice was sent", "MISSING_REPEAT_INTERVAL is below the minimum"},
+			env: []string{generic, "BEATS=api:1s"}, code: 1,
+			want: []string{"No test notice was sent", "deadline below minimum"},
 		},
 	}
 	for name, tc := range tests {
