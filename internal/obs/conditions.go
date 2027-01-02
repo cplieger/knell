@@ -34,7 +34,7 @@ const (
 // Codes are the conditions tocsin tells of in its log and its metrics.
 var Codes = health.Codes{{
 	Name: CondStateNotSaved, Level: health.LevelProblem, Urgent: true,
-	Meaning: "The state file cannot be written, so a restart would go back to the last state that was saved.",
+	Meaning: "The state file cannot be written, or its folder could not be used at the start, so a restart would go back to the last state that was saved.",
 	Facts: []health.FactSpec{{
 		Name: FactReason, Kind: health.FactText, Meaning: "Why it cannot be written.",
 		Values: []string{string(UnsavedFull), string(UnsavedNoAccess), string(UnsavedReadOnly), string(UnsavedMissing), string(UnsavedOther)},

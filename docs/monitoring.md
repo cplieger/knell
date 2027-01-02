@@ -27,7 +27,7 @@ This page lists what tocsin logs and the metrics it publishes, how to load the a
 | `tocsin_notifications_failed_total{kind,service}` | counter | Attempts to send a notice that failed. tocsin tries each notice again until it arrives |
 | `tocsin_notifications_oldest_wait_seconds{service}` | gauge | How long the oldest notice has waited to arrive, `0` when none waits |
 | `tocsin_state_saved_timestamp_seconds` | gauge | Unix time of the last successful write of the [state file](configuration.md#the-state-folder), `0` before the first. |
-| `tocsin_condition{code,id}` | gauge | `1` while something is wrong with tocsin itself, else `0`. The one `code` is `state_not_saved`, while the last write of the state file failed. `id` is always empty |
+| `tocsin_condition{code,id}` | gauge | `1` while something is wrong with tocsin itself, else `0`. The one `code` is `state_not_saved`: the last write of the state file failed, or tocsin could not use the folder when it started. A write that hangs shows in `tocsin_state_saved_timestamp_seconds` alone. `id` is always empty |
 | `tocsin_listener_accept_errors_total` | counter | Failed accepts on the ping listener, port `29330`, usually an exhausted file-descriptor budget. The server retries each one. A shutdown is not counted |
 | `tocsin_pre_route_refusals_total{reason}` | counter | Requests refused before routing: `non_canonical_beat_path` or `host_not_allowed`. A diagnostic, see below |
 | `tocsin_auth_failures_total{reason}` | counter | Refused tokens. `invalid_token` matched no line, `beat_not_allowed` named a beat its line does not cover, and `throttled` was answered `429` without a covering token |

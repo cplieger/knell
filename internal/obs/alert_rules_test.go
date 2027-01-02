@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/apptest/alertrules"
 	"github.com/cplieger/go/health/v2"
@@ -51,7 +52,12 @@ func TestPromQLRules(t *testing.T) {
 			"TocsinBeatQuorumLow":  "",
 		},
 		Codes: Codes,
-		Read:  func(context.Context) ([]health.Condition, map[string][]string, error) { return nil, nil, nil },
+		Read: func(context.Context) ([]health.Condition, map[string][]string, error) {
+			c := health.Condition{Code: CondStateNotSaved, Level: health.LevelProblem, Since: time.Unix(1700000000, 0).UTC()}
+			c.Facts.SetText(FactReason, UnsavedFull)
+			c.Facts.SetText(FactError, "no space")
+			return []health.Condition{c}, nil, nil
+		},
 		NoRule: map[string]string{
 			CondStateNotSaved: "TocsinStateNotSaved reads the time of the last save, which stands still as well when a save never comes back",
 		},

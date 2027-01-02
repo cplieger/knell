@@ -100,6 +100,32 @@ func TestAForgottenFolderStopsTheStart(t *testing.T) {
 	}
 }
 
+// A tocsin that cannot use its folder saves nothing for its whole run.
+func TestAFolderNobodyCanUseShowsInTheMetrics(t *testing.T) {
+	// Not parallel: stateDir, the seams and the settings are global.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(`{"version": 9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	useStateDir(t, dir)
+	installRunEnv(t, "api:20m", "127.0.0.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec, realBeforeServe := httptest.NewRecorder(), beforeServe
+	beforeServe = func(_ context.Context, ln net.Listener) net.Listener {
+		obs.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
+		cancel()
+		return ln
+	}
+	t.Cleanup(func() { beforeServe = realBeforeServe })
+	if err := runServer(ctx, cancel, new(slog.LevelVar), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if want := `tocsin_condition{code="state_not_saved",id=""} 1`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("the page lacks %s", want)
+	}
+}
+
 // Two tocsins on one folder would each tell of every outage.
 func TestASecondTocsinOnTheFolderDoesNotStart(t *testing.T) {
 	// Not parallel: stateDir is global.

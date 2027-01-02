@@ -55,7 +55,7 @@ func newKeeper(save func() error) (*keeper, error) {
 // conditionDetail is what the condition with this code means for whoever runs tocsin.
 func conditionDetail(code string) string {
 	if code == obs.CondStateNotSaved {
-		return "tocsin watches on from memory and keeps trying. A restart now would go back to the last state it saved, or forget everything when the folder is gone."
+		return "While this lasts, tocsin watches on from memory and keeps trying, and a restart would go back to the last state it saved, or forget everything when the folder is gone."
 	}
 	return ""
 }
@@ -134,11 +134,8 @@ func (k *keeper) stop() bool {
 	return k.wrong.Load() == nil
 }
 
-// conditions are what is wrong with the memory now.
+// conditions are what the last save failed with.
 func (k *keeper) conditions() []health.Condition {
-	if k == nil {
-		return nil
-	}
 	if c := k.wrong.Load(); c != nil {
 		return []health.Condition{*c}
 	}
