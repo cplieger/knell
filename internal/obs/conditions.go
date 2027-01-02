@@ -24,8 +24,12 @@ const (
 	UnsavedOther    UnsavedReason = "other"
 )
 
-// FactReason is the name of the fact that carries an UnsavedReason.
-const FactReason = "reason"
+// The facts of CondStateNotSaved: an UnsavedReason, and the error itself, which the
+// log shows and nothing else.
+const (
+	FactReason = "reason"
+	FactError  = "error"
+)
 
 // Codes are the conditions tocsin tells of in its log and its metrics.
 var Codes = health.Codes{{
@@ -34,6 +38,8 @@ var Codes = health.Codes{{
 	Facts: []health.FactSpec{{
 		Name: FactReason, Kind: health.FactText, Meaning: "Why it cannot be written.",
 		Values: []string{string(UnsavedFull), string(UnsavedNoAccess), string(UnsavedReadOnly), string(UnsavedMissing), string(UnsavedOther)},
+	}, {
+		Name: FactError, Kind: health.FactText, Reading: true, Meaning: "What the disk answered.",
 	}},
 }}
 

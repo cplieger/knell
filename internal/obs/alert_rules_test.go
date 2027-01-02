@@ -67,7 +67,8 @@ func TestPromQLRules(t *testing.T) {
 	})
 }
 
-func servedRegistry(_ testing.TB, read alertrules.ConditionRead) *measure.Registry {
+func servedRegistry(t testing.TB, read alertrules.ConditionRead) *measure.Registry {
 	ServeConditions(read)
+	t.Cleanup(func() { conditions.Store(nil) })
 	return registry
 }

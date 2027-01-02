@@ -93,10 +93,9 @@ These are the lines of tocsin itself. The level is the one the line is written a
 | `state.folder.reach_wide` | warn | Other users can reach the state folder |
 | `state.file.unreadable` | error | The state file was damaged. It was put aside and a new one begins |
 | `state.temps.kept` | warn | An old temporary file could not be removed |
-| `condition.state.began` | error | tocsin cannot write its state file and keeps trying. `code` is `state_not_saved`, and `reason` in `facts` says why: `full`, `no_access`, `read_only`, `missing` when the folder is gone, or `other` |
+| `condition.state.began` | error | tocsin cannot write its state file and keeps trying. `code` is `state_not_saved`. In `facts`, `reason` says why: `full`, `no_access`, `read_only`, `missing` when the folder is gone, or `other`, and `error` has what the disk answered |
 | `condition.state.changed` | error | It still cannot, now for another `reason` |
 | `condition.state.ended` | info | The state file is written again. `stood_seconds` says how long it was not |
-| `state.file.unwritten` | warn | The error behind the `reason`, in `error` |
 | `state.store.slow` | warn | A missing notice went out before it was noted in the state file |
 
 The libraries tocsin uses add lines of their own, such as `lifecycle.app.started`, the first line of each start, and the access line of each request.

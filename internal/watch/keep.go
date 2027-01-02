@@ -2,13 +2,11 @@ package watch
 
 import (
 	"context"
-	"log/slog"
 	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/health/v2"
-
 	"go.escarcelle.dev/tocsin/internal/obs"
 )
 
@@ -186,13 +184,9 @@ func (k *keeper) write() {
 		obs.RecordStateSaved(time.Now())
 		k.wrong.Store(nil)
 	} else {
-		was, now := k.wrong.Load(), notSaved(err)
-		if was != nil {
+		now := notSaved(err)
+		if was := k.wrong.Load(); was != nil {
 			now.Since = was.Since
-		}
-		if was == nil || reasonOf(was) != reasonOf(now) {
-			// The line of the condition has the reason alone.
-			slog.Warn("state.file.unwritten", "error", err)
 		}
 		k.wrong.Store(now)
 	}
@@ -202,12 +196,8 @@ func (k *keeper) write() {
 func notSaved(err error) *health.Condition {
 	c := &health.Condition{Code: obs.CondStateNotSaved, Level: health.LevelProblem, Since: time.Now().UTC().Truncate(time.Second)}
 	c.Facts.SetText(obs.FactReason, unsavedReason(err))
+	c.Facts.SetText(obs.FactError, health.Text(err.Error()))
 	return c
-}
-
-func reasonOf(c *health.Condition) string {
-	reason, _ := c.Facts.Text(obs.FactReason)
-	return reason
 }
 
 func unsavedReason(err error) obs.UnsavedReason {
