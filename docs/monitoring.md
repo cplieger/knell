@@ -148,8 +148,8 @@ Each name in the table leads to what the alert means and what to check.
 
 No scrape of tocsin has worked for 5 minutes, so nothing shows whether it still watches your jobs. Check in this order:
 
-1. Is the container running? If it restarts, `docker logs tocsin` says why, and `TocsinExitedWithError` fires too when you load the log rules.
-2. Does `/healthz` answer on port `29331`?
+1. Is the container running? If it restarts, `docker logs tocsin` has the reason. `TocsinExitedWithError` fires too when tocsin ended with an error, but not when it was killed.
+2. Does `docker exec tocsin /tocsin health` succeed? It asks tocsin from inside the container. From outside, `/healthz` answers only where you publish port `29331`.
 3. Does your scraper still have a job named `tocsin`, and is the name it calls listed in `ALLOWED_HOSTS`?
 
 It is the floor under every other rule in `alerts/promql.yaml`, because they all read a tocsin metric and go quiet together when tocsin stops being scraped. It is critical because a dead-man switch that is itself dead reports nothing.
@@ -181,7 +181,9 @@ The rule reads `tocsin_listener_accept_errors_total`, which sees what `up` misse
 
 ### `TocsinNotifyFailing`
 
-`TocsinNotifyFailing` has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that tocsin left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise tocsin keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage, as [`TocsinNoticeLostForGood`](#tocsinnoticelostforgood) describes.
+A notice has not arrived at the service that the `service` label names, or the end of an outage was dropped. Search the log for `notice.message.failed`, `notify.service.left_out` and `outage.record.dropped`, which have the cause.
+
+The rule has two `or` legs on purpose. The first leg means that a notice has waited for about 3 minutes to arrive, also when others get through meanwhile. The `service` label names where. A service that tocsin left out because of a wrong setting counts too, and the start of the log names the variable. Otherwise tocsin keeps trying, so read [why it fails](how-it-works.md#when-a-notice-fails). Failed attempts that the next one makes good do not fire it. The second leg means that the end of an outage will never be told, because 8 older ones of the same beat were waiting. The log line of that moment has both dates of the lost outage, as [`TocsinNoticeLostForGood`](#tocsinnoticelostforgood) describes.
 
 ### `TocsinStateNotSaved`
 
@@ -195,14 +197,16 @@ The rule reads `tocsin_listener_accept_errors_total`, which sees what `up` misse
 tocsin has restarted more than once within the window of the rule. Two updates in a day do that too, and then nothing is wrong. Otherwise look for the reason:
 
 1. Read the last lines before each `lifecycle.app.started` in `docker logs tocsin`. `app.start.failed` and `app.run.failed` have the cause in `error`.
-2. If the log just stops, `docker inspect tocsin` says under `OOMKilled` whether the container ran out of memory.
+2. If the log just stops, something killed tocsin. Search the kernel log of the host for an out-of-memory kill, such as with `journalctl -k | grep -i oom`. `docker inspect` is no help here, because Docker clears `OOMKilled` at the next start.
 3. Look for `state.folder.unusable` after a start. Then tocsin cannot use `/data`, and [`TocsinStateNotSaved`](#tocsinstatenotsaved) says what to do.
 
 When tocsin cannot use its state folder, every restart gives each beat its full deadline again, so an instance restarting more often than a beat's deadline never fires that beat's alert. Otherwise the silence goes on, but tocsin hears no ping while it is down. This rule covers both. The shipped window is 26h, so set it to your longest beat deadline.
 
 ### `TocsinAuthFailures`
 
-`TocsinAuthFailures` counts refused tokens. One address that keeps retrying past its limit fires it only past 1,000 throttled answers in 15 minutes, a rate no job retries at, which marks a guessing run. One address is held to 10 refusals per 15 minutes, so a single stale job stays quiet here, and its own missing notice pages. Read the access lines with status `401` or `403`, which name each address. Someone may be guessing, a leaked token may be trying beats its line does not name, or jobs still send an old token. Replace a leaked token in `TOCSIN_BEAT_TOKENS`.
+tocsin refused many tokens in the last 15 minutes. Read the access lines with status `401` or `403`, which name each address. Someone may be guessing, a leaked token may be trying beats its line does not name, or jobs still send an old token. Replace a leaked token in `TOCSIN_BEAT_TOKENS`.
+
+One address is held to 10 refusals per 15 minutes, so a single stale job stays quiet here, and its own missing notice pages. One address that keeps retrying past its limit fires the rule only past 1,000 throttled answers in 15 minutes, a rate no job retries at, which marks a guessing run.
 
 ### `TocsinPingsThrottled`
 
@@ -215,9 +219,11 @@ When tocsin cannot use its state folder, every restart gives each beat its full 
 
 ### `TocsinExitedWithError`
 
-`TocsinExitedWithError` fires when tocsin exits with an error. Most such exits happen at startup, before tocsin binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `TOCSIN_BEAT_TOKENS_FILE` file, nothing mounted at `/data`, a taken port and a mistyped container command all end here.
+tocsin ended with an error and watches nothing until it starts again. Search `docker logs tocsin` for `app.start.failed` or `app.run.failed`: `stage` says what it was doing, and `error` has the cause.
 
-A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. `TocsinDown` reports the silence 5 minutes later, without a cause. The line `app.start.failed` names the `stage` of the start that failed and has the cause in `error`. An end after the start writes `app.run.failed` with the same fields.
+Most such exits happen at startup, before tocsin binds its ports, and fail fast on purpose, because a dead-man switch with the wrong configuration is worse than none. A `BEATS` entry that is not `id:deadline`, no service that works, a missing or unreadable `TOCSIN_BEAT_TOKENS_FILE` file, nothing mounted at `/data`, a taken port and a mistyped container command all end here.
+
+A stop that outlived its grace ends here too. A startup failure leaves no metric, because the process publishes no `/metrics` and a crash-looping container is never scraped. `TocsinDown` reports the silence 5 minutes later, without a cause. A failed start writes `app.start.failed`, and an end after the start `app.run.failed`.
 
 ### `TocsinNoticeLostForGood`
 
