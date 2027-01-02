@@ -7,7 +7,7 @@
 # Every series they read is registered at startup and every counter starts at
 # zero, so no rule needs an option set first. Thresholds, windows and severity
 # labels are starting points. Scrape tocsin as job `tocsin`, the name TocsinDown reads.
-# docs/monitoring.md lists each rule and docs/alerts.md explains it.
+# docs/monitoring.md lists each rule and explains it.
 groups:
   - name: tocsin
     rules:
