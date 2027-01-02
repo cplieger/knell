@@ -162,7 +162,8 @@ func logFailure(err error) {
 // tocsin_errors_logged_total.
 func setupLog(out io.Writer) *slog.LevelVar {
 	format, _ := config.LogFormat()
-	return slogx.Setup(slogx.Options{Output: out, Format: format, Cause: httpclient.CauseWord, Errors: obs.RecordErrorLogged})
+	level, _ := slogx.Setup(slogx.Options{Output: out, Format: format, Cause: httpclient.CauseWord, Errors: obs.RecordErrorLogged})
+	return level
 }
 
 // run wires the app and serves until a shutdown signal or a serve error. It

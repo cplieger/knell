@@ -61,8 +61,8 @@ func FuzzKeptBeatTokenReachesTheVerifier(f *testing.F) {
 		if token == "" {
 			t.Fatal("accepted an empty token: TOCSIN_BEAT_TOKENS is required and an empty value is no credential at all, so accepting it would leave webapi's gate with nothing to verify against")
 		}
-		if len(token) < minTokenLength {
-			t.Fatalf("accepted a %d-byte token: the gate is /api/beats/{id}/ping's only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), minTokenLength)
+		if len(token) < MinTokenLength {
+			t.Fatalf("accepted a %d-byte token: the gate is /api/beats/{id}/ping's only defense, so a value under the %d-byte floor is guessable and must be dropped", len(token), MinTokenLength)
 		}
 		if len(token) > maxTokenLength {
 			t.Fatalf("accepted a %d-byte token: the %d-byte maximum is the token's share of the %d-byte header block tocsin reads, so a longer value eats the reserve held for the request line, Host and the \"Bearer \" prefix until the whole block crosses that cap and every ping is answered 431 by an endpoint reporting itself gated", len(token), maxTokenLength, MaxRequestHeaderBytes)

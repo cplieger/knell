@@ -214,6 +214,23 @@ func staticHealthz(status int) http.Handler {
 	})
 }
 
+// The access line names the job of a ping, also a misspelt one, and never what may
+// be a token in the address.
+func TestTheAccessLineNamesTheBeat(t *testing.T) {
+	long := "nightly-backup-of-the-database"
+	for id, want := range map[string]string{
+		"api": "/api/beats/api/ping", "apu": "/api/beats/apu/ping", long: "/api/beats/" + long + "/ping",
+		"sentinel-token-0123456789abcdef": "/api/beats/{id}/ping",
+	} {
+		logs := capture.Default(t)
+		h := mustNew(&fakeBeater{known: map[string]bool{"api": true, long: true}}, depsFor(testBeatToken, "api", long))
+		h.ServeHTTP(httptest.NewRecorder(), newBeatRequest(http.MethodPost, beatPath(id), nil))
+		if got, _ := logs.AttrValue("httpserver.request.answered", "path"); got != want {
+			t.Errorf("a ping of %q is logged as %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestBeatEndpoint(t *testing.T) {
 	tests := []struct {
 		name       string

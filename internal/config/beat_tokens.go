@@ -158,11 +158,11 @@ func parseBeatTokens(raw string, beats []Beat) (BeatTokens, tokenDrops) {
 
 // parseBeatTokenEntry parses one <beats>:<token> line into its beat ids and its
 // token, or reports false for a line with no colon, a beat not in BEATS, a
-// token shorter than minTokenLength, or a token textsafe.IsToken68 refuses,
+// token shorter than MinTokenLength, or a token textsafe.IsToken68 refuses,
 // which the ping's reader, textsafe.BearerCredential, never presents.
 func parseBeatTokenEntry(line string, configured map[string]bool) (ids []string, token string, ok bool) {
 	left, token, found := strings.Cut(line, ":")
-	if !found || len(token) < minTokenLength || !textsafe.IsToken68(token) {
+	if !found || len(token) < MinTokenLength || !textsafe.IsToken68(token) {
 		return nil, "", false
 	}
 	ids, ok = parseBeatSet(left, configured)

@@ -59,7 +59,7 @@ func TestMain(m *testing.M) {
 }
 
 // validBeatToken is a token parseBeatTokens keeps, at or above the
-// minTokenLength floor. Tests that are not about the token itself use it so
+// MinTokenLength floor. Tests that are not about the token itself use it so
 // the required credential is present and valid.
 const validBeatToken = "unit-test-beat-token"
 
@@ -534,9 +534,9 @@ func TestLoadDropsAShortBeatTokenWithoutLeakingIt(t *testing.T) {
 			return true
 		})
 		for _, run := range digitRuns(msg) {
-			if run != strconv.Itoa(minTokenLength) && run != strconv.Itoa(maxTokenLength) {
+			if run != strconv.Itoa(MinTokenLength) && run != strconv.Itoa(maxTokenLength) {
 				t.Errorf("a warning carries the number %q: %q; only the %d and %d-byte bounds may appear, or the line bounds the guess space of an already-weak credential for every reader of the log store",
-					run, msg, minTokenLength, maxTokenLength)
+					run, msg, MinTokenLength, maxTokenLength)
 			}
 		}
 	}
@@ -1111,7 +1111,7 @@ func TestKeptBeatTokenAgreesWithTheReaderForEveryASCIIByte(t *testing.T) {
 
 // TestLoadAcceptsABeatTokenAtTheLengthFloor pins the inclusive floor with the
 // guide's 16 characters as a literal, = padding included, so an off-by-one, a
-// changed minTokenLength or a count that skips the padding fails here.
+// changed MinTokenLength or a count that skips the padding fails here.
 func TestLoadAcceptsABeatTokenAtTheLengthFloor(t *testing.T) {
 	token := strings.Repeat("x", 14) + "=="
 	setValidLoadEnv(t)

@@ -37,7 +37,7 @@ const (
 	// testBrokenWebhookURL is one the config gate refuses, with the same secret.
 	testBrokenWebhookURL = "https://tocsin:" + testWebhookSecret + "@discord.example/api/webhooks/1234567890"
 	// testBeatToken is the required beat credential every boot test configures.
-	// It clears config's minTokenLength floor, so a boot test fails on the gate
+	// It clears config's MinTokenLength floor, so a boot test fails on the gate
 	// it means to exercise rather than on a too-short token.
 	testBeatToken = "unit-test-beat-token"
 )
