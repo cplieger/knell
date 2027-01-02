@@ -37,10 +37,10 @@ const minDeadline = 30 * time.Second
 // one outage faster than anyone acts on it, burying other beats' notices.
 const minRepeat = 10 * time.Minute
 
-// MinTokenLength is the shortest beat token tocsin keeps: a token is the only
+// minTokenLength is the shortest beat token tocsin keeps: a token is the only
 // thing standing between a stranger who can reach the port and a forged ping
 // on its beats, so a shorter line is dropped rather than kept with a warning.
-const MinTokenLength = 16
+const minTokenLength = 16
 
 // maxTokenLength is the largest token the beat token set holds, which
 // NewTokenSet bounds: the token travels in a header, so MaxRequestHeaderBytes

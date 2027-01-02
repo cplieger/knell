@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 
@@ -76,11 +75,11 @@ func (d *Deps) client(r *http.Request) httpserver.ClientResolution {
 	return httpserver.ResolveClient(r, d.TrustedProxies()...)
 }
 
-// showsID reports whether the id in a ping's path may stand in the log: a beat of
-// tocsin's, or a misspelt one. What is as long as a token may be one that somebody
-// put into the address.
+// showsID reports whether the id in a ping's path may stand in the log: anything but a
+// token of tocsin's, which somebody can put there by mistake. A misspelt beat shows.
 func (d *Deps) showsID(id string) bool {
-	return len(id) < config.MinTokenLength || slices.Contains(d.Beats, id)
+	_, token := d.Tokens.Match(id)
+	return !token
 }
 
 // NewKeyRate returns the per-token rate limiter the ping listener uses.
